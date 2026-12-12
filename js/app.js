@@ -34,13 +34,6 @@ const THEME_FLASH_RGB = {
   light: '234, 88, 12',
 };
 
-const QUICK_PATTERN_KEYS = {
-  quarter: 'A',
-  eighth: 'B',
-  triplet: 'C',
-  sixteenth: 'D',
-};
-
 const TEMPO_MARKINGS = [
   { max: 40, name: 'Grave' },
   { max: 60, name: 'Largo' },
@@ -678,8 +671,7 @@ function renderPattern() {
   const pat = RHYTHM_PATTERNS[state.patternId] || RHYTHM_PATTERNS.quarter;
   currentPatternTag.textContent = pat.name;
   if (stageSubValue) {
-    const key = QUICK_PATTERN_KEYS[pat.id];
-    stageSubValue.textContent = key ? `${key} · ${pat.name}` : pat.name;
+    stageSubValue.textContent = pat.name;
   }
 
   quickRhythmButtons.forEach((btn) => {
@@ -822,13 +814,6 @@ function buildPatternGrid() {
     const label = document.createElement('span');
     label.className = 'pattern-name';
     label.textContent = pat.name;
-
-    if (QUICK_PATTERN_KEYS[pat.id]) {
-      const badge = document.createElement('span');
-      badge.className = 'pattern-shortcut-badge';
-      badge.textContent = QUICK_PATTERN_KEYS[pat.id];
-      card.appendChild(badge);
-    }
 
     card.append(dotsWrap, label);
     card.addEventListener('click', () => {
@@ -1295,8 +1280,7 @@ function renderStageModeMeta() {
   if (stageTsValue) stageTsValue.textContent = `${state.beatsPerBar}/4`;
   if (stageSubValue) {
     const pat = RHYTHM_PATTERNS[state.patternId] || RHYTHM_PATTERNS.quarter;
-    const key = QUICK_PATTERN_KEYS[pat.id];
-    stageSubValue.textContent = key ? `${key} · ${pat.name}` : pat.name;
+    stageSubValue.textContent = pat.name;
   }
 
   if (stageSyncPill) {

@@ -26,6 +26,21 @@ const THEME_META_COLORS = {
   light: '#f4f5f7',
 };
 
+const THEME_FLASH_RGB = {
+  amber: '245, 158, 11',
+  cyan: '56, 189, 248',
+  crimson: '239, 68, 68',
+  mint: '52, 211, 153',
+  light: '234, 88, 12',
+};
+
+const QUICK_PATTERN_KEYS = {
+  quarter: 'A',
+  eighth: 'B',
+  triplet: 'C',
+  sixteenth: 'D',
+};
+
 const TEMPO_MARKINGS = [
   { max: 40, name: 'Grave' },
   { max: 60, name: 'Largo' },
@@ -114,6 +129,7 @@ const beatGrid = document.getElementById('beatGrid');
 const tempoMarking = document.getElementById('tempoMarking');
 const syncStatusBadge = document.getElementById('syncStatusBadge');
 const bpmHeroRow = document.getElementById('bpmHeroRow');
+const bpmDisplayWrap = document.getElementById('bpmDisplayWrap');
 const bpmValue = document.getElementById('bpmValue');
 const bpmSlider = document.getElementById('bpmSlider');
 const stepButtons = document.querySelectorAll('.step-btn');
@@ -129,11 +145,29 @@ const playIcon = document.getElementById('playIcon');
 const stopIcon = document.getElementById('stopIcon');
 const playBtnLabel = document.getElementById('playBtnLabel');
 
-// Stage Lock
+// Stage Lock & Fullscreen Stage Mode
 const stageLockBtn = document.getElementById('stageLockBtn');
 const lockOpenIcon = document.getElementById('lockOpenIcon');
 const lockClosedIcon = document.getElementById('lockClosedIcon');
 const stageLockLabel = document.getElementById('stageLockLabel');
+const stageModeEl = document.getElementById('stageMode');
+const stageBpmTrigger = document.getElementById('stageBpmTrigger');
+const stageBpmValue = document.getElementById('stageBpmValue');
+const stageTempoMarking = document.getElementById('stageTempoMarking');
+const stageTsValue = document.getElementById('stageTsValue');
+const stageSubValue = document.getElementById('stageSubValue');
+const stageBeatGrid = document.getElementById('stageBeatGrid');
+const stagePlayBtn = document.getElementById('stagePlayBtn');
+const stagePlayIcon = document.getElementById('stagePlayIcon');
+const stageBeatNum = document.getElementById('stageBeatNum');
+const stageExitBtn = document.getElementById('stageExitBtn');
+const stageSetlistName = document.getElementById('stageSetlistName');
+const stageSyncPill = document.getElementById('stageSyncPill');
+const stagePagesViewport = document.getElementById('stagePagesViewport');
+const stagePrevSongBtn = document.getElementById('stagePrevSongBtn');
+const stageNextSongBtn = document.getElementById('stageNextSongBtn');
+const stagePageDots = document.getElementById('stagePageDots');
+const stageSongCounter = document.getElementById('stageSongCounter');
 
 // Active Song Bar
 const songBar = document.getElementById('songBar');
@@ -221,9 +255,12 @@ let setlistStore = loadSetlistStore();
 let activeSongIndex = -1;
 let syncedSongTitle = '';
 let isStageLocked = false;
+let isStageMode = false;
 let pendingImportSetlist = null;
 
 let beatBarEls = [];
+let stageBeatBarEls = [];
+let stagePageScrollRaf = null;
 let pulseTimerId = null;
 let flashTimerId = null;
 let toastTimerId = null;
@@ -310,21 +347,32 @@ function triggerScreenFlash(accentLevel) {
 
 function handleBeatVisual({ beatIndex, isMainBeat, accentLevel }) {
   beatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
+  stageBeatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
 
   const target = beatBarEls[beatIndex];
   if (target) {
     target.classList.add(isMainBeat ? 'is-active' : 'is-sub-active');
   }
+  const stageTarget = stageBeatBarEls[beatIndex];
+  if (stageTarget) {
+    stageTarget.classList.add(isMainBeat ? 'is-active' : 'is-sub-active');
+  }
+
+  if (isMainBeat) {
+    stageBeatNum.textContent = String(beatIndex + 1);
+  }
 
   if (isMainBeat && accentLevel > 0) {
     brandDot.classList.add('is-pulse');
     bpmValue.classList.add('is-tick');
+    stagePlayBtn.classList.add('is-pulse');
     triggerScreenFlash(accentLevel);
 
     clearTimeout(pulseTimerId);
     pulseTimerId = setTimeout(() => {
       brandDot.classList.remove('is-pulse');
       bpmValue.classList.remove('is-tick');
+      stagePlayBtn.classList.remove('is-pulse');
     }, 80);
   }
 }
@@ -539,6 +587,12 @@ function applyTheme(themeId) {
   if (themeColorMeta) {
     themeColorMeta.setAttribute('content', THEME_META_COLORS[valid]);
   }
+  const flashRgb = THEME_FLASH_RGB[valid] || THEME_FLASH_RGB.amber;
+  if (flashOverlay) {
+    flashOverlay.style.setProperty('--flash-rgb', flashRgb);
+    flashOverlay.style.background = `radial-gradient(circle at 50% 42%, rgba(${flashRgb}, 0.22) 0%, rgba(${flashRgb}, 0.42) 100%)`;
+    flashOverlay.style.boxShadow = `inset 0 0 0 7px rgba(${flashRgb}, 0.9)`;
+  }
   themeButtons.forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.theme === valid);
   });
@@ -579,23 +633,54 @@ function renderBeatBars() {
     beatGrid.appendChild(btn);
     beatBarEls.push(btn);
   }
+
+  renderStageBeatBars();
+}
+
+function renderStageBeatBars() {
+  if (!stageBeatGrid) return;
+  stageBeatGrid.innerHTML = '';
+  stageBeatBarEls = [];
+
+  for (let i = 0; i < state.beatsPerBar; i++) {
+    const level = state.accents[i] ?? 1;
+    const bar = document.createElement('div');
+    bar.className = 'stage-beat-bar';
+    bar.dataset.level = String(level);
+
+    const pill = document.createElement('span');
+    pill.className = 'stage-beat-pill';
+
+    bar.appendChild(pill);
+    stageBeatGrid.appendChild(bar);
+    stageBeatBarEls.push(bar);
+  }
 }
 
 function renderBpm() {
   bpmValue.textContent = String(state.bpm);
   bpmSlider.value = String(state.bpm);
-  tempoMarking.textContent = getTempoMarking(state.bpm);
+  const marking = getTempoMarking(state.bpm);
+  tempoMarking.textContent = marking;
   updateSliderFill(bpmSlider);
+
+  if (stageBpmValue) stageBpmValue.textContent = String(state.bpm);
+  if (stageTempoMarking) stageTempoMarking.textContent = marking;
 }
 
 function renderBeatsCount() {
   beatsCountEl.textContent = String(state.beatsPerBar);
+  if (stageTsValue) stageTsValue.textContent = `${state.beatsPerBar}/4`;
   renderBeatBars();
 }
 
 function renderPattern() {
   const pat = RHYTHM_PATTERNS[state.patternId] || RHYTHM_PATTERNS.quarter;
   currentPatternTag.textContent = pat.name;
+  if (stageSubValue) {
+    const key = QUICK_PATTERN_KEYS[pat.id];
+    stageSubValue.textContent = key ? `${key} · ${pat.name}` : pat.name;
+  }
 
   quickRhythmButtons.forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.pattern === state.patternId);
@@ -660,20 +745,31 @@ function renderPlayState() {
   }
 
   brandDot.classList.toggle('is-playing', playing);
+  if (stagePlayBtn) {
+    stagePlayBtn.classList.toggle('is-playing', playing);
+    stagePlayBtn.setAttribute('aria-pressed', String(playing));
+    setElHidden(stagePlayIcon, playing);
+    setElHidden(stageBeatNum, !playing);
+  }
+
   if (!playing) {
     brandDot.classList.remove('is-pulse');
     bpmValue.classList.remove('is-tick');
     flashOverlay.classList.remove('is-flash-strong', 'is-flash-beat');
     beatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
+    stageBeatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
+    if (stagePlayBtn) stagePlayBtn.classList.remove('is-pulse');
+    if (stageBeatNum) stageBeatNum.textContent = '1';
   }
 }
 
 function renderStageLock() {
+  const active = isStageLocked || isStageMode;
   appEl.classList.toggle('is-stage-locked', isStageLocked);
-  stageLockBtn.setAttribute('aria-pressed', String(isStageLocked));
-  setElHidden(lockOpenIcon, isStageLocked);
-  setElHidden(lockClosedIcon, !isStageLocked);
-  stageLockLabel.hidden = !isStageLocked;
+  stageLockBtn.setAttribute('aria-pressed', String(active));
+  setElHidden(lockOpenIcon, active);
+  setElHidden(lockClosedIcon, !active);
+  stageLockLabel.hidden = !active;
 }
 
 // ============================================================================
@@ -726,6 +822,13 @@ function buildPatternGrid() {
     const label = document.createElement('span');
     label.className = 'pattern-name';
     label.textContent = pat.name;
+
+    if (QUICK_PATTERN_KEYS[pat.id]) {
+      const badge = document.createElement('span');
+      badge.className = 'pattern-shortcut-badge';
+      badge.textContent = QUICK_PATTERN_KEYS[pat.id];
+      card.appendChild(badge);
+    }
 
     card.append(dotsWrap, label);
     card.addEventListener('click', () => {
@@ -828,6 +931,39 @@ async function togglePlay() {
   renderPlayState();
 }
 
+async function restartFromBeatOne(pulseEl = null) {
+  if (guardFollowerControl() || isStartingPlay) return;
+  if (pulseEl) {
+    pulseEl.classList.remove('is-reset-pulse');
+    void pulseEl.offsetWidth;
+    pulseEl.classList.add('is-reset-pulse');
+    setTimeout(() => pulseEl.classList.remove('is-reset-pulse'), 180);
+  }
+
+  if (engine.isPlaying) {
+    engine.stop();
+  }
+
+  syncEngineWithState();
+  engine.unlockAudio();
+  isStartingPlay = true;
+  try {
+    await engine.ensureRunning(260);
+    if (bandSync.isLeader) {
+      const leadMs = bandSync.peers.size > 0 ? 600 : 45;
+      const localPerfStart = bandSync.broadcastStart(getCurrentSyncStateSnapshot(), leadMs);
+      const targetAudioTime = engine.perfToAudioTime(localPerfStart);
+      engine.startAt(targetAudioTime, 0, 0);
+    } else {
+      engine.start();
+    }
+    requestWakeLock();
+  } finally {
+    isStartingPlay = false;
+  }
+  renderPlayState();
+}
+
 // ============================================================================
 // Setlist Management & Sharing
 // ============================================================================
@@ -838,7 +974,7 @@ function getActiveSetlist() {
   );
 }
 
-function loadSongAtIndex(index) {
+function loadSongAtIndex(index, { restartIfPlaying = false, broadcast = true } = {}) {
   if (guardFollowerControl()) return;
   const sl = getActiveSetlist();
   if (!sl || index < 0 || index >= sl.songs.length) return;
@@ -862,7 +998,15 @@ function loadSongAtIndex(index) {
   renderVolumeAndPower();
   renderSongBar();
   renderSetlistUI();
-  broadcastStateIfLeader(true);
+  if (isStageMode) {
+    updateStageActivePad();
+  }
+
+  if (restartIfPlaying && engine.isPlaying) {
+    restartFromBeatOne();
+  } else if (broadcast) {
+    broadcastStateIfLeader(true);
+  }
 }
 
 function hasUnsavedSongChanges() {
@@ -992,6 +1136,15 @@ function renderSetlistUI() {
     row.className = 'song-row';
     if (idx === activeSongIndex) row.classList.add('is-current');
 
+    const dragHandle = document.createElement('button');
+    dragHandle.type = 'button';
+    dragHandle.className = 'drag-handle';
+    dragHandle.title = 'Drag to reorder';
+    dragHandle.setAttribute('aria-label', `Drag to reorder ${song.title}`);
+    dragHandle.innerHTML =
+      '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="7" x2="19" y2="7"></line><line x1="5" y1="12" x2="19" y2="12"></line><line x1="5" y1="17" x2="19" y2="17"></line></svg>';
+    attachSongDrag(dragHandle, row, idx);
+
     const mainBtn = document.createElement('button');
     mainBtn.type = 'button';
     mainBtn.className = 'song-row-main';
@@ -1015,22 +1168,6 @@ function renderSetlistUI() {
     editBtn.title = 'Rename Song';
     editBtn.addEventListener('click', () => renameSong(idx));
 
-    const upBtn = document.createElement('button');
-    upBtn.type = 'button';
-    upBtn.className = 'tiny-icon-btn';
-    upBtn.textContent = '↑';
-    upBtn.title = 'Move Up';
-    upBtn.disabled = idx === 0;
-    upBtn.addEventListener('click', () => moveSong(idx, -1));
-
-    const downBtn = document.createElement('button');
-    downBtn.type = 'button';
-    downBtn.className = 'tiny-icon-btn';
-    downBtn.textContent = '↓';
-    downBtn.title = 'Move Down';
-    downBtn.disabled = idx === sl.songs.length - 1;
-    downBtn.addEventListener('click', () => moveSong(idx, 1));
-
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'tiny-icon-btn tiny-icon-btn--danger';
@@ -1043,25 +1180,275 @@ function renderSetlistUI() {
       saveSetlistStore(setlistStore);
       renderSetlistUI();
       renderSongBar();
+      if (isStageMode) renderStageModePages();
     });
 
-    actions.append(editBtn, upBtn, downBtn, delBtn);
-    row.append(mainBtn, actions);
+    actions.append(editBtn, delBtn);
+    row.append(dragHandle, mainBtn, actions);
     songListEl.appendChild(row);
   });
+
+  if (isStageMode) {
+    renderStageModePages();
+  }
 }
 
-function moveSong(idx, dir) {
+function attachSongDrag(handle, row, initialIdx) {
+  let dragging = false;
+  let dragIdx = initialIdx;
+  let pointerId = null;
+
+  handle.addEventListener('pointerdown', (e) => {
+    const sl = getActiveSetlist();
+    if (!sl || sl.songs.length < 2) return;
+    e.preventDefault();
+    dragging = true;
+    dragIdx = Array.from(songListEl.children).indexOf(row);
+    pointerId = e.pointerId;
+    handle.setPointerCapture(pointerId);
+    row.classList.add('is-dragging');
+  });
+
+  handle.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const sl = getActiveSetlist();
+    if (!sl) return;
+    const rows = Array.from(songListEl.querySelectorAll('.song-row'));
+    const prevRow = rows[dragIdx - 1];
+    const nextRow = rows[dragIdx + 1];
+
+    if (prevRow) {
+      const rect = prevRow.getBoundingClientRect();
+      if (e.clientY < rect.top + rect.height * 0.5) {
+        const [item] = sl.songs.splice(dragIdx, 1);
+        sl.songs.splice(dragIdx - 1, 0, item);
+        if (activeSongIndex === dragIdx) activeSongIndex = dragIdx - 1;
+        else if (activeSongIndex === dragIdx - 1) activeSongIndex = dragIdx;
+        songListEl.insertBefore(row, prevRow);
+        dragIdx -= 1;
+        return;
+      }
+    }
+
+    if (nextRow) {
+      const rect = nextRow.getBoundingClientRect();
+      if (e.clientY > rect.top + rect.height * 0.5) {
+        const [item] = sl.songs.splice(dragIdx, 1);
+        sl.songs.splice(dragIdx + 1, 0, item);
+        if (activeSongIndex === dragIdx) activeSongIndex = dragIdx + 1;
+        else if (activeSongIndex === dragIdx + 1) activeSongIndex = dragIdx;
+        songListEl.insertBefore(nextRow, row);
+        dragIdx += 1;
+      }
+    }
+  });
+
+  const finishDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    row.classList.remove('is-dragging');
+    if (pointerId !== null) {
+      try {
+        handle.releasePointerCapture(pointerId);
+      } catch {
+        // ignore
+      }
+      pointerId = null;
+    }
+    saveSetlistStore(setlistStore);
+    renderSetlistUI();
+    renderSongBar();
+  };
+
+  handle.addEventListener('pointerup', finishDrag);
+  handle.addEventListener('pointercancel', finishDrag);
+}
+
+// ============================================================================
+// Fullscreen Stage Mode
+// ============================================================================
+const STAGE_PAGE_SIZE = 8;
+
+function enterStageMode() {
+  closeAllSheets();
+  isStageMode = true;
+  stageModeEl.hidden = false;
+  renderStageLock();
+  renderStageModeMeta();
+  renderStageModePages();
+  scrollStageToActiveSong(false);
+}
+
+function exitStageMode() {
+  isStageMode = false;
+  stageModeEl.hidden = true;
+  renderStageLock();
+}
+
+function renderStageModeMeta() {
   const sl = getActiveSetlist();
-  const target = idx + dir;
-  if (!sl || target < 0 || target >= sl.songs.length) return;
-  const [item] = sl.songs.splice(idx, 1);
-  sl.songs.splice(target, 0, item);
-  if (activeSongIndex === idx) activeSongIndex = target;
-  else if (activeSongIndex === target) activeSongIndex = idx;
-  saveSetlistStore(setlistStore);
-  renderSetlistUI();
-  renderSongBar();
+  if (stageSetlistName) {
+    stageSetlistName.textContent = sl ? sl.name : 'Setlist';
+  }
+  if (stageBpmValue) stageBpmValue.textContent = String(state.bpm);
+  if (stageTempoMarking) stageTempoMarking.textContent = getTempoMarking(state.bpm);
+  if (stageTsValue) stageTsValue.textContent = `${state.beatsPerBar}/4`;
+  if (stageSubValue) {
+    const pat = RHYTHM_PATTERNS[state.patternId] || RHYTHM_PATTERNS.quarter;
+    const key = QUICK_PATTERN_KEYS[pat.id];
+    stageSubValue.textContent = key ? `${key} · ${pat.name}` : pat.name;
+  }
+
+  if (stageSyncPill) {
+    if (bandSync.isConnected) {
+      stageSyncPill.hidden = false;
+      stageSyncPill.textContent = bandSync.isLeader
+        ? `LEADER · ${bandSync.roomCode}`
+        : `SYNC · ${bandSync.roomCode}`;
+    } else {
+      stageSyncPill.hidden = true;
+    }
+  }
+}
+
+function renderStageModePages() {
+  if (!stagePagesViewport) return;
+  const sl = getActiveSetlist();
+  const songs = sl ? sl.songs : [];
+
+  stagePagesViewport.innerHTML = '';
+  stagePageDots.innerHTML = '';
+
+  if (songs.length === 0) {
+    const page = document.createElement('div');
+    page.className = 'stage-page';
+    page.dataset.count = '1';
+
+    const empty = document.createElement('div');
+    empty.className = 'stage-empty';
+    empty.innerHTML = '<p>No songs in this setlist yet.</p>';
+
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'primary-pill-btn';
+    openBtn.textContent = 'Add Songs in Setlist';
+    openBtn.addEventListener('click', () => {
+      exitStageMode();
+      renderSetlistUI();
+      openSheet(setlistBackdrop);
+    });
+
+    empty.appendChild(openBtn);
+    page.appendChild(empty);
+    stagePagesViewport.appendChild(page);
+    stagePrevSongBtn.disabled = true;
+    stageNextSongBtn.disabled = true;
+    stageSongCounter.textContent = '0 / 0';
+    return;
+  }
+
+  const totalPages = Math.ceil(songs.length / STAGE_PAGE_SIZE);
+  for (let p = 0; p < totalPages; p++) {
+    const chunk = songs.slice(p * STAGE_PAGE_SIZE, (p + 1) * STAGE_PAGE_SIZE);
+    const page = document.createElement('div');
+    page.className = 'stage-page';
+    page.dataset.count = String(chunk.length);
+
+    chunk.forEach((song, localIdx) => {
+      const globalIdx = p * STAGE_PAGE_SIZE + localIdx;
+      const pad = document.createElement('button');
+      pad.type = 'button';
+      pad.className = 'stage-pad';
+      pad.dataset.index = String(globalIdx);
+      if (globalIdx === activeSongIndex) pad.classList.add('is-current');
+
+      const patShort = RHYTHM_PATTERNS[song.patternId]?.short || '1';
+      const meterText =
+        song.patternId === 'quarter'
+          ? `${song.beatsPerBar}/4`
+          : `${song.beatsPerBar}/4 · ${patShort}`;
+
+      pad.innerHTML = `
+        <div class="stage-pad-top">
+          <span class="stage-pad-num">${globalIdx + 1}</span>
+          <span class="stage-pad-meter">${meterText}</span>
+        </div>
+        <div class="stage-pad-bpm">${song.bpm}</div>
+        <div class="stage-pad-title">${escapeHtml(song.title)}</div>
+      `;
+
+      pad.addEventListener('click', () => {
+        loadSongAtIndex(globalIdx, { restartIfPlaying: true });
+      });
+
+      page.appendChild(pad);
+    });
+
+    stagePagesViewport.appendChild(page);
+  }
+
+  if (totalPages > 1) {
+    for (let p = 0; p < totalPages; p++) {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = 'stage-page-dot';
+      dot.ariaLabel = `Page ${p + 1}`;
+      dot.addEventListener('click', () => {
+        stagePagesViewport.scrollTo({
+          left: p * stagePagesViewport.clientWidth,
+          behavior: 'smooth',
+        });
+      });
+      stagePageDots.appendChild(dot);
+    }
+  }
+
+  updateStageActivePad();
+  updateStagePageDotsFromScroll();
+}
+
+function updateStageActivePad() {
+  if (!stagePagesViewport) return;
+  const sl = getActiveSetlist();
+  const total = sl ? sl.songs.length : 0;
+
+  stagePagesViewport.querySelectorAll('.stage-pad').forEach((pad) => {
+    pad.classList.toggle('is-current', Number(pad.dataset.index) === activeSongIndex);
+  });
+
+  stagePrevSongBtn.disabled = total <= 1;
+  stageNextSongBtn.disabled = total <= 1;
+  stageSongCounter.textContent =
+    total > 0 && activeSongIndex >= 0
+      ? `${activeSongIndex + 1} / ${total}`
+      : `— / ${total}`;
+
+  renderStageModeMeta();
+  scrollStageToActiveSong(true);
+}
+
+function scrollStageToActiveSong(smooth = true) {
+  if (!stagePagesViewport || activeSongIndex < 0) return;
+  const pageIdx = Math.floor(activeSongIndex / STAGE_PAGE_SIZE);
+  const width = stagePagesViewport.clientWidth;
+  if (width > 0) {
+    stagePagesViewport.scrollTo({
+      left: pageIdx * width,
+      behavior: smooth ? 'smooth' : 'auto',
+    });
+  }
+}
+
+function updateStagePageDotsFromScroll() {
+  if (!stagePagesViewport || !stagePageDots) return;
+  const dots = stagePageDots.querySelectorAll('.stage-page-dot');
+  if (dots.length === 0) return;
+  const width = stagePagesViewport.clientWidth || 1;
+  const currentPage = Math.max(
+    0,
+    Math.min(dots.length - 1, Math.round(stagePagesViewport.scrollLeft / width))
+  );
+  dots.forEach((dot, idx) => dot.classList.toggle('is-active', idx === currentPage));
 }
 
 function escapeHtml(str) {
@@ -1240,18 +1627,60 @@ function renderSyncUI(snap) {
 
   renderPlayState();
   renderSongBar();
+  if (isStageMode) renderStageModeMeta();
 }
 
 // ============================================================================
 // Event Listeners
 // ============================================================================
 
-// Stage Lock
+// Stage Mode (triggered from the topbar lock button)
 stageLockBtn.addEventListener('click', () => {
-  isStageLocked = !isStageLocked;
-  if (isStageLocked) closeAllSheets();
-  renderStageLock();
-  showToast(isStageLocked ? 'Stage Lock ON' : 'Stage Lock OFF', 1500);
+  if (isStageMode) exitStageMode();
+  else enterStageMode();
+});
+
+stageExitBtn.addEventListener('click', exitStageMode);
+stagePlayBtn.addEventListener('click', togglePlay);
+
+stageBpmTrigger.addEventListener('click', () => {
+  restartFromBeatOne(stageBpmTrigger);
+});
+
+bpmDisplayWrap.addEventListener('click', () => {
+  if (engine.isPlaying) {
+    restartFromBeatOne(bpmDisplayWrap);
+  }
+});
+
+stagePagesViewport.addEventListener(
+  'scroll',
+  () => {
+    if (stagePageScrollRaf !== null) return;
+    stagePageScrollRaf = requestAnimationFrame(() => {
+      stagePageScrollRaf = null;
+      updateStagePageDotsFromScroll();
+    });
+  },
+  { passive: true }
+);
+
+stagePrevSongBtn.addEventListener('click', () => {
+  const sl = getActiveSetlist();
+  if (!sl || sl.songs.length === 0) return;
+  const prev =
+    activeSongIndex >= 0
+      ? (activeSongIndex - 1 + sl.songs.length) % sl.songs.length
+      : 0;
+  loadSongAtIndex(prev, { restartIfPlaying: true });
+});
+
+stageNextSongBtn.addEventListener('click', () => {
+  const sl = getActiveSetlist();
+  if (!sl || sl.songs.length === 0) return;
+  const next =
+    activeSongIndex >= 0 ? (activeSongIndex + 1) % sl.songs.length : 0;
+  loadSongAtIndex(next, { restartIfPlaying: true });
 });
 
 // Sheet Open / Close
@@ -1404,14 +1833,14 @@ prevSongBtn.addEventListener('click', () => {
   const sl = getActiveSetlist();
   if (!sl || sl.songs.length === 0) return;
   const prev = (activeSongIndex - 1 + sl.songs.length) % sl.songs.length;
-  loadSongAtIndex(prev);
+  loadSongAtIndex(prev, { restartIfPlaying: true });
 });
 
 nextSongBtn.addEventListener('click', () => {
   const sl = getActiveSetlist();
   if (!sl || sl.songs.length === 0) return;
   const next = (activeSongIndex + 1) % sl.songs.length;
-  loadSongAtIndex(next);
+  loadSongAtIndex(next, { restartIfPlaying: true });
 });
 
 saveSongBtn.addEventListener('click', updateActiveSong);
@@ -1695,9 +2124,10 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     togglePlay();
   } else if (e.key === 'Escape') {
+    if (isStageMode) exitStageMode();
     closeAllSheets();
     importModalBackdrop.hidden = true;
-  } else if (!isStageLocked) {
+  } else if (!isStageLocked && !isStageMode) {
     if (e.key === 'ArrowUp' || e.key === '+' || e.key === '=') {
       e.preventDefault();
       if (!guardFollowerControl()) setBpm(state.bpm + (e.shiftKey ? 5 : 1));
@@ -1733,6 +2163,7 @@ function handleIncomingHash() {
     } else {
       showToast('Invalid shared setlist link');
     }
+    return true;
   } else if (hash.startsWith('#room=')) {
     const code = normalizeRoomCode(hash.slice('#room='.length));
     history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -1741,7 +2172,9 @@ function handleIncomingHash() {
       openSheet(syncBackdrop);
       showToast(`Tap "Join & Arm" to enter room ${code}`, 3200);
     }
+    return true;
   }
+  return false;
 }
 
 window.addEventListener('hashchange', handleIncomingHash);
@@ -1764,7 +2197,13 @@ renderSetlistUI();
 renderSongBar();
 renderSyncUI(bandSync.getSnapshot());
 renderPlayState();
-handleIncomingHash();
+const hasIncomingHash = handleIncomingHash();
+if (!hasIncomingHash) {
+  const defaultSetlist = getActiveSetlist();
+  if (defaultSetlist && defaultSetlist.songs.length > 0) {
+    loadSongAtIndex(0, { broadcast: false });
+  }
+}
 
 // Register Service Worker for offline PWA support
 if ('serviceWorker' in navigator) {

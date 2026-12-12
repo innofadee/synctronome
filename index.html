@@ -33,7 +33,7 @@
       </div>
 
       <div class="topbar-actions">
-        <button class="icon-chip" id="stageLockBtn" type="button" aria-label="Toggle Stage Lock" aria-pressed="false" title="Stage Lock">
+        <button class="icon-chip" id="stageLockBtn" type="button" aria-label="Enter Stage Mode" aria-pressed="false" title="Stage Mode">
           <svg class="icon-sm" id="lockOpenIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
             <path d="M7 11V7a5 5 0 0 1 9.9-1"></path>
@@ -42,7 +42,7 @@
             <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
             <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
           </svg>
-          <span class="lock-label" id="stageLockLabel" hidden>LOCKED</span>
+          <span class="lock-label" id="stageLockLabel" hidden>STAGE</span>
         </button>
 
         <button class="chip-btn lockable" id="openSetlistBtn" type="button" aria-label="Open Setlist">
@@ -112,10 +112,10 @@
             <span class="side-song-label">PREV</span>
           </button>
 
-          <div class="bpm-display-wrap">
+          <button class="bpm-display-wrap" id="bpmDisplayWrap" type="button" aria-label="Tap BPM to restart Beat 1" title="Tap to restart from Beat 1">
             <output class="bpm-value" id="bpmValue" for="bpmSlider">120</output>
             <span class="bpm-unit">BPM</span>
-          </div>
+          </button>
 
           <button class="side-song-btn" id="nextSongBtn" type="button" aria-label="Next Song" hidden>
             <span class="side-song-arrow" aria-hidden="true">›</span>
@@ -168,10 +168,10 @@
             <span class="control-active-tag" id="currentPatternTag">Quarter</span>
           </div>
           <div class="sub-group" id="quickRhythmGroup">
-            <button class="sub-btn is-active" type="button" data-pattern="quarter" aria-label="Quarter">1</button>
-            <button class="sub-btn" type="button" data-pattern="eighth" aria-label="Eighth">2</button>
-            <button class="sub-btn" type="button" data-pattern="triplet" aria-label="Triplet">3</button>
-            <button class="sub-btn" type="button" data-pattern="sixteenth" aria-label="Sixteenth">4</button>
+            <button class="sub-btn is-active" type="button" data-pattern="quarter" aria-label="A: Quarter">A</button>
+            <button class="sub-btn" type="button" data-pattern="eighth" aria-label="B: Eighth">B</button>
+            <button class="sub-btn" type="button" data-pattern="triplet" aria-label="C: Triplet">C</button>
+            <button class="sub-btn" type="button" data-pattern="sixteenth" aria-label="D: Sixteenth">D</button>
             <button class="sub-btn sub-btn--more" id="openRhythmBtn" type="button" aria-label="More Rhythms">⋯</button>
           </div>
         </div>
@@ -195,6 +195,80 @@
       </button>
     </footer>
   </div>
+
+  <!-- Fullscreen Stage Mode -->
+  <section class="stage-mode" id="stageMode" hidden aria-label="Stage Mode">
+    <header class="stage-top">
+      <div class="stage-top-meta">
+        <button class="stage-bpm-trigger" id="stageBpmTrigger" type="button" aria-label="Tap BPM to restart Beat 1" title="Tap to restart from Beat 1">
+          <span class="stage-meta-pill">TEMPO (BPM)</span>
+          <div class="stage-bpm-row">
+            <span class="stage-bpm-value" id="stageBpmValue">120</span>
+            <span class="stage-tempo-marking" id="stageTempoMarking">Allegro</span>
+          </div>
+        </button>
+
+        <div class="stage-info-cols">
+          <div class="stage-info-cell">
+            <span class="stage-meta-pill">T.S.</span>
+            <span class="stage-ts-value" id="stageTsValue">4/4</span>
+          </div>
+          <div class="stage-info-cell">
+            <span class="stage-meta-pill">SUB DIV.</span>
+            <span class="stage-sub-value" id="stageSubValue">A · Quarter</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage-beat-row">
+        <div class="stage-beat-grid" id="stageBeatGrid" aria-label="Stage Beat Indicator"></div>
+        <button class="stage-play-diamond" id="stagePlayBtn" type="button" aria-label="Start or Stop Metronome" aria-pressed="false">
+          <span class="stage-diamond-bg" aria-hidden="true"></span>
+          <span class="stage-diamond-content">
+            <svg class="stage-play-icon" id="stagePlayIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M8 5.14v14l11-7-11-7z" />
+            </svg>
+            <span class="stage-beat-num" id="stageBeatNum" hidden>1</span>
+          </span>
+        </button>
+      </div>
+    </header>
+
+    <div class="stage-bar">
+      <button class="stage-exit-btn" id="stageExitBtn" type="button" aria-label="Exit Stage Mode">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+          <polyline points="16 17 21 12 16 7"></polyline>
+          <line x1="21" y1="12" x2="9" y2="12"></line>
+        </svg>
+        <span>Exit</span>
+      </button>
+
+      <div class="stage-setlist-meta">
+        <span class="stage-setlist-name" id="stageSetlistName">My Setlist</span>
+        <span class="stage-sync-pill" id="stageSyncPill" hidden>LEADER</span>
+      </div>
+    </div>
+
+    <div class="stage-pages-viewport" id="stagePagesViewport"></div>
+
+    <footer class="stage-footer">
+      <button class="stage-nav-btn" id="stagePrevSongBtn" type="button" aria-label="Previous Song">
+        <span class="stage-nav-arrow" aria-hidden="true">‹</span>
+        <span class="stage-nav-text">PREV</span>
+      </button>
+
+      <div class="stage-page-info">
+        <div class="stage-page-dots" id="stagePageDots"></div>
+        <span class="stage-song-counter" id="stageSongCounter">1 / 1</span>
+      </div>
+
+      <button class="stage-nav-btn" id="stageNextSongBtn" type="button" aria-label="Next Song">
+        <span class="stage-nav-text">NEXT</span>
+        <span class="stage-nav-arrow" aria-hidden="true">›</span>
+      </button>
+    </footer>
+  </section>
 
   <!-- 1. Sound, Stress & Visuals Sheet -->
   <div class="sheet-backdrop" id="settingsBackdrop" hidden>

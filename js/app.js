@@ -112,6 +112,53 @@ function hslToHex(h, s, l) {
   return `#${toHex(r1)}${toHex(g1)}${toHex(b1)}`;
 }
 
+function rgbToHsv(r, g, b) {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const d = max - min;
+  const v = max * 100;
+  const s = max === 0 ? 0 : (d / max) * 100;
+  let h = 0;
+  if (d !== 0) {
+    if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+    else if (max === gn) h = (bn - rn) / d + 2;
+    else h = (rn - gn) / d + 4;
+    h *= 60;
+  }
+  return { h: h % 360, s, v };
+}
+
+function hsvToHex(h, s, v) {
+  const hn = ((h % 360) + 360) % 360;
+  const sn = Math.max(0, Math.min(100, s)) / 100;
+  const vn = Math.max(0, Math.min(100, v)) / 100;
+  const c = vn * sn;
+  const x = c * (1 - Math.abs(((hn / 60) % 2) - 1));
+  const m = vn - c;
+  let r1 = 0;
+  let g1 = 0;
+  let b1 = 0;
+  if (hn < 60) { r1 = c; g1 = x; }
+  else if (hn < 120) { r1 = x; g1 = c; }
+  else if (hn < 180) { g1 = c; b1 = x; }
+  else if (hn < 240) { g1 = x; b1 = c; }
+  else if (hn < 300) { r1 = x; b1 = c; }
+  else { r1 = c; b1 = x; }
+  const toHex = (val) => Math.round((val + m) * 255).toString(16).padStart(2, '0');
+  return `#${toHex(r1)}${toHex(g1)}${toHex(b1)}`;
+}
+
+function blendHex(hexA, hexB, weightB) {
+  const a = hexToRgb(hexA);
+  const b = hexToRgb(hexB);
+  const w = Math.max(0, Math.min(1, weightB));
+  const mix = (x, y) => Math.round(x * (1 - w) + y * w).toString(16).padStart(2, '0');
+  return `#${mix(a.r, b.r)}${mix(a.g, b.g)}${mix(a.b, b.b)}`;
+}
+
 function computeRelativeLuminance(r, g, b) {
   const lin = (c) => {
     const v = c / 255;
@@ -126,32 +173,38 @@ function buildAutoThemeTokens(accentHex, mode = 'dark') {
   const { h, s, l } = rgbToHsl(r, g, b);
   const lum = computeRelativeLuminance(r, g, b);
   const contrast = lum > 0.34 ? '#0b0d12' : '#ffffff';
-  const accent2 = hslToHex((h + 346) % 360, Math.max(35, Math.min(95, s)), Math.max(26, Math.min(62, l - 10)));
-  const accentBright = hslToHex(h, Math.max(45, Math.min(100, s)), Math.max(48, Math.min(82, l + 11)));
+  const hueTint = hslToHex(h, Math.min(s, 72), 50);
+  const accent2 = hslToHex(
+    (h + 16) % 360,
+    Math.max(40, Math.min(88, s * 0.92)),
+    Math.max(30, Math.min(58, l - 10))
+  );
   const isLight = mode === 'light';
+  const accentBright = isLight
+    ? hslToHex(h, Math.max(42, Math.min(92, s)), Math.max(32, Math.min(62, l - 8)))
+    : hslToHex(h, Math.max(45, Math.min(92, s * 0.95)), Math.max(52, Math.min(82, l + 11)));
 
   if (isLight) {
-    const tint = Math.min(s * 0.25, 22);
-    const bg = hslToHex(h, tint, 95.5);
+    const bg = blendHex('#f4f6f9', hueTint, 0.04);
     return {
       metaColor: bg,
       flashRgb: `${r}, ${g}, ${b}`,
       vars: {
         '--bg': bg,
         '--surface': '#ffffff',
-        '--surface-elevated': hslToHex(h, Math.min(s * 0.22, 20), 91),
-        '--surface-hover': hslToHex(h, Math.min(s * 0.22, 20), 86),
+        '--surface-elevated': blendHex('#ebeef4', hueTint, 0.05),
+        '--surface-hover': blendHex('#dfe4ee', hueTint, 0.06),
         '--border': 'rgba(15, 23, 42, 0.09)',
         '--border-strong': 'rgba(15, 23, 42, 0.17)',
-        '--text': hslToHex(h, Math.min(s * 0.28, 24), 11),
-        '--text-muted': hslToHex(h, Math.min(s * 0.16, 16), 36),
-        '--text-dim': hslToHex(h, Math.min(s * 0.14, 14), 56),
+        '--text': blendHex('#111827', hueTint, 0.03),
+        '--text-muted': blendHex('#4b5563', hueTint, 0.04),
+        '--text-dim': blendHex('#8d96a8', hueTint, 0.04),
         '--accent': hex,
         '--accent-2': accent2,
         '--accent-bright': accentBright,
         '--accent-contrast': contrast,
-        '--accent-glow': `rgba(${r}, ${g}, ${b}, 0.28)`,
-        '--accent-soft': `rgba(${r}, ${g}, ${b}, 0.13)`,
+        '--accent-glow': `rgba(${r}, ${g}, ${b}, 0.26)`,
+        '--accent-soft': `rgba(${r}, ${g}, ${b}, 0.12)`,
         '--flash-rgb': `${r}, ${g}, ${b}`,
         '--danger': '#dc2626',
         '--danger-glow': 'rgba(220, 38, 38, 0.28)',
@@ -160,27 +213,26 @@ function buildAutoThemeTokens(accentHex, mode = 'dark') {
     };
   }
 
-  const tint = Math.min(s * 0.28, 22);
-  const bg = hslToHex(h, tint, 5.5);
+  const bg = blendHex('#0c0e13', hueTint, 0.045);
   return {
     metaColor: bg,
     flashRgb: `${r}, ${g}, ${b}`,
     vars: {
       '--bg': bg,
-      '--surface': hslToHex(h, Math.min(s * 0.26, 20), 9.5),
-      '--surface-elevated': hslToHex(h, Math.min(s * 0.24, 18), 14),
-      '--surface-hover': hslToHex(h, Math.min(s * 0.24, 18), 19),
-      '--border': 'rgba(255, 255, 255, 0.09)',
-      '--border-strong': 'rgba(255, 255, 255, 0.17)',
-      '--text': hslToHex(h, Math.min(s * 0.2, 18), 96),
-      '--text-muted': hslToHex(h, Math.min(s * 0.18, 15), 64),
-      '--text-dim': hslToHex(h, Math.min(s * 0.16, 14), 43),
+      '--surface': blendHex('#13161f', hueTint, 0.055),
+      '--surface-elevated': blendHex('#1c202c', hueTint, 0.065),
+      '--surface-hover': blendHex('#252a39', hueTint, 0.075),
+      '--border': 'rgba(255, 255, 255, 0.085)',
+      '--border-strong': 'rgba(255, 255, 255, 0.16)',
+      '--text': blendHex('#f4f6fa', hueTint, 0.025),
+      '--text-muted': blendHex('#9097aa', hueTint, 0.04),
+      '--text-dim': blendHex('#5d6478', hueTint, 0.04),
       '--accent': hex,
       '--accent-2': accent2,
       '--accent-bright': accentBright,
       '--accent-contrast': contrast,
-      '--accent-glow': `rgba(${r}, ${g}, ${b}, 0.38)`,
-      '--accent-soft': `rgba(${r}, ${g}, ${b}, 0.16)`,
+      '--accent-glow': `rgba(${r}, ${g}, ${b}, 0.34)`,
+      '--accent-soft': `rgba(${r}, ${g}, ${b}, 0.15)`,
       '--flash-rgb': `${r}, ${g}, ${b}`,
       '--danger': '#ef4444',
       '--danger-glow': 'rgba(239, 68, 68, 0.36)',
@@ -349,9 +401,13 @@ const accentPowerValue = document.getElementById('accentPowerValue');
 const flashModeButtons = document.querySelectorAll('#flashModeGroup .segment-btn');
 const themeButtons = document.querySelectorAll('#themeGroup .theme-swatch');
 const customSwatchDot = document.getElementById('customSwatchDot');
-const customAccentInput = document.getElementById('customAccentInput');
 const customAccentHex = document.getElementById('customAccentHex');
 const customThemeModeBtn = document.getElementById('customThemeModeBtn');
+const customSpectrumPanel = document.getElementById('customSpectrumPanel');
+const spectrumPad = document.getElementById('spectrumPad');
+const spectrumPadThumb = document.getElementById('spectrumPadThumb');
+const spectrumHueBar = document.getElementById('spectrumHueBar');
+const spectrumHueThumb = document.getElementById('spectrumHueThumb');
 const wakeLockToggle = document.getElementById('wakeLockToggle');
 
 // Rhythm Sheet
@@ -423,6 +479,8 @@ let isCalibrating = false;
 let pendingImportSetlist = null;
 const SHEET_BACKDROPS = [settingsBackdrop, rhythmBackdrop, setlistBackdrop, syncBackdrop];
 let uiHistoryStack = [];
+const initRgb = hexToRgb(state.customAccent);
+let customHsv = rgbToHsv(initRgb.r, initRgb.g, initRgb.b);
 
 let beatBarEls = [];
 let stageBeatBarEls = [];
@@ -801,14 +859,25 @@ function renderCustomThemeControls() {
   if (customSwatchDot) {
     customSwatchDot.style.background = hex;
   }
-  if (customAccentInput) {
-    customAccentInput.value = hex;
-  }
   if (customAccentHex) {
     customAccentHex.textContent = hex.toUpperCase();
   }
   if (customThemeModeBtn) {
     customThemeModeBtn.textContent = state.customThemeMode === 'light' ? 'Light' : 'Dark';
+  }
+  if (customSpectrumPanel) {
+    customSpectrumPanel.hidden = state.theme !== 'custom';
+  }
+  if (spectrumPad && spectrumPadThumb) {
+    spectrumPad.style.backgroundColor = `hsl(${Math.round(customHsv.h)}, 100%, 50%)`;
+    spectrumPadThumb.style.left = `${customHsv.s}%`;
+    spectrumPadThumb.style.top = `${100 - customHsv.v}%`;
+    spectrumPadThumb.style.backgroundColor = hex;
+  }
+  if (spectrumHueThumb) {
+    const huePct = (customHsv.h / 360) * 100;
+    spectrumHueThumb.style.left = `clamp(11px, ${huePct}%, calc(100% - 11px))`;
+    spectrumHueThumb.style.backgroundColor = `hsl(${Math.round(customHsv.h)}, 100%, 50%)`;
   }
 }
 
@@ -2318,17 +2387,69 @@ themeButtons.forEach((btn) => {
   });
 });
 
-if (customAccentInput) {
-  customAccentInput.addEventListener('input', (e) => {
-    state.customAccent = normalizeHexColor(e.target.value, state.customAccent);
-    applyTheme('custom');
-  });
-  customAccentInput.addEventListener('change', (e) => {
-    state.customAccent = normalizeHexColor(e.target.value, state.customAccent);
-    applyTheme('custom');
+function applySpectrumHsv(persist = false) {
+  state.customAccent = hsvToHex(customHsv.h, customHsv.s, customHsv.v);
+  applyTheme('custom');
+  if (persist) {
     savePreferences(state);
-  });
+  }
 }
+
+function attachSpectrumDrag(el, onUpdate) {
+  if (!el) return;
+  let dragging = false;
+  let pointerId = null;
+
+  const updateFromEvent = (e, persist) => {
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    onUpdate(nx, ny, persist);
+  };
+
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    dragging = true;
+    pointerId = e.pointerId;
+    el.setPointerCapture(pointerId);
+    updateFromEvent(e, false);
+  });
+
+  el.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    updateFromEvent(e, false);
+  });
+
+  const finish = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    updateFromEvent(e, true);
+    if (pointerId !== null) {
+      try {
+        el.releasePointerCapture(pointerId);
+      } catch {
+        // ignore
+      }
+      pointerId = null;
+    }
+  };
+
+  el.addEventListener('pointerup', finish);
+  el.addEventListener('pointercancel', finish);
+}
+
+attachSpectrumDrag(spectrumPad, (nx, ny, persist) => {
+  customHsv.s = nx * 100;
+  customHsv.v = (1 - ny) * 100;
+  applySpectrumHsv(persist);
+});
+
+attachSpectrumDrag(spectrumHueBar, (nx, _ny, persist) => {
+  customHsv.h = Math.min(359.9, nx * 360);
+  applySpectrumHsv(persist);
+});
 
 if (customThemeModeBtn) {
   customThemeModeBtn.addEventListener('click', () => {

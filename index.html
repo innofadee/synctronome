@@ -368,13 +368,18 @@
                 <span class="swatch-dot" id="customSwatchDot" style="background: #a855f7"></span>
                 <span>Auto Custom</span>
               </button>
-              <label class="custom-color-picker" title="Choose Accent Color">
-                <input type="color" id="customAccentInput" value="#a855f7" aria-label="Choose custom accent color" />
-                <span class="custom-color-hex" id="customAccentHex">#A855F7</span>
-              </label>
+              <span class="custom-color-hex" id="customAccentHex">#A855F7</span>
               <button class="custom-mode-btn" id="customThemeModeBtn" type="button" aria-label="Toggle auto theme dark or light base">
                 Dark
               </button>
+            </div>
+            <div class="spectrum-panel" id="customSpectrumPanel" hidden>
+              <div class="spectrum-pad" id="spectrumPad" role="slider" tabindex="0" aria-label="Color saturation and brightness spectrum">
+                <span class="spectrum-pad-thumb" id="spectrumPadThumb"></span>
+              </div>
+              <div class="spectrum-hue-bar" id="spectrumHueBar" role="slider" tabindex="0" aria-label="Color hue spectrum" aria-valuemin="0" aria-valuemax="360">
+                <span class="spectrum-hue-thumb" id="spectrumHueThumb"></span>
+              </div>
             </div>
           </div>
         </div>

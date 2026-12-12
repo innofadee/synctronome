@@ -1,108 +1,128 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <radialGradient id="bg" cx="50%" cy="38%" r="72%">
-      <stop offset="0%" stop-color="#1d2232" />
-      <stop offset="100%" stop-color="#0b0c10" />
+    <radialGradient id="bgA3" cx="50%" cy="34%" r="74%">
+      <stop offset="0%" stop-color="#1f273b" />
+      <stop offset="65%" stop-color="#0f131d" />
+      <stop offset="100%" stop-color="#080a0f" />
     </radialGradient>
-    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.28" />
-      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0" />
+    <radialGradient id="haloA3" cx="52%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.24" />
+      <stop offset="55%" stop-color="#38bdf8" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
     </radialGradient>
-    <linearGradient id="amberGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#fde68a" />
-      <stop offset="45%" stop-color="#fbbf24" />
-      <stop offset="100%" stop-color="#ea580c" />
+    <linearGradient id="glassBodyA3" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2c364f" />
+      <stop offset="55%" stop-color="#192030" />
+      <stop offset="100%" stop-color="#0f1420" />
     </linearGradient>
-    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#fbbf24" />
-      <stop offset="100%" stop-color="#ea580c" />
+    <linearGradient id="rimA3" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.05" />
     </linearGradient>
-    <linearGradient id="frameGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#282f44" />
-      <stop offset="100%" stop-color="#141824" />
+    <linearGradient id="needleAmber3" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ea580c" />
+      <stop offset="52%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#fffbeb" />
+    </linearGradient>
+    <linearGradient id="needleCyan3" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0284c7" />
+      <stop offset="58%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#e0f2fe" />
+    </linearGradient>
+    <linearGradient id="arcCyan3" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.42" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.98" />
+    </linearGradient>
+    <linearGradient id="arcAmber3" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.42" />
+      <stop offset="100%" stop-color="#fbbf24" stop-opacity="0.98" />
     </linearGradient>
   </defs>
 
-  <!-- Rounded app tile -->
-  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <!-- App Tile -->
+  <rect width="512" height="512" rx="112" fill="url(#bgA3)" />
+  <circle cx="256" cy="256" r="210" fill="url(#haloA3)" />
 
-  <!-- Subtle ambient glow -->
-  <circle cx="256" cy="256" r="190" fill="url(#coreGlow)" />
-
-  <!-- Outer Sync Pulse Arcs (left & right) -->
+  <!-- Outer Precision Sync Arrows -->
   <path
-    d="M126 164 A162 162 0 0 0 126 348"
+    d="M84 266 A174 174 0 0 1 364 118"
     fill="none"
-    stroke="url(#ringGrad)"
+    stroke="url(#arcCyan3)"
     stroke-width="14"
     stroke-linecap="round"
-    opacity="0.38"
   />
   <path
-    d="M386 164 A162 162 0 0 1 386 348"
-    fill="none"
-    stroke="url(#ringGrad)"
-    stroke-width="14"
-    stroke-linecap="round"
-    opacity="0.38"
-  />
-
-  <!-- Inner Sync Pulse Arcs -->
-  <path
-    d="M158 192 A120 120 0 0 0 158 320"
-    fill="none"
-    stroke="url(#ringGrad)"
-    stroke-width="16"
-    stroke-linecap="round"
-    opacity="0.82"
-  />
-  <path
-    d="M354 192 A120 120 0 0 1 354 320"
-    fill="none"
-    stroke="url(#ringGrad)"
-    stroke-width="16"
-    stroke-linecap="round"
-    opacity="0.82"
-  />
-
-  <!-- Center Stage Diamond Body -->
-  <path
-    d="M256 112 L348 256 L256 400 L164 256 Z"
-    fill="url(#frameGrad)"
-    stroke="#38415c"
-    stroke-width="10"
+    d="M367 97 L384 134 L345 127 Z"
+    fill="#38bdf8"
+    stroke="#38bdf8"
+    stroke-width="6"
     stroke-linejoin="round"
   />
 
-  <!-- Inner precision beat track -->
   <path
-    d="M256 148 L318 256 L256 364 L194 256 Z"
+    d="M428 246 A174 174 0 0 1 148 394"
     fill="none"
-    stroke="#ffffff"
-    stroke-opacity="0.07"
-    stroke-width="4"
+    stroke="url(#arcAmber3)"
+    stroke-width="14"
+    stroke-linecap="round"
+  />
+  <path
+    d="M145 415 L128 378 L167 385 Z"
+    fill="#fbbf24"
+    stroke="#fbbf24"
+    stroke-width="6"
     stroke-linejoin="round"
   />
 
-  <!-- Center vertical tick -->
-  <line x1="256" y1="162" x2="256" y2="338" stroke="#475273" stroke-width="6" stroke-linecap="round" opacity="0.6" />
-
-  <!-- Pendulum Needle sweeping right -->
-  <line
-    x1="256"
-    y1="336"
-    x2="338"
-    y2="162"
-    stroke="url(#amberGrad)"
-    stroke-width="20"
-    stroke-linecap="round"
+  <!-- Unified Classic Metronome Silhouette -->
+  <path
+    d="M226 122 C228 112 236 106 246 106 L266 106 C276 106 284 112 286 122 L346 374 C349 387 339 398 326 398 L186 398 C173 398 163 387 166 374 Z"
+    fill="url(#glassBodyA3)"
+    stroke="url(#rimA3)"
+    stroke-width="3"
   />
 
-  <!-- Glowing Beat Tip Node -->
-  <circle cx="338" cy="162" r="24" fill="#f59e0b" opacity="0.35" />
-  <circle cx="338" cy="162" r="14" fill="#fef3c7" stroke="#f59e0b" stroke-width="5" />
+  <!-- Inner Faceplate & Tempo Scale Marks -->
+  <path
+    d="M238 144 L274 144 L314 364 L198 364 Z"
+    fill="#0a0d15"
+    fill-opacity="0.58"
+  />
+  <line x1="256" y1="158" x2="256" y2="342" stroke="#ffffff" stroke-opacity="0.09" stroke-width="3" stroke-linecap="round" />
+  <line x1="246" y1="202" x2="266" y2="202" stroke="#ffffff" stroke-opacity="0.12" stroke-width="3" stroke-linecap="round" />
+  <line x1="242" y1="242" x2="270" y2="242" stroke="#ffffff" stroke-opacity="0.12" stroke-width="3" stroke-linecap="round" />
+  <line x1="238" y1="282" x2="274" y2="282" stroke="#ffffff" stroke-opacity="0.12" stroke-width="3" stroke-linecap="round" />
 
-  <!-- Base Pivot -->
-  <circle cx="256" cy="336" r="24" fill="url(#amberGrad)" />
-  <circle cx="256" cy="336" r="9" fill="#0d0e12" />
+  <!-- Rear Follower Pendulum (Cyan, parallel locked angle) -->
+  <g opacity="0.94">
+    <line
+      x1="226"
+      y1="340"
+      x2="282"
+      y2="178"
+      stroke="url(#needleCyan3)"
+      stroke-width="11"
+      stroke-linecap="round"
+    />
+    <circle cx="282" cy="178" r="14" fill="#38bdf8" fill-opacity="0.28" />
+    <circle cx="282" cy="178" r="7.5" fill="#e0f2fe" stroke="#38bdf8" stroke-width="3" />
+    <circle cx="226" cy="340" r="11" fill="#0ea5e9" />
+  </g>
+
+  <!-- Front Leader Pendulum (Amber, parallel locked angle) -->
+  <g>
+    <line
+      x1="264"
+      y1="340"
+      x2="320"
+      y2="178"
+      stroke="url(#needleAmber3)"
+      stroke-width="13"
+      stroke-linecap="round"
+    />
+    <circle cx="320" cy="178" r="19" fill="#f59e0b" fill-opacity="0.32" />
+    <circle cx="320" cy="178" r="9.5" fill="#fffbeb" stroke="#f59e0b" stroke-width="3.5" />
+    <circle cx="264" cy="340" r="13" fill="#f59e0b" />
+    <circle cx="264" cy="340" r="5" fill="#0f1420" />
+  </g>
 </svg>

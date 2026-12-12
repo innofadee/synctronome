@@ -525,6 +525,16 @@ export class MetronomeEngine {
     this.lastScheduledBeatTime = -Infinity;
   }
 
+  // Full audio teardown when leaving the page (e.g. Android Back / navigation away)
+  shutdown() {
+    this.keepAliveInRoom = false;
+    this.stop();
+    this._stopSilentIOSAudio();
+    if (this.audioCtx && this.audioCtx.state === 'running') {
+      this.audioCtx.suspend().catch(() => {});
+    }
+  }
+
   setBpm(bpm) {
     this.bpm = Math.max(20, Math.min(300, Math.round(bpm)));
   }

@@ -62,6 +62,155 @@ function getTempoMarking(bpm) {
   return TEMPO_MARKINGS.find((t) => bpm <= t.max)?.name || 'Allegro';
 }
 
+function normalizeHexColor(hex, fallback = '#a855f7') {
+  const m = String(hex || '').trim().match(/^#?([0-9a-f]{6})$/i);
+  return m ? `#${m[1].toLowerCase()}` : fallback;
+}
+
+function hexToRgb(hex) {
+  const clean = normalizeHexColor(hex).slice(1);
+  return {
+    r: parseInt(clean.slice(0, 2), 16),
+    g: parseInt(clean.slice(2, 4), 16),
+    b: parseInt(clean.slice(4, 6), 16),
+  };
+}
+
+function rgbToHsl(r, g, b) {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  if (max === min) return { h: 0, s: 0, l: l * 100 };
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+  else if (max === gn) h = (bn - rn) / d + 2;
+  else h = (rn - gn) / d + 4;
+  return { h: (h * 60) % 360, s: s * 100, l: l * 100 };
+}
+
+function hslToHex(h, s, l) {
+  const sn = Math.max(0, Math.min(100, s)) / 100;
+  const ln = Math.max(0, Math.min(100, l)) / 100;
+  const c = (1 - Math.abs(2 * ln - 1)) * sn;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = ln - c / 2;
+  let r1 = 0;
+  let g1 = 0;
+  let b1 = 0;
+  if (h < 60) { r1 = c; g1 = x; }
+  else if (h < 120) { r1 = x; g1 = c; }
+  else if (h < 180) { g1 = c; b1 = x; }
+  else if (h < 240) { g1 = x; b1 = c; }
+  else if (h < 300) { r1 = x; b1 = c; }
+  else { r1 = c; b1 = x; }
+  const toHex = (v) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+  return `#${toHex(r1)}${toHex(g1)}${toHex(b1)}`;
+}
+
+function computeRelativeLuminance(r, g, b) {
+  const lin = (c) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function buildAutoThemeTokens(accentHex, mode = 'dark') {
+  const hex = normalizeHexColor(accentHex);
+  const { r, g, b } = hexToRgb(hex);
+  const { h, s, l } = rgbToHsl(r, g, b);
+  const lum = computeRelativeLuminance(r, g, b);
+  const contrast = lum > 0.34 ? '#0b0d12' : '#ffffff';
+  const accent2 = hslToHex((h + 346) % 360, Math.max(35, Math.min(95, s)), Math.max(26, Math.min(62, l - 10)));
+  const accentBright = hslToHex(h, Math.max(45, Math.min(100, s)), Math.max(48, Math.min(82, l + 11)));
+  const isLight = mode === 'light';
+
+  if (isLight) {
+    const tint = Math.min(s * 0.25, 22);
+    const bg = hslToHex(h, tint, 95.5);
+    return {
+      metaColor: bg,
+      flashRgb: `${r}, ${g}, ${b}`,
+      vars: {
+        '--bg': bg,
+        '--surface': '#ffffff',
+        '--surface-elevated': hslToHex(h, Math.min(s * 0.22, 20), 91),
+        '--surface-hover': hslToHex(h, Math.min(s * 0.22, 20), 86),
+        '--border': 'rgba(15, 23, 42, 0.09)',
+        '--border-strong': 'rgba(15, 23, 42, 0.17)',
+        '--text': hslToHex(h, Math.min(s * 0.28, 24), 11),
+        '--text-muted': hslToHex(h, Math.min(s * 0.16, 16), 36),
+        '--text-dim': hslToHex(h, Math.min(s * 0.14, 14), 56),
+        '--accent': hex,
+        '--accent-2': accent2,
+        '--accent-bright': accentBright,
+        '--accent-contrast': contrast,
+        '--accent-glow': `rgba(${r}, ${g}, ${b}, 0.28)`,
+        '--accent-soft': `rgba(${r}, ${g}, ${b}, 0.13)`,
+        '--flash-rgb': `${r}, ${g}, ${b}`,
+        '--danger': '#dc2626',
+        '--danger-glow': 'rgba(220, 38, 38, 0.28)',
+        '--success': '#16a34a',
+      },
+    };
+  }
+
+  const tint = Math.min(s * 0.28, 22);
+  const bg = hslToHex(h, tint, 5.5);
+  return {
+    metaColor: bg,
+    flashRgb: `${r}, ${g}, ${b}`,
+    vars: {
+      '--bg': bg,
+      '--surface': hslToHex(h, Math.min(s * 0.26, 20), 9.5),
+      '--surface-elevated': hslToHex(h, Math.min(s * 0.24, 18), 14),
+      '--surface-hover': hslToHex(h, Math.min(s * 0.24, 18), 19),
+      '--border': 'rgba(255, 255, 255, 0.09)',
+      '--border-strong': 'rgba(255, 255, 255, 0.17)',
+      '--text': hslToHex(h, Math.min(s * 0.2, 18), 96),
+      '--text-muted': hslToHex(h, Math.min(s * 0.18, 15), 64),
+      '--text-dim': hslToHex(h, Math.min(s * 0.16, 14), 43),
+      '--accent': hex,
+      '--accent-2': accent2,
+      '--accent-bright': accentBright,
+      '--accent-contrast': contrast,
+      '--accent-glow': `rgba(${r}, ${g}, ${b}, 0.38)`,
+      '--accent-soft': `rgba(${r}, ${g}, ${b}, 0.16)`,
+      '--flash-rgb': `${r}, ${g}, ${b}`,
+      '--danger': '#ef4444',
+      '--danger-glow': 'rgba(239, 68, 68, 0.36)',
+      '--success': '#22c55e',
+    },
+  };
+}
+
+const CUSTOM_THEME_VAR_KEYS = [
+  '--bg',
+  '--surface',
+  '--surface-elevated',
+  '--surface-hover',
+  '--border',
+  '--border-strong',
+  '--text',
+  '--text-muted',
+  '--text-dim',
+  '--accent',
+  '--accent-2',
+  '--accent-bright',
+  '--accent-contrast',
+  '--accent-glow',
+  '--accent-soft',
+  '--flash-rgb',
+  '--danger',
+  '--danger-glow',
+  '--success',
+];
+
 function loadState() {
   const defaults = {
     // Always start with clean metronome state on launch
@@ -75,6 +224,8 @@ function loadState() {
     accentPower: 70,
     flashMode: 'off', // 'off' | 'accent' | 'all'
     theme: 'amber',
+    customAccent: '#a855f7',
+    customThemeMode: 'dark',
     keepAwake: true,
   };
   try {
@@ -92,7 +243,9 @@ function loadState() {
         Math.min(100, Math.round(Number(p.accentPower ?? defaults.accentPower)))
       ),
       flashMode: ['off', 'accent', 'all'].includes(p.flashMode) ? p.flashMode : defaults.flashMode,
-      theme: THEME_META_COLORS[p.theme] ? p.theme : defaults.theme,
+      theme: p.theme === 'custom' || THEME_META_COLORS[p.theme] ? p.theme : defaults.theme,
+      customAccent: normalizeHexColor(p.customAccent, defaults.customAccent),
+      customThemeMode: p.customThemeMode === 'light' ? 'light' : 'dark',
       keepAwake: p.keepAwake !== false,
     };
   } catch {
@@ -110,6 +263,8 @@ function savePreferences(state) {
         accentPower: state.accentPower,
         flashMode: state.flashMode,
         theme: state.theme,
+        customAccent: state.customAccent,
+        customThemeMode: state.customThemeMode,
         keepAwake: state.keepAwake,
       })
     );
@@ -146,11 +301,8 @@ const playIcon = document.getElementById('playIcon');
 const stopIcon = document.getElementById('stopIcon');
 const playBtnLabel = document.getElementById('playBtnLabel');
 
-// Stage Lock & Fullscreen Stage Mode
+// Stage Mode
 const stageLockBtn = document.getElementById('stageLockBtn');
-const lockOpenIcon = document.getElementById('lockOpenIcon');
-const lockClosedIcon = document.getElementById('lockClosedIcon');
-const stageLockLabel = document.getElementById('stageLockLabel');
 const stageModeEl = document.getElementById('stageMode');
 const stageBpmTrigger = document.getElementById('stageBpmTrigger');
 const stageBpmValue = document.getElementById('stageBpmValue');
@@ -196,6 +348,10 @@ const accentPowerSlider = document.getElementById('accentPowerSlider');
 const accentPowerValue = document.getElementById('accentPowerValue');
 const flashModeButtons = document.querySelectorAll('#flashModeGroup .segment-btn');
 const themeButtons = document.querySelectorAll('#themeGroup .theme-swatch');
+const customSwatchDot = document.getElementById('customSwatchDot');
+const customAccentInput = document.getElementById('customAccentInput');
+const customAccentHex = document.getElementById('customAccentHex');
+const customThemeModeBtn = document.getElementById('customThemeModeBtn');
 const wakeLockToggle = document.getElementById('wakeLockToggle');
 
 // Rhythm Sheet
@@ -262,10 +418,11 @@ const state = loadState();
 let setlistStore = loadSetlistStore();
 let activeSongIndex = -1;
 let syncedSongTitle = '';
-let isStageLocked = false;
 let isStageMode = false;
 let isCalibrating = false;
 let pendingImportSetlist = null;
+const SHEET_BACKDROPS = [settingsBackdrop, rhythmBackdrop, setlistBackdrop, syncBackdrop];
+let uiHistoryStack = [];
 
 let beatBarEls = [];
 let stageBeatBarEls = [];
@@ -302,15 +459,45 @@ function updateSliderFill(slider) {
   slider.style.background = `linear-gradient(90deg, var(--accent) 0%, var(--accent) ${pct}%, var(--surface-elevated) ${pct}%)`;
 }
 
-function openSheet(backdropEl) {
-  if (isStageLocked) return;
-  backdropEl.hidden = false;
+function pushUiHistory(layer) {
+  uiHistoryStack.push(layer);
+  try {
+    history.pushState({ syncUiDepth: uiHistoryStack.length }, '');
+  } catch {
+    // ignore
+  }
 }
 
-function closeAllSheets() {
-  [settingsBackdrop, rhythmBackdrop, setlistBackdrop, syncBackdrop].forEach((el) => {
+function popUiHistoryTo(layer) {
+  const idx = uiHistoryStack.lastIndexOf(layer);
+  if (idx === -1) return;
+  const steps = uiHistoryStack.length - idx;
+  uiHistoryStack.length = idx;
+  const currentDepth = history.state?.syncUiDepth ?? 0;
+  if (currentDepth > idx && steps > 0) {
+    try {
+      history.go(-steps);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function openSheet(backdropEl) {
+  const alreadyOpen = SHEET_BACKDROPS.some((el) => !el.hidden);
+  backdropEl.hidden = false;
+  if (!alreadyOpen) {
+    pushUiHistory('sheet');
+  }
+}
+
+function closeAllSheets({ fromHistory = false } = {}) {
+  SHEET_BACKDROPS.forEach((el) => {
     el.hidden = true;
   });
+  if (!fromHistory) {
+    popUiHistoryTo('sheet');
+  }
 }
 
 // ============================================================================
@@ -609,14 +796,47 @@ function syncEngineWithState() {
   engine.setAccentPower(state.accentPower / 100);
 }
 
+function renderCustomThemeControls() {
+  const hex = normalizeHexColor(state.customAccent);
+  if (customSwatchDot) {
+    customSwatchDot.style.background = hex;
+  }
+  if (customAccentInput) {
+    customAccentInput.value = hex;
+  }
+  if (customAccentHex) {
+    customAccentHex.textContent = hex.toUpperCase();
+  }
+  if (customThemeModeBtn) {
+    customThemeModeBtn.textContent = state.customThemeMode === 'light' ? 'Light' : 'Dark';
+  }
+}
+
 function applyTheme(themeId) {
-  const valid = THEME_META_COLORS[themeId] ? themeId : 'amber';
+  const isCustom = themeId === 'custom';
+  const valid = isCustom ? 'custom' : THEME_META_COLORS[themeId] ? themeId : 'amber';
   state.theme = valid;
   document.documentElement.dataset.theme = valid;
-  if (themeColorMeta) {
-    themeColorMeta.setAttribute('content', THEME_META_COLORS[valid]);
+
+  let metaColor = THEME_META_COLORS[valid] || THEME_META_COLORS.amber;
+  let flashRgb = THEME_FLASH_RGB[valid] || THEME_FLASH_RGB.amber;
+
+  if (isCustom) {
+    const auto = buildAutoThemeTokens(state.customAccent, state.customThemeMode);
+    Object.entries(auto.vars).forEach(([k, v]) => {
+      document.documentElement.style.setProperty(k, v);
+    });
+    metaColor = auto.metaColor;
+    flashRgb = auto.flashRgb;
+  } else {
+    CUSTOM_THEME_VAR_KEYS.forEach((k) => {
+      document.documentElement.style.removeProperty(k);
+    });
   }
-  const flashRgb = THEME_FLASH_RGB[valid] || THEME_FLASH_RGB.amber;
+
+  if (themeColorMeta) {
+    themeColorMeta.setAttribute('content', metaColor);
+  }
   if (flashOverlay) {
     flashOverlay.style.setProperty('--flash-rgb', flashRgb);
     flashOverlay.style.background = `radial-gradient(circle at 50% 42%, rgba(${flashRgb}, 0.22) 0%, rgba(${flashRgb}, 0.42) 100%)`;
@@ -625,6 +845,7 @@ function applyTheme(themeId) {
   themeButtons.forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.theme === valid);
   });
+  renderCustomThemeControls();
 }
 
 function renderBeatBars() {
@@ -801,12 +1022,7 @@ function renderPlayState() {
 }
 
 function renderStageLock() {
-  const active = isStageLocked || isStageMode;
-  appEl.classList.toggle('is-stage-locked', isStageLocked);
-  stageLockBtn.setAttribute('aria-pressed', String(active));
-  setElHidden(lockOpenIcon, active);
-  setElHidden(lockClosedIcon, !active);
-  stageLockLabel.hidden = !active;
+  stageLockBtn.setAttribute('aria-pressed', String(isStageMode));
 }
 
 // ============================================================================
@@ -1288,19 +1504,26 @@ const STAGE_PAGE_SIZE = 8;
 
 function enterStageMode() {
   closeAllSheets();
+  const wasStageMode = isStageMode;
   isStageMode = true;
   stageModeEl.hidden = false;
   renderStageLock();
   renderStageModeMeta();
   renderStageModePages();
   scrollStageToActiveSong(false);
+  if (!wasStageMode) {
+    pushUiHistory('stage');
+  }
 }
 
-function exitStageMode() {
+function exitStageMode({ fromHistory = false } = {}) {
   cancelCountIn();
   isStageMode = false;
   stageModeEl.hidden = true;
   renderStageLock();
+  if (!fromHistory) {
+    popUiHistoryTo('stage');
+  }
 }
 
 function cancelCountIn() {
@@ -1621,27 +1844,39 @@ function escapeHtml(str) {
 }
 
 function openImportModal(setlist, title, desc) {
+  const wasHidden = importModalBackdrop.hidden;
   pendingImportSetlist = setlist;
   importModalTitle.textContent = title;
   importModalDesc.textContent = desc;
   importModalBackdrop.hidden = false;
+  if (wasHidden) {
+    pushUiHistory('import');
+  }
+}
+
+function closeImportModal({ fromHistory = false } = {}) {
+  pendingImportSetlist = null;
+  importModalBackdrop.hidden = true;
+  if (!fromHistory) {
+    popUiHistoryTo('import');
+  }
 }
 
 function commitImportSetlist() {
   if (!pendingImportSetlist) return;
-  setlistStore.setlists.push(pendingImportSetlist);
-  setlistStore.activeSetlistId = pendingImportSetlist.id;
-  activeSongIndex = pendingImportSetlist.songs.length > 0 ? 0 : -1;
+  const imported = pendingImportSetlist;
+  setlistStore.setlists.push(imported);
+  setlistStore.activeSetlistId = imported.id;
+  activeSongIndex = imported.songs.length > 0 ? 0 : -1;
   saveSetlistStore(setlistStore);
 
-  importModalBackdrop.hidden = true;
+  closeImportModal();
   if (activeSongIndex === 0 && !isFollowerLocked()) {
     loadSongAtIndex(0);
   }
   renderSetlistUI();
   renderSongBar();
-  showToast(`Imported "${pendingImportSetlist.name}"`);
-  pendingImportSetlist = null;
+  showToast(`Imported "${imported.name}"`);
 }
 
 async function shareOrCopy(title, text, url) {
@@ -1670,10 +1905,11 @@ function renderSyncUI(snap) {
 
   syncNavDot.classList.toggle('is-connected', connected);
   syncNavDot.classList.toggle('is-connecting', connecting);
+  openSyncBtn.classList.toggle('is-sync-connected', connected);
   syncNavLabel.textContent = connected
-    ? `${snap.roomCode}`
+    ? `SYNC-${snap.roomCode}`
     : connecting
-    ? '...'
+    ? 'SYNC...'
     : 'SYNC';
 
   if (connected) {
@@ -1825,13 +2061,13 @@ function renderSyncUI(snap) {
 // Event Listeners
 // ============================================================================
 
-// Stage Mode (triggered from the topbar lock button)
+// Stage Mode (triggered from the topbar STAGE button)
 stageLockBtn.addEventListener('click', () => {
   if (isStageMode) exitStageMode();
   else enterStageMode();
 });
 
-stageExitBtn.addEventListener('click', exitStageMode);
+stageExitBtn.addEventListener('click', () => exitStageMode());
 
 stageFlashBtn.addEventListener('click', () => {
   const order = ['off', 'accent', 'all'];
@@ -1881,6 +2117,11 @@ stageNextSongBtn.addEventListener('click', () => {
   loadSongAtIndex(next, { restartIfPlaying: true });
 });
 
+const openSyncSheet = () => {
+  renderSyncUI(bandSync.getSnapshot());
+  openSheet(syncBackdrop);
+};
+
 // Sheet Open / Close
 openSettingsBtn.addEventListener('click', () => openSheet(settingsBackdrop));
 openRhythmBtn.addEventListener('click', () => openSheet(rhythmBackdrop));
@@ -1888,22 +2129,17 @@ openSetlistBtn.addEventListener('click', () => {
   renderSetlistUI();
   openSheet(setlistBackdrop);
 });
-openSyncBtn.addEventListener('click', () => {
-  renderSyncUI(bandSync.getSnapshot());
-  openSheet(syncBackdrop);
-});
+openSyncBtn.addEventListener('click', openSyncSheet);
+syncStatusBadge.addEventListener('click', openSyncSheet);
+stageSyncPill.addEventListener('click', openSyncSheet);
 
 document.querySelectorAll('[data-close-sheet]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const id = btn.dataset.closeSheet;
-    const el = document.getElementById(id);
-    if (el) el.hidden = true;
-  });
+  btn.addEventListener('click', () => closeAllSheets());
 });
 
 [settingsBackdrop, rhythmBackdrop, setlistBackdrop, syncBackdrop].forEach((backdrop) => {
   backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) backdrop.hidden = true;
+    if (e.target === backdrop) closeAllSheets();
   });
 });
 
@@ -1989,7 +2225,7 @@ presetButtons.forEach((btn) => {
     engine.setPattern(pat);
     setBeatsPerBar(beats, accents);
     renderPattern();
-    rhythmBackdrop.hidden = true;
+    closeAllSheets();
   });
 });
 
@@ -2081,6 +2317,26 @@ themeButtons.forEach((btn) => {
     savePreferences(state);
   });
 });
+
+if (customAccentInput) {
+  customAccentInput.addEventListener('input', (e) => {
+    state.customAccent = normalizeHexColor(e.target.value, state.customAccent);
+    applyTheme('custom');
+  });
+  customAccentInput.addEventListener('change', (e) => {
+    state.customAccent = normalizeHexColor(e.target.value, state.customAccent);
+    applyTheme('custom');
+    savePreferences(state);
+  });
+}
+
+if (customThemeModeBtn) {
+  customThemeModeBtn.addEventListener('click', () => {
+    state.customThemeMode = state.customThemeMode === 'light' ? 'dark' : 'light';
+    applyTheme('custom');
+    savePreferences(state);
+  });
+}
 
 wakeLockToggle.checked = state.keepAwake;
 wakeLockToggle.addEventListener('change', () => {
@@ -2208,10 +2464,7 @@ importFileInput.addEventListener('change', async (e) => {
 });
 
 // Import Modal
-cancelImportBtn.addEventListener('click', () => {
-  pendingImportSetlist = null;
-  importModalBackdrop.hidden = true;
-});
+cancelImportBtn.addEventListener('click', () => closeImportModal());
 confirmImportBtn.addEventListener('click', commitImportSetlist);
 
 // Band Sync Sheet Controls
@@ -2474,7 +2727,43 @@ document.addEventListener(
   { passive: true }
 );
 
-// Visibility Wake Lock recovery
+// Android Back button: close topmost modal/sheet or exit Stage Mode before leaving page
+window.addEventListener('popstate', (e) => {
+  const targetDepth = e.state?.syncUiDepth ?? 0;
+  while (uiHistoryStack.length > targetDepth) {
+    const top = uiHistoryStack.pop();
+    if (top === 'import') {
+      closeImportModal({ fromHistory: true });
+    } else if (top === 'sheet') {
+      closeAllSheets({ fromHistory: true });
+    } else if (top === 'stage') {
+      exitStageMode({ fromHistory: true });
+    }
+  }
+});
+
+// Stop audio & room connection when navigating away / closing page (keep playing on app switch / lock screen)
+function handlePageLeave() {
+  cancelCountIn();
+  engine.shutdown();
+  releaseWakeLock();
+  if (bandSync.isConnected) {
+    bandSync.leaveRoom(true);
+  }
+}
+
+window.addEventListener('pagehide', handlePageLeave);
+document.addEventListener('freeze', handlePageLeave);
+
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) {
+    renderPlayState();
+    renderSyncUI(bandSync.getSnapshot());
+    if (isStageMode) renderStageModeMeta();
+  }
+});
+
+// Visibility Wake Lock recovery (background tab / screen lock continues playback)
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     if (engine.isPlaying) requestWakeLock();
@@ -2494,10 +2783,10 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     togglePlay();
   } else if (e.key === 'Escape') {
-    if (isStageMode) exitStageMode();
+    closeImportModal();
     closeAllSheets();
-    importModalBackdrop.hidden = true;
-  } else if (!isStageLocked && !isStageMode) {
+    if (isStageMode) exitStageMode();
+  } else if (!isStageMode) {
     if (e.key === 'ArrowUp' || e.key === '+' || e.key === '=') {
       e.preventDefault();
       if (!guardFollowerControl()) setBpm(state.bpm + (e.shiftKey ? 5 : 1));

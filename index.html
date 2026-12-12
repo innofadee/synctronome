@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Synctronome</title>
   <meta name="description" content="Precision mobile metronome PWA with shareable setlists, custom rhythms, and cross-device band sync." />
+  <meta name="author" content="innofadee" />
 
   <!-- PWA & iOS Home Screen Meta -->
   <meta name="theme-color" content="#0d0e12" id="themeColorMeta" />
@@ -30,22 +31,21 @@
       <div class="brand">
         <span class="brand-dot" id="brandDot" aria-hidden="true"></span>
         <span class="brand-name">SYNCTRONOME</span>
+        <span class="brand-author">by innofadee</span>
       </div>
 
       <div class="topbar-actions">
-        <button class="icon-chip" id="stageLockBtn" type="button" aria-label="Enter Stage Mode" aria-pressed="false" title="Stage Mode">
-          <svg class="icon-sm" id="lockOpenIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-            <path d="M7 11V7a5 5 0 0 1 9.9-1"></path>
+        <button class="chip-btn" id="stageLockBtn" type="button" aria-label="Enter Stage Mode" aria-pressed="false" title="Stage Mode">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7.5" height="7.5" rx="2"></rect>
+            <rect x="13.5" y="3" width="7.5" height="7.5" rx="2"></rect>
+            <rect x="3" y="13.5" width="7.5" height="7.5" rx="2"></rect>
+            <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"></rect>
           </svg>
-          <svg class="icon-sm" id="lockClosedIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-          </svg>
-          <span class="lock-label" id="stageLockLabel" hidden>STAGE</span>
+          <span>STAGE</span>
         </button>
 
-        <button class="chip-btn lockable" id="openSetlistBtn" type="button" aria-label="Open Setlist">
+        <button class="chip-btn" id="openSetlistBtn" type="button" aria-label="Open Setlist">
           <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="8" y1="6" x2="21" y2="6"></line>
             <line x1="8" y1="12" x2="21" y2="12"></line>
@@ -57,12 +57,12 @@
           <span>LIST</span>
         </button>
 
-        <button class="chip-btn lockable" id="openSyncBtn" type="button" aria-label="Band Sync">
+        <button class="chip-btn" id="openSyncBtn" type="button" aria-label="Band Sync">
           <span class="sync-dot" id="syncNavDot" aria-hidden="true"></span>
           <span id="syncNavLabel">SYNC</span>
         </button>
 
-        <button class="icon-chip lockable" id="openSettingsBtn" type="button" aria-label="Sound and Visual Settings" title="Sound & Visuals">
+        <button class="icon-chip" id="openSettingsBtn" type="button" aria-label="Sound and Visual Settings" title="Sound & Visuals">
           <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="4" y1="21" x2="4" y2="14"></line>
             <line x1="4" y1="10" x2="4" y2="3"></line>
@@ -84,14 +84,14 @@
         <span class="song-title" id="activeSongTitle">Song Title</span>
         <span class="song-pos" id="activeSongPos">1 / 4</span>
       </div>
-      <button class="song-save-btn lockable" id="saveSongBtn" type="button" aria-label="Save changes to current song" hidden>Save</button>
-      <button class="song-clear-btn lockable" id="clearSongBtn" type="button" aria-label="Close Song Bar">✕</button>
+      <button class="song-save-btn" id="saveSongBtn" type="button" aria-label="Save changes to current song" hidden>Save</button>
+      <button class="song-clear-btn" id="clearSongBtn" type="button" aria-label="Close Song Bar">✕</button>
     </div>
 
     <!-- Main Studio Surface -->
     <main class="main">
       <!-- Beat Visualizer -->
-      <section class="beat-section lockable" aria-label="Beat Indicator">
+      <section class="beat-section" aria-label="Beat Indicator">
         <div class="beat-grid" id="beatGrid" role="group" aria-label="Measure Beats"></div>
         <div class="beat-footer">
           <span class="beat-hint">Tap beat: Strong · Accent · Normal · Mute</span>
@@ -103,7 +103,7 @@
       <section class="bpm-section" aria-label="Tempo Control">
         <div class="status-row">
           <span class="tempo-marking" id="tempoMarking">ALLEGRO</span>
-          <span class="sync-badge" id="syncStatusBadge" hidden>LEADER · ABCD</span>
+          <button class="sync-badge" id="syncStatusBadge" type="button" aria-label="Open Band Sync Settings" hidden>LEADER · ABCD</button>
         </div>
 
         <div class="bpm-hero-row" id="bpmHeroRow">
@@ -123,7 +123,7 @@
           </button>
         </div>
 
-        <div class="slider-wrap lockable">
+        <div class="slider-wrap">
           <input
             type="range"
             id="bpmSlider"
@@ -143,7 +143,7 @@
           </div>
         </div>
 
-        <div class="bpm-steppers lockable" role="group" aria-label="Fine Tempo Adjustment">
+        <div class="bpm-steppers" role="group" aria-label="Fine Tempo Adjustment">
           <button class="step-btn" type="button" data-delta="-5" aria-label="Decrease 5 BPM">-5</button>
           <button class="step-btn step-btn--primary" type="button" data-delta="-1" aria-label="Decrease 1 BPM">-1</button>
           <button class="step-btn step-btn--primary" type="button" data-delta="1" aria-label="Increase 1 BPM">+1</button>
@@ -152,7 +152,7 @@
       </section>
 
       <!-- Rhythm Controls -->
-      <section class="rhythm-section lockable" aria-label="Time Signature and Rhythm">
+      <section class="rhythm-section" aria-label="Time Signature and Rhythm">
         <div class="control-card">
           <span class="control-label">BEATS</span>
           <div class="beats-stepper">
@@ -180,7 +180,7 @@
 
     <!-- Bottom Action Dock -->
     <footer class="dock">
-      <button class="tap-btn lockable" id="tapBtn" type="button" aria-label="Tap Tempo">
+      <button class="tap-btn" id="tapBtn" type="button" aria-label="Tap Tempo">
         <span class="tap-title">TAP</span>
       </button>
 
@@ -250,7 +250,7 @@
 
       <div class="stage-setlist-meta">
         <span class="stage-setlist-name" id="stageSetlistName">My Setlist</span>
-        <span class="stage-sync-pill" id="stageSyncPill" hidden>LEADER</span>
+        <button class="stage-sync-pill" id="stageSyncPill" type="button" aria-label="Open Band Sync Settings" hidden>LEADER</button>
       </div>
     </div>
 
@@ -363,6 +363,19 @@
               <span class="swatch-dot" style="background: linear-gradient(135deg, #1e1e2e 45%, #cba6f7 55%)"></span>
               <span>Mocha</span>
             </button>
+            <div class="theme-custom-row">
+              <button class="theme-swatch theme-swatch--custom" id="customThemeBtn" type="button" data-theme="custom">
+                <span class="swatch-dot" id="customSwatchDot" style="background: #a855f7"></span>
+                <span>Auto Custom</span>
+              </button>
+              <label class="custom-color-picker" title="Choose Accent Color">
+                <input type="color" id="customAccentInput" value="#a855f7" aria-label="Choose custom accent color" />
+                <span class="custom-color-hex" id="customAccentHex">#A855F7</span>
+              </label>
+              <button class="custom-mode-btn" id="customThemeModeBtn" type="button" aria-label="Toggle auto theme dark or light base">
+                Dark
+              </button>
+            </div>
           </div>
         </div>
 
@@ -377,6 +390,8 @@
             <span class="switch-track"></span>
           </label>
         </div>
+
+        <div class="sheet-credit">Synctronome · by innofadee</div>
       </div>
     </div>
   </div>

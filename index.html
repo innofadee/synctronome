@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="amber">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Synctronome</title>
+  <meta name="description" content="Precision mobile metronome PWA with shareable setlists, custom rhythms, and cross-device band sync." />
+
+  <!-- PWA & iOS Home Screen Meta -->
+  <meta name="theme-color" content="#0d0e12" id="themeColorMeta" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Synctronome" />
+  <meta name="mobile-web-app-capable" content="yes" />
+
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
+
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Full-Screen Beat Flash Overlay -->
+  <div class="flash-overlay" id="flashOverlay" aria-hidden="true"></div>
+
+  <div class="app" id="app">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" id="brandDot" aria-hidden="true"></span>
+        <span class="brand-name">SYNCTRONOME</span>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="icon-chip" id="stageLockBtn" type="button" aria-label="Toggle Stage Lock" aria-pressed="false" title="Stage Lock">
+          <svg class="icon-sm" id="lockOpenIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 9.9-1"></path>
+          </svg>
+          <svg class="icon-sm" id="lockClosedIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+          <span class="lock-label" id="stageLockLabel" hidden>LOCKED</span>
+        </button>
+
+        <button class="chip-btn lockable" id="openSetlistBtn" type="button" aria-label="Open Setlist">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="8" y1="6" x2="21" y2="6"></line>
+            <line x1="8" y1="12" x2="21" y2="12"></line>
+            <line x1="8" y1="18" x2="21" y2="18"></line>
+            <line x1="3" y1="6" x2="3.01" y2="6"></line>
+            <line x1="3" y1="12" x2="3.01" y2="12"></line>
+            <line x1="3" y1="18" x2="3.01" y2="18"></line>
+          </svg>
+          <span>LIST</span>
+        </button>
+
+        <button class="chip-btn lockable" id="openSyncBtn" type="button" aria-label="Band Sync">
+          <span class="sync-dot" id="syncNavDot" aria-hidden="true"></span>
+          <span id="syncNavLabel">SYNC</span>
+        </button>
+
+        <button class="icon-chip lockable" id="openSettingsBtn" type="button" aria-label="Sound and Visual Settings" title="Sound & Visuals">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+            <line x1="1" y1="14" x2="7" y2="14"></line>
+            <line x1="9" y1="8" x2="15" y2="8"></line>
+            <line x1="17" y1="16" x2="23" y2="16"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Active Song Bar (visible when playing from a setlist or synced song) -->
+    <div class="song-bar" id="songBar" hidden>
+      <div class="song-meta">
+        <span class="song-title" id="activeSongTitle">Song Title</span>
+        <span class="song-pos" id="activeSongPos">1 / 4</span>
+      </div>
+      <button class="song-save-btn lockable" id="saveSongBtn" type="button" aria-label="Save changes to current song" hidden>Save</button>
+      <button class="song-clear-btn lockable" id="clearSongBtn" type="button" aria-label="Close Song Bar">✕</button>
+    </div>
+
+    <!-- Main Studio Surface -->
+    <main class="main">
+      <!-- Beat Visualizer -->
+      <section class="beat-section lockable" aria-label="Beat Indicator">
+        <div class="beat-grid" id="beatGrid" role="group" aria-label="Measure Beats"></div>
+        <div class="beat-footer">
+          <span class="beat-hint">Tap beat: Strong · Accent · Normal · Mute</span>
+          <span class="sound-pill" id="currentSoundPill">Woodblock</span>
+        </div>
+      </section>
+
+      <!-- BPM Hero -->
+      <section class="bpm-section" aria-label="Tempo Control">
+        <div class="status-row">
+          <span class="tempo-marking" id="tempoMarking">ALLEGRO</span>
+          <span class="sync-badge" id="syncStatusBadge" hidden>LEADER · ABCD</span>
+        </div>
+
+        <div class="bpm-hero-row" id="bpmHeroRow">
+          <button class="side-song-btn" id="prevSongBtn" type="button" aria-label="Previous Song" hidden>
+            <span class="side-song-arrow" aria-hidden="true">‹</span>
+            <span class="side-song-label">PREV</span>
+          </button>
+
+          <div class="bpm-display-wrap">
+            <output class="bpm-value" id="bpmValue" for="bpmSlider">120</output>
+            <span class="bpm-unit">BPM</span>
+          </div>
+
+          <button class="side-song-btn" id="nextSongBtn" type="button" aria-label="Next Song" hidden>
+            <span class="side-song-arrow" aria-hidden="true">›</span>
+            <span class="side-song-label">NEXT</span>
+          </button>
+        </div>
+
+        <div class="slider-wrap lockable">
+          <input
+            type="range"
+            id="bpmSlider"
+            class="bpm-slider"
+            min="20"
+            max="300"
+            step="1"
+            value="120"
+            aria-label="Adjust BPM"
+          />
+          <div class="slider-scale" aria-hidden="true">
+            <span>20</span>
+            <span>90</span>
+            <span>160</span>
+            <span>230</span>
+            <span>300</span>
+          </div>
+        </div>
+
+        <div class="bpm-steppers lockable" role="group" aria-label="Fine Tempo Adjustment">
+          <button class="step-btn" type="button" data-delta="-5" aria-label="Decrease 5 BPM">-5</button>
+          <button class="step-btn step-btn--primary" type="button" data-delta="-1" aria-label="Decrease 1 BPM">-1</button>
+          <button class="step-btn step-btn--primary" type="button" data-delta="1" aria-label="Increase 1 BPM">+1</button>
+          <button class="step-btn" type="button" data-delta="5" aria-label="Increase 5 BPM">+5</button>
+        </div>
+      </section>
+
+      <!-- Rhythm Controls -->
+      <section class="rhythm-section lockable" aria-label="Time Signature and Rhythm">
+        <div class="control-card">
+          <span class="control-label">BEATS</span>
+          <div class="beats-stepper">
+            <button class="mini-btn" id="beatsDecBtn" type="button" aria-label="Decrease beats">−</button>
+            <span class="beats-count" id="beatsCount">4</span>
+            <button class="mini-btn" id="beatsIncBtn" type="button" aria-label="Increase beats">+</button>
+          </div>
+        </div>
+
+        <div class="control-card control-card--wide">
+          <div class="control-label-row">
+            <span class="control-label">RHYTHM</span>
+            <span class="control-active-tag" id="currentPatternTag">Quarter</span>
+          </div>
+          <div class="sub-group" id="quickRhythmGroup">
+            <button class="sub-btn is-active" type="button" data-pattern="quarter" aria-label="Quarter">1</button>
+            <button class="sub-btn" type="button" data-pattern="eighth" aria-label="Eighth">2</button>
+            <button class="sub-btn" type="button" data-pattern="triplet" aria-label="Triplet">3</button>
+            <button class="sub-btn" type="button" data-pattern="sixteenth" aria-label="Sixteenth">4</button>
+            <button class="sub-btn sub-btn--more" id="openRhythmBtn" type="button" aria-label="More Rhythms">⋯</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Action Dock -->
+    <footer class="dock">
+      <button class="tap-btn lockable" id="tapBtn" type="button" aria-label="Tap Tempo">
+        <span class="tap-title">TAP</span>
+      </button>
+
+      <button class="play-btn" id="playBtn" type="button" aria-label="Start or Stop Metronome" aria-pressed="false">
+        <svg class="play-icon" id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M8 5.14v14l11-7-11-7z" />
+        </svg>
+        <svg class="stop-icon" id="stopIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden>
+          <rect x="6" y="6" width="12" height="12" rx="2.5" />
+        </svg>
+        <span id="playBtnLabel">START</span>
+      </button>
+    </footer>
+  </div>
+
+  <!-- 1. Sound, Stress & Visuals Sheet -->
+  <div class="sheet-backdrop" id="settingsBackdrop" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 class="sheet-title" id="settingsTitle">Sound & Visuals</h2>
+        <button class="close-btn" data-close-sheet="settingsBackdrop" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div class="sheet-body">
+        <!-- Sound Selector -->
+        <div class="sheet-group">
+          <label class="sheet-label">SOUND VOICE</label>
+          <div class="sound-grid" id="soundGrid"></div>
+        </div>
+
+        <!-- Volume -->
+        <div class="sheet-group">
+          <div class="sheet-row">
+            <label class="sheet-label" for="volumeSlider">VOLUME</label>
+            <span class="sheet-value" id="volumeValue">85%</span>
+          </div>
+          <input type="range" id="volumeSlider" class="bpm-slider" min="0" max="100" value="85" />
+        </div>
+
+        <!-- Accent Power -->
+        <div class="sheet-group">
+          <div class="sheet-row">
+            <label class="sheet-label" for="accentPowerSlider">ACCENT POWER (STRESS)</label>
+            <span class="sheet-value" id="accentPowerValue">70%</span>
+          </div>
+          <input type="range" id="accentPowerSlider" class="bpm-slider" min="0" max="100" value="70" />
+          <div class="slider-scale" aria-hidden="true">
+            <span>Flat</span>
+            <span>Balanced</span>
+            <span>Max Punch</span>
+          </div>
+        </div>
+
+        <!-- Screen Flash -->
+        <div class="sheet-group">
+          <label class="sheet-label">SCREEN FLASH</label>
+          <div class="segment-group" id="flashModeGroup">
+            <button class="segment-btn is-active" type="button" data-flash="off">Off</button>
+            <button class="segment-btn" type="button" data-flash="accent">Accent</button>
+            <button class="segment-btn" type="button" data-flash="all">All Beats</button>
+          </div>
+        </div>
+
+        <!-- Color Theme -->
+        <div class="sheet-group">
+          <label class="sheet-label">COLOR THEME</label>
+          <div class="theme-row" id="themeGroup">
+            <button class="theme-swatch is-active" type="button" data-theme="amber">
+              <span class="swatch-dot" style="background: #f59e0b"></span>
+              <span>Amber</span>
+            </button>
+            <button class="theme-swatch" type="button" data-theme="cyan">
+              <span class="swatch-dot" style="background: #06b6d4"></span>
+              <span>Cyan</span>
+            </button>
+            <button class="theme-swatch" type="button" data-theme="crimson">
+              <span class="swatch-dot" style="background: #ef4444"></span>
+              <span>Crimson</span>
+            </button>
+            <button class="theme-swatch" type="button" data-theme="mint">
+              <span class="swatch-dot" style="background: #10b981"></span>
+              <span>Mint</span>
+            </button>
+            <button class="theme-swatch" type="button" data-theme="light">
+              <span class="swatch-dot swatch-dot--light" style="background: #f8fafc"></span>
+              <span>Light</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Wake Lock -->
+        <div class="sheet-group sheet-toggle-row">
+          <div>
+            <div class="sheet-label">KEEP SCREEN AWAKE</div>
+            <div class="sheet-desc">Prevent auto-lock while playing</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="wakeLockToggle" checked />
+            <span class="switch-track"></span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Rhythm Patterns & Time Signature Sheet -->
+  <div class="sheet-backdrop" id="rhythmBackdrop" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="rhythmTitle">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 class="sheet-title" id="rhythmTitle">Rhythm & Meter</h2>
+        <button class="close-btn" data-close-sheet="rhythmBackdrop" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div class="sheet-body">
+        <div class="sheet-group">
+          <label class="sheet-label">RHYTHM PATTERNS (12)</label>
+          <div class="pattern-grid" id="patternGrid"></div>
+        </div>
+
+        <div class="sheet-group">
+          <label class="sheet-label">QUICK METER PRESETS</label>
+          <div class="preset-row" id="presetRow">
+            <button class="preset-btn" type="button" data-beats="2" data-pattern="quarter" data-accents="3,1">2/4</button>
+            <button class="preset-btn" type="button" data-beats="3" data-pattern="quarter" data-accents="3,1,1">3/4</button>
+            <button class="preset-btn" type="button" data-beats="4" data-pattern="quarter" data-accents="3,1,2,1">4/4</button>
+            <button class="preset-btn" type="button" data-beats="5" data-pattern="quarter" data-accents="3,1,1,2,1">5/4</button>
+            <button class="preset-btn" type="button" data-beats="6" data-pattern="quarter" data-accents="3,1,1,2,1,1">6/8</button>
+            <button class="preset-btn" type="button" data-beats="7" data-pattern="quarter" data-accents="3,1,2,1,2,1,1">7/8</button>
+            <button class="preset-btn" type="button" data-beats="9" data-pattern="quarter" data-accents="3,1,1,2,1,1,2,1,1">9/8</button>
+            <button class="preset-btn" type="button" data-beats="12" data-pattern="quarter" data-accents="3,1,1,2,1,1,2,1,1,2,1,1">12/8</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Setlist Sheet -->
+  <div class="sheet-backdrop" id="setlistBackdrop" hidden>
+    <div class="sheet sheet--tall" role="dialog" aria-modal="true" aria-labelledby="setlistTitle">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 class="sheet-title" id="setlistTitle">Setlists</h2>
+        <button class="close-btn" data-close-sheet="setlistBackdrop" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div class="sheet-body">
+        <!-- Setlist Picker Row -->
+        <div class="setlist-toolbar">
+          <select class="select-input" id="setlistSelect" aria-label="Select Setlist"></select>
+          <button class="small-action-btn" id="newSetlistBtn" type="button">+ New</button>
+          <button class="small-action-btn" id="renameSetlistBtn" type="button">Rename</button>
+          <button class="small-action-btn small-action-btn--danger" id="deleteSetlistBtn" type="button">Del</button>
+        </div>
+
+        <!-- Save Current Tempo as Song -->
+        <form class="add-song-form" id="addSongForm">
+          <input
+            type="text"
+            class="text-input"
+            id="newSongTitleInput"
+            placeholder="New song title (saves current BPM & rhythm)"
+            maxlength="60"
+            autocomplete="off"
+          />
+          <button class="primary-pill-btn" type="submit">Add</button>
+        </form>
+
+        <!-- Update Currently Loaded Song -->
+        <div class="update-song-banner" id="updateSongBanner" hidden>
+          <div class="update-song-info">
+            <span class="update-song-label">LOADED SONG</span>
+            <span class="update-song-name" id="updateSongName">Song Title</span>
+          </div>
+          <button class="primary-pill-btn update-song-btn" id="updateActiveSongBtn" type="button">
+            Update
+          </button>
+        </div>
+
+        <!-- Song List -->
+        <div class="song-list" id="songList"></div>
+
+        <!-- Share & Backup Actions -->
+        <div class="setlist-footer">
+          <button class="primary-pill-btn primary-pill-btn--full" id="shareSetlistBtn" type="button">Share Setlist Link</button>
+          <div class="setlist-io-row">
+            <button class="secondary-pill-btn" id="exportSetlistBtn" type="button">Export JSON</button>
+            <button class="secondary-pill-btn" id="importSetlistBtn" type="button">Import JSON</button>
+            <input type="file" id="importFileInput" accept="application/json,.json" hidden />
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Cross-Device Band Sync Sheet -->
+  <div class="sheet-backdrop" id="syncBackdrop" hidden>
+    <div class="sheet sheet--tall" role="dialog" aria-modal="true" aria-labelledby="syncTitle">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 class="sheet-title" id="syncTitle">Band Sync</h2>
+        <button class="close-btn" data-close-sheet="syncBackdrop" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div class="sheet-body">
+        <!-- Device Display Name -->
+        <div class="sheet-group">
+          <label class="sheet-label" for="syncNameInput">YOUR NAME / INSTRUMENT</label>
+          <input type="text" class="text-input" id="syncNameInput" maxlength="20" placeholder="e.g. Drums, Guitar" autocomplete="off" />
+        </div>
+
+        <!-- Disconnected Controls -->
+        <div class="sync-panel" id="syncDisconnectedPanel">
+          <button class="primary-pill-btn primary-pill-btn--full" id="createRoomBtn" type="button">
+            Create Room (Band Leader)
+          </button>
+
+          <div class="divider-label"><span>OR JOIN EXISTING ROOM</span></div>
+
+          <form class="join-room-form" id="joinRoomForm">
+            <input
+              type="text"
+              class="text-input text-input--code"
+              id="joinRoomInput"
+              placeholder="ROOM CODE"
+              maxlength="8"
+              autocomplete="off"
+              autocapitalize="characters"
+            />
+            <button class="secondary-pill-btn" id="joinRoomBtn" type="submit">Join & Arm</button>
+          </form>
+
+          <p class="sync-note">
+            Works across iOS & Android on the same Wi-Fi or different 4G/5G networks via Cloud WSS Relay. Use wired earphones or device speakers for tightest sync (Bluetooth adds 150-300ms delay).
+          </p>
+        </div>
+
+        <!-- Connecting / Error Status -->
+        <div class="sync-alert" id="syncAlert" hidden></div>
+
+        <!-- Connected Room View -->
+        <div class="sync-panel" id="syncConnectedPanel" hidden>
+          <div class="room-card">
+            <div>
+              <div class="room-card-label">ROOM CODE</div>
+              <div class="room-code-display" id="roomCodeDisplay">ABCD</div>
+            </div>
+            <div class="room-card-actions">
+              <button class="small-action-btn" id="copyRoomLinkBtn" type="button">Invite Link</button>
+              <button class="small-action-btn small-action-btn--danger" id="leaveRoomBtn" type="button">Leave</button>
+            </div>
+          </div>
+
+          <div class="role-banner" id="roleBanner">
+            <span id="roleBannerText">You are the Band Leader</span>
+            <button class="small-action-btn" id="claimLeaderBtn" type="button" hidden>Take Leader</button>
+          </div>
+
+          <!-- Connected Bandmates -->
+          <div class="sheet-group">
+            <div class="sheet-row">
+              <label class="sheet-label">BANDMATES</label>
+              <span class="sheet-value" id="syncRttLabel">Synced</span>
+            </div>
+            <div class="peer-list" id="peerList"></div>
+          </div>
+
+          <!-- Push Setlist to Room -->
+          <button class="secondary-pill-btn secondary-pill-btn--full" id="pushSetlistRoomBtn" type="button">
+            Send Current Setlist to Band
+          </button>
+
+          <!-- Per-Device Latency Offset -->
+          <div class="sheet-group">
+            <div class="sheet-row">
+              <label class="sheet-label" for="syncOffsetSlider">DEVICE SYNC OFFSET</label>
+              <div class="offset-readout">
+                <span class="sheet-value" id="syncOffsetValue">0 ms</span>
+                <button class="tiny-reset-btn" id="resetOffsetBtn" type="button">Reset</button>
+              </div>
+            </div>
+            <input type="range" id="syncOffsetSlider" class="bpm-slider" min="-200" max="200" step="2" value="0" />
+            <div class="slider-scale" aria-hidden="true">
+              <span>-200ms (Earlier)</span>
+              <span>0ms</span>
+              <span>+200ms (Later)</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shared Setlist Import Confirmation Modal -->
+  <div class="sheet-backdrop" id="importModalBackdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+      <h3 class="sheet-title" id="importModalTitle">Import Shared Setlist?</h3>
+      <p class="modal-desc" id="importModalDesc">Received "Friday Gig" (6 songs).</p>
+      <div class="modal-actions">
+        <button class="secondary-pill-btn" id="cancelImportBtn" type="button">Cancel</button>
+        <button class="primary-pill-btn" id="confirmImportBtn" type="button">Import & Open</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

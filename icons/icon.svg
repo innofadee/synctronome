@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#171923" />
+      <stop offset="100%" stop-color="#0d0e12" />
+    </linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#ea580c" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <!-- Metronome pyramid body -->
+  <path
+    d="M214 106 L298 106 L372 396 C375 408 366 420 353 420 L159 420 C146 420 137 408 140 396 Z"
+    fill="#1e2230"
+    stroke="#33394d"
+    stroke-width="10"
+    stroke-linejoin="round"
+  />
+  <!-- Center scale markings -->
+  <line x1="256" y1="156" x2="256" y2="338" stroke="#3c4359" stroke-width="8" stroke-linecap="round" />
+  <line x1="234" y1="196" x2="278" y2="196" stroke="#3c4359" stroke-width="6" stroke-linecap="round" />
+  <line x1="238" y1="242" x2="274" y2="242" stroke="#3c4359" stroke-width="6" stroke-linecap="round" />
+  <line x1="242" y1="288" x2="270" y2="288" stroke="#3c4359" stroke-width="6" stroke-linecap="round" />
+  <!-- Base bar -->
+  <rect x="150" y="360" width="212" height="60" rx="14" fill="#272c3d" />
+  <!-- Pendulum arm -->
+  <line x1="256" y1="364" x2="342" y2="146" stroke="url(#amber)" stroke-width="16" stroke-linecap="round" />
+  <!-- Sliding weight -->
+  <polygon points="315,172 346,184 333,218 302,206" fill="#fef3c7" stroke="#f59e0b" stroke-width="5" stroke-linejoin="round" />
+  <!-- Pivot dot -->
+  <circle cx="256" cy="364" r="18" fill="url(#amber)" />
+  <circle cx="256" cy="364" r="7" fill="#0d0e12" />
+</svg>

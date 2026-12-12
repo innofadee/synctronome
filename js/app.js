@@ -1,0 +1,1774 @@
+import {
+  MetronomeEngine,
+  RHYTHM_PATTERNS,
+  SOUND_VOICES,
+} from './audio-engine.js';
+import {
+  buildSetlistShareUrl,
+  createSetlist,
+  decodeSetlistFromUrl,
+  exportSetlistJson,
+  loadSetlistStore,
+  parseSetlistJson,
+  sanitizeSetlist,
+  sanitizeSong,
+  saveSetlistStore,
+} from './setlist.js';
+import { BandSyncClient, normalizeRoomCode } from './band-sync.js';
+
+const STORAGE_KEY = 'synctronome:v2';
+
+const THEME_META_COLORS = {
+  amber: '#0d0e12',
+  cyan: '#090d14',
+  crimson: '#060608',
+  mint: '#0b0f0e',
+  light: '#f4f5f7',
+};
+
+const TEMPO_MARKINGS = [
+  { max: 40, name: 'Grave' },
+  { max: 60, name: 'Largo' },
+  { max: 66, name: 'Larghetto' },
+  { max: 76, name: 'Adagio' },
+  { max: 108, name: 'Andante' },
+  { max: 120, name: 'Moderato' },
+  { max: 156, name: 'Allegro' },
+  { max: 176, name: 'Vivace' },
+  { max: 200, name: 'Presto' },
+  { max: Infinity, name: 'Prestissimo' },
+];
+
+const SOUND_NAME_MAP = Object.fromEntries(SOUND_VOICES.map((v) => [v.id, v.name]));
+const QUICK_PATTERNS = new Set(['quarter', 'eighth', 'triplet', 'sixteenth']);
+
+function getTempoMarking(bpm) {
+  return TEMPO_MARKINGS.find((t) => bpm <= t.max)?.name || 'Allegro';
+}
+
+function loadState() {
+  const defaults = {
+    // Always start with clean metronome state on launch
+    bpm: 120,
+    beatsPerBar: 4,
+    accents: [3, 1, 1, 1],
+    patternId: 'quarter',
+    // Persisted sound & visual preferences
+    sound: 'woodblock',
+    volume: 85,
+    accentPower: 70,
+    flashMode: 'off', // 'off' | 'accent' | 'all'
+    theme: 'amber',
+    keepAwake: true,
+  };
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return defaults;
+    const p = JSON.parse(raw);
+
+    return {
+      ...defaults,
+      accents: defaults.accents.slice(),
+      sound: SOUND_NAME_MAP[p.sound] ? p.sound : defaults.sound,
+      volume: Math.max(0, Math.min(100, Math.round(Number(p.volume ?? defaults.volume)))),
+      accentPower: Math.max(
+        0,
+        Math.min(100, Math.round(Number(p.accentPower ?? defaults.accentPower)))
+      ),
+      flashMode: ['off', 'accent', 'all'].includes(p.flashMode) ? p.flashMode : defaults.flashMode,
+      theme: THEME_META_COLORS[p.theme] ? p.theme : defaults.theme,
+      keepAwake: p.keepAwake !== false,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function savePreferences(state) {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        sound: state.sound,
+        volume: state.volume,
+        accentPower: state.accentPower,
+        flashMode: state.flashMode,
+        theme: state.theme,
+        keepAwake: state.keepAwake,
+      })
+    );
+  } catch {
+    // ignore
+  }
+}
+
+// ============================================================================
+// DOM References
+// ============================================================================
+const appEl = document.getElementById('app');
+const flashOverlay = document.getElementById('flashOverlay');
+const themeColorMeta = document.getElementById('themeColorMeta');
+const brandDot = document.getElementById('brandDot');
+const currentSoundPill = document.getElementById('currentSoundPill');
+const beatGrid = document.getElementById('beatGrid');
+const tempoMarking = document.getElementById('tempoMarking');
+const syncStatusBadge = document.getElementById('syncStatusBadge');
+const bpmHeroRow = document.getElementById('bpmHeroRow');
+const bpmValue = document.getElementById('bpmValue');
+const bpmSlider = document.getElementById('bpmSlider');
+const stepButtons = document.querySelectorAll('.step-btn');
+const beatsCountEl = document.getElementById('beatsCount');
+const beatsDecBtn = document.getElementById('beatsDecBtn');
+const beatsIncBtn = document.getElementById('beatsIncBtn');
+const currentPatternTag = document.getElementById('currentPatternTag');
+const quickRhythmButtons = document.querySelectorAll('#quickRhythmGroup [data-pattern]');
+const openRhythmBtn = document.getElementById('openRhythmBtn');
+const tapBtn = document.getElementById('tapBtn');
+const playBtn = document.getElementById('playBtn');
+const playIcon = document.getElementById('playIcon');
+const stopIcon = document.getElementById('stopIcon');
+const playBtnLabel = document.getElementById('playBtnLabel');
+
+// Stage Lock
+const stageLockBtn = document.getElementById('stageLockBtn');
+const lockOpenIcon = document.getElementById('lockOpenIcon');
+const lockClosedIcon = document.getElementById('lockClosedIcon');
+const stageLockLabel = document.getElementById('stageLockLabel');
+
+// Active Song Bar
+const songBar = document.getElementById('songBar');
+const prevSongBtn = document.getElementById('prevSongBtn');
+const nextSongBtn = document.getElementById('nextSongBtn');
+const saveSongBtn = document.getElementById('saveSongBtn');
+const clearSongBtn = document.getElementById('clearSongBtn');
+const activeSongTitle = document.getElementById('activeSongTitle');
+const activeSongPos = document.getElementById('activeSongPos');
+
+// Topbar Sheet Triggers
+const openSettingsBtn = document.getElementById('openSettingsBtn');
+const openSetlistBtn = document.getElementById('openSetlistBtn');
+const openSyncBtn = document.getElementById('openSyncBtn');
+const syncNavDot = document.getElementById('syncNavDot');
+const syncNavLabel = document.getElementById('syncNavLabel');
+
+// Settings Sheet
+const settingsBackdrop = document.getElementById('settingsBackdrop');
+const soundGrid = document.getElementById('soundGrid');
+const volumeSlider = document.getElementById('volumeSlider');
+const volumeValue = document.getElementById('volumeValue');
+const accentPowerSlider = document.getElementById('accentPowerSlider');
+const accentPowerValue = document.getElementById('accentPowerValue');
+const flashModeButtons = document.querySelectorAll('#flashModeGroup .segment-btn');
+const themeButtons = document.querySelectorAll('#themeGroup .theme-swatch');
+const wakeLockToggle = document.getElementById('wakeLockToggle');
+
+// Rhythm Sheet
+const rhythmBackdrop = document.getElementById('rhythmBackdrop');
+const patternGrid = document.getElementById('patternGrid');
+const presetButtons = document.querySelectorAll('#presetRow .preset-btn');
+
+// Setlist Sheet
+const setlistBackdrop = document.getElementById('setlistBackdrop');
+const setlistSelect = document.getElementById('setlistSelect');
+const newSetlistBtn = document.getElementById('newSetlistBtn');
+const renameSetlistBtn = document.getElementById('renameSetlistBtn');
+const deleteSetlistBtn = document.getElementById('deleteSetlistBtn');
+const addSongForm = document.getElementById('addSongForm');
+const newSongTitleInput = document.getElementById('newSongTitleInput');
+const updateSongBanner = document.getElementById('updateSongBanner');
+const updateSongName = document.getElementById('updateSongName');
+const updateActiveSongBtn = document.getElementById('updateActiveSongBtn');
+const songListEl = document.getElementById('songList');
+const shareSetlistBtn = document.getElementById('shareSetlistBtn');
+const exportSetlistBtn = document.getElementById('exportSetlistBtn');
+const importSetlistBtn = document.getElementById('importSetlistBtn');
+const importFileInput = document.getElementById('importFileInput');
+
+// Band Sync Sheet
+const syncBackdrop = document.getElementById('syncBackdrop');
+const syncNameInput = document.getElementById('syncNameInput');
+const syncDisconnectedPanel = document.getElementById('syncDisconnectedPanel');
+const syncConnectedPanel = document.getElementById('syncConnectedPanel');
+const syncAlert = document.getElementById('syncAlert');
+const createRoomBtn = document.getElementById('createRoomBtn');
+const joinRoomForm = document.getElementById('joinRoomForm');
+const joinRoomInput = document.getElementById('joinRoomInput');
+const roomCodeDisplay = document.getElementById('roomCodeDisplay');
+const copyRoomLinkBtn = document.getElementById('copyRoomLinkBtn');
+const leaveRoomBtn = document.getElementById('leaveRoomBtn');
+const roleBannerText = document.getElementById('roleBannerText');
+const claimLeaderBtn = document.getElementById('claimLeaderBtn');
+const syncRttLabel = document.getElementById('syncRttLabel');
+const peerListEl = document.getElementById('peerList');
+const pushSetlistRoomBtn = document.getElementById('pushSetlistRoomBtn');
+const syncOffsetSlider = document.getElementById('syncOffsetSlider');
+const syncOffsetValue = document.getElementById('syncOffsetValue');
+const resetOffsetBtn = document.getElementById('resetOffsetBtn');
+
+// Import Modal & Toast
+const importModalBackdrop = document.getElementById('importModalBackdrop');
+const importModalTitle = document.getElementById('importModalTitle');
+const importModalDesc = document.getElementById('importModalDesc');
+const cancelImportBtn = document.getElementById('cancelImportBtn');
+const confirmImportBtn = document.getElementById('confirmImportBtn');
+const toastEl = document.getElementById('toast');
+
+// ============================================================================
+// Runtime State
+// ============================================================================
+const state = loadState();
+let setlistStore = loadSetlistStore();
+let activeSongIndex = -1;
+let syncedSongTitle = '';
+let isStageLocked = false;
+let pendingImportSetlist = null;
+
+let beatBarEls = [];
+let pulseTimerId = null;
+let flashTimerId = null;
+let toastTimerId = null;
+let wakeLockSentinel = null;
+let syncStateThrottleId = null;
+let isStartingPlay = false;
+
+function setElHidden(el, hidden) {
+  if (!el) return;
+  el.toggleAttribute('hidden', Boolean(hidden));
+}
+
+function showToast(msg, duration = 2200) {
+  toastEl.textContent = msg;
+  toastEl.hidden = false;
+  clearTimeout(toastTimerId);
+  toastTimerId = setTimeout(() => {
+    toastEl.hidden = true;
+  }, duration);
+}
+
+function updateSliderFill(slider) {
+  const min = Number(slider.min) || 0;
+  const max = Number(slider.max) || 100;
+  const val = Number(slider.value);
+  const pct = ((val - min) / (max - min)) * 100;
+  slider.style.background = `linear-gradient(90deg, var(--accent) 0%, var(--accent) ${pct}%, var(--surface-elevated) ${pct}%)`;
+}
+
+function openSheet(backdropEl) {
+  if (isStageLocked) return;
+  backdropEl.hidden = false;
+}
+
+function closeAllSheets() {
+  [settingsBackdrop, rhythmBackdrop, setlistBackdrop, syncBackdrop].forEach((el) => {
+    el.hidden = true;
+  });
+}
+
+// ============================================================================
+// Wake Lock
+// ============================================================================
+async function requestWakeLock() {
+  if (!state.keepAwake || !('wakeLock' in navigator)) return;
+  try {
+    if (wakeLockSentinel) return;
+    wakeLockSentinel = await navigator.wakeLock.request('screen');
+    wakeLockSentinel.addEventListener('release', () => {
+      wakeLockSentinel = null;
+    });
+  } catch {
+    // ignore
+  }
+}
+
+async function releaseWakeLock() {
+  if (!wakeLockSentinel) return;
+  try {
+    await wakeLockSentinel.release();
+  } catch {
+    // ignore
+  }
+  wakeLockSentinel = null;
+}
+
+// ============================================================================
+// Screen Flash & Beat Visual Sync
+// ============================================================================
+function triggerScreenFlash(accentLevel) {
+  if (state.flashMode === 'off' || accentLevel === 0) return;
+  if (state.flashMode === 'accent' && accentLevel < 2) return;
+
+  flashOverlay.classList.remove('is-flash-strong', 'is-flash-beat');
+  // Force reflow so rapid tempos retrigger cleanly
+  void flashOverlay.offsetWidth;
+  flashOverlay.classList.add(accentLevel >= 2 ? 'is-flash-strong' : 'is-flash-beat');
+
+  clearTimeout(flashTimerId);
+  flashTimerId = setTimeout(() => {
+    flashOverlay.classList.remove('is-flash-strong', 'is-flash-beat');
+  }, 65);
+}
+
+function handleBeatVisual({ beatIndex, isMainBeat, accentLevel }) {
+  beatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
+
+  const target = beatBarEls[beatIndex];
+  if (target) {
+    target.classList.add(isMainBeat ? 'is-active' : 'is-sub-active');
+  }
+
+  if (isMainBeat && accentLevel > 0) {
+    brandDot.classList.add('is-pulse');
+    bpmValue.classList.add('is-tick');
+    triggerScreenFlash(accentLevel);
+
+    clearTimeout(pulseTimerId);
+    pulseTimerId = setTimeout(() => {
+      brandDot.classList.remove('is-pulse');
+      bpmValue.classList.remove('is-tick');
+    }, 80);
+  }
+}
+
+function handleAudioStateChange(audioState) {
+  if (
+    audioState === 'running' &&
+    bandSync.isConnected &&
+    !bandSync.isLeader &&
+    bandSync.isLeaderPlaying &&
+    bandSync.activeTransport
+  ) {
+    const anchor = bandSync.transportToLocalAnchor(bandSync.activeTransport);
+    if (anchor) {
+      const targetAudioTime = engine.perfToAudioTime(anchor.localPerfMs);
+      if (!engine.isPlaying) {
+        engine.startAt(targetAudioTime, anchor.anchorBeat, anchor.anchorBeat);
+      } else {
+        engine.syncPhase(targetAudioTime, anchor.anchorBeat);
+      }
+    }
+  }
+  renderPlayState();
+  if (bandSync.isConnected) {
+    renderSyncUI(bandSync.getSnapshot());
+  }
+}
+
+const engine = new MetronomeEngine({
+  onBeat: handleBeatVisual,
+  onAudioStateChange: handleAudioStateChange,
+});
+
+// ============================================================================
+// Band Sync Client
+// ============================================================================
+function getCurrentSyncStateSnapshot() {
+  const sl = getActiveSetlist();
+  const currentSong = activeSongIndex >= 0 ? sl?.songs[activeSongIndex] : null;
+  return {
+    bpm: state.bpm,
+    beatsPerBar: state.beatsPerBar,
+    accents: state.accents.slice(),
+    patternId: state.patternId,
+    songTitle: currentSong ? currentSong.title : '',
+  };
+}
+
+function applyRemoteSyncState(remote) {
+  if (!remote || typeof remote !== 'object') return;
+  let bpmChanged = false;
+  let beatsChanged = false;
+  let patternChanged = false;
+  let songChanged = false;
+
+  if (typeof remote.bpm === 'number') {
+    const nextBpm = Math.max(20, Math.min(300, Math.round(remote.bpm)));
+    if (nextBpm !== state.bpm) {
+      state.bpm = nextBpm;
+      bpmChanged = true;
+    }
+  }
+  if (typeof remote.beatsPerBar === 'number') {
+    const nextBeats = Math.max(1, Math.min(12, Math.round(remote.beatsPerBar)));
+    if (nextBeats !== state.beatsPerBar) {
+      state.beatsPerBar = nextBeats;
+      beatsChanged = true;
+    }
+  }
+  if (Array.isArray(remote.accents)) {
+    const nextAccents = remote.accents
+      .slice(0, state.beatsPerBar)
+      .map((v) => ([0, 1, 2, 3].includes(v) ? v : 1));
+    while (nextAccents.length < state.beatsPerBar) nextAccents.push(1);
+    if (
+      nextAccents.length !== state.accents.length ||
+      nextAccents.some((v, i) => v !== state.accents[i])
+    ) {
+      state.accents = nextAccents;
+      beatsChanged = true;
+    }
+  }
+  if (remote.patternId && RHYTHM_PATTERNS[remote.patternId]) {
+    if (remote.patternId !== state.patternId) {
+      state.patternId = remote.patternId;
+      patternChanged = true;
+    }
+  }
+  if (typeof remote.songTitle === 'string' && remote.songTitle !== syncedSongTitle) {
+    syncedSongTitle = remote.songTitle;
+    songChanged = true;
+  }
+
+  if (bpmChanged || beatsChanged || patternChanged) {
+    syncEngineWithState();
+  }
+  if (bpmChanged) renderBpm();
+  if (beatsChanged) renderBeatsCount();
+  if (patternChanged) renderPattern();
+  if (songChanged) renderSongBar();
+}
+
+const bandSync = new BandSyncClient({
+  getLocalStateSnapshot: getCurrentSyncStateSnapshot,
+  onStatusChange: (snap) => {
+    engine.setRoomKeepAlive(snap.status === 'connected' && !snap.isLeader);
+    renderSyncUI(snap);
+  },
+  onRemoteState: (remoteState) => applyRemoteSyncState(remoteState),
+  onRemoteStart: ({ localPerfStart, anchorBeat, state: remoteState }) => {
+    if (remoteState) applyRemoteSyncState(remoteState);
+    syncEngineWithState();
+    const targetAudioTime = engine.perfToAudioTime(localPerfStart);
+    engine.startAt(targetAudioTime, anchorBeat || 0, anchorBeat || 0);
+    requestWakeLock();
+    renderPlayState();
+    renderSyncUI(bandSync.getSnapshot());
+  },
+  onPhaseSync: ({ localPerfMs, anchorBeat, state: remoteState }) => {
+    if (remoteState) applyRemoteSyncState(remoteState);
+    syncEngineWithState();
+    const targetAudioTime = engine.perfToAudioTime(localPerfMs);
+    if (!engine.isPlaying) {
+      engine.startAt(targetAudioTime, anchorBeat || 0, anchorBeat || 0);
+      requestWakeLock();
+      renderPlayState();
+    } else {
+      const errMs = engine.syncPhase(targetAudioTime, anchorBeat || 0);
+      bandSync.setLastPhaseErrorMs(errMs);
+    }
+  },
+  onOffsetChange: (newOffsetMs) => {
+    if (bandSync.isLeader && engine.isPlaying && bandSync.activeTransport?.isPlaying) {
+      const targetAudioTime = engine.perfToAudioTime(
+        bandSync.activeTransport.anchorMasterMs + newOffsetMs
+      );
+      engine.syncPhase(targetAudioTime, bandSync.activeTransport.anchorBeat || 0);
+    }
+  },
+  onRemoteStop: () => {
+    engine.stop();
+    releaseWakeLock();
+    renderPlayState();
+    renderSyncUI(bandSync.getSnapshot());
+  },
+  onRemoteSetlist: ({ setlist, fromName }) => {
+    const clean = sanitizeSetlist(setlist);
+    openImportModal(
+      clean,
+      `Setlist from ${fromName}`,
+      `"${clean.name}" (${clean.songs.length} song${clean.songs.length === 1 ? '' : 's'})`
+    );
+  },
+});
+
+function isFollowerLocked() {
+  return bandSync.isConnected && !bandSync.isLeader;
+}
+
+function guardFollowerControl() {
+  if (isFollowerLocked()) {
+    showToast('Controlled by Band Leader (switch in SYNC)');
+    return true;
+  }
+  return false;
+}
+
+function emitLeaderStateNow() {
+  if (!bandSync.isLeader) return;
+  const snap = getCurrentSyncStateSnapshot();
+  if (engine.isPlaying) {
+    const nextAnchor = engine.getNextBeatAnchor();
+    const anchorMasterMs = nextAnchor.perfMs - bandSync.latencyOffsetMs;
+    bandSync.broadcastReanchor(snap, anchorMasterMs, nextAnchor.absoluteBeat);
+  } else {
+    bandSync.broadcastState(snap);
+  }
+}
+
+function broadcastStateIfLeader(immediate = false) {
+  if (!bandSync.isLeader) return;
+  if (immediate) {
+    clearTimeout(syncStateThrottleId);
+    syncStateThrottleId = null;
+    emitLeaderStateNow();
+    return;
+  }
+  if (syncStateThrottleId) return;
+  syncStateThrottleId = setTimeout(() => {
+    syncStateThrottleId = null;
+    emitLeaderStateNow();
+  }, 90);
+}
+
+// ============================================================================
+// Engine Sync & Renderers
+// ============================================================================
+function syncEngineWithState() {
+  engine.setBpm(state.bpm);
+  engine.setBeatsPerBar(state.beatsPerBar);
+  engine.setAccents(state.accents);
+  engine.setPattern(state.patternId);
+  engine.setSound(state.sound);
+  engine.setVolume(state.volume / 100);
+  engine.setAccentPower(state.accentPower / 100);
+}
+
+function applyTheme(themeId) {
+  const valid = THEME_META_COLORS[themeId] ? themeId : 'amber';
+  state.theme = valid;
+  document.documentElement.dataset.theme = valid;
+  if (themeColorMeta) {
+    themeColorMeta.setAttribute('content', THEME_META_COLORS[valid]);
+  }
+  themeButtons.forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.theme === valid);
+  });
+}
+
+function renderBeatBars() {
+  beatGrid.innerHTML = '';
+  beatBarEls = [];
+
+  for (let i = 0; i < state.beatsPerBar; i++) {
+    const level = state.accents[i] ?? 1;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'beat-bar';
+    btn.dataset.index = String(i);
+    btn.dataset.level = String(level);
+    btn.setAttribute('aria-label', `Beat ${i + 1}, level ${level}`);
+
+    const pill = document.createElement('span');
+    pill.className = 'beat-pill';
+
+    const num = document.createElement('span');
+    num.className = 'beat-num';
+    num.textContent = String(i + 1);
+
+    btn.append(pill, num);
+    btn.addEventListener('click', () => {
+      if (guardFollowerControl()) return;
+      // Cycle: 3 (Strong) -> 2 (Accent) -> 1 (Normal) -> 0 (Mute) -> 3
+      const nextLevel = level === 3 ? 2 : level === 2 ? 1 : level === 1 ? 0 : 3;
+      state.accents[i] = nextLevel;
+      engine.setAccents(state.accents);
+      renderBeatBars();
+      renderSongBar();
+      broadcastStateIfLeader(true);
+    });
+
+    beatGrid.appendChild(btn);
+    beatBarEls.push(btn);
+  }
+}
+
+function renderBpm() {
+  bpmValue.textContent = String(state.bpm);
+  bpmSlider.value = String(state.bpm);
+  tempoMarking.textContent = getTempoMarking(state.bpm);
+  updateSliderFill(bpmSlider);
+}
+
+function renderBeatsCount() {
+  beatsCountEl.textContent = String(state.beatsPerBar);
+  renderBeatBars();
+}
+
+function renderPattern() {
+  const pat = RHYTHM_PATTERNS[state.patternId] || RHYTHM_PATTERNS.quarter;
+  currentPatternTag.textContent = pat.name;
+
+  quickRhythmButtons.forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.pattern === state.patternId);
+  });
+  openRhythmBtn.classList.toggle('is-active', !QUICK_PATTERNS.has(state.patternId));
+
+  patternGrid.querySelectorAll('.pattern-card').forEach((card) => {
+    card.classList.toggle('is-active', card.dataset.pattern === state.patternId);
+  });
+}
+
+function renderSound() {
+  currentSoundPill.textContent = SOUND_NAME_MAP[state.sound] || 'Woodblock';
+  soundGrid.querySelectorAll('.sound-option').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.sound === state.sound);
+  });
+}
+
+function renderVolumeAndPower() {
+  volumeSlider.value = String(state.volume);
+  volumeValue.textContent = `${state.volume}%`;
+  updateSliderFill(volumeSlider);
+
+  accentPowerSlider.value = String(state.accentPower);
+  accentPowerValue.textContent = `${state.accentPower}%`;
+  updateSliderFill(accentPowerSlider);
+}
+
+function renderFlashMode() {
+  flashModeButtons.forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.flash === state.flashMode);
+  });
+}
+
+function renderPlayState() {
+  const playing = engine.isPlaying;
+  const follower = isFollowerLocked();
+  const audioBlocked = follower && !engine.isAudioRunning();
+
+  playBtn.classList.toggle('is-playing', playing && !follower);
+  playBtn.classList.toggle('is-follower', follower);
+  playBtn.classList.toggle('is-synced-playing', follower && playing && !audioBlocked);
+  playBtn.classList.toggle('is-audio-blocked', audioBlocked);
+  playBtn.setAttribute('aria-pressed', String(playing));
+
+  if (follower) {
+    setElHidden(playIcon, true);
+    setElHidden(stopIcon, true);
+    if (playing && audioBlocked) {
+      playBtnLabel.textContent = 'TAP TO ENABLE SOUND';
+    } else if (playing) {
+      playBtnLabel.textContent = 'SYNCED · PLAYING';
+    } else if (audioBlocked) {
+      playBtnLabel.textContent = 'TAP TO ARM AUDIO';
+    } else {
+      playBtnLabel.textContent = 'ARMED · WAITING FOR LEADER';
+    }
+  } else {
+    setElHidden(playIcon, playing);
+    setElHidden(stopIcon, !playing);
+    playBtnLabel.textContent = playing ? 'STOP' : 'START';
+  }
+
+  brandDot.classList.toggle('is-playing', playing);
+  if (!playing) {
+    brandDot.classList.remove('is-pulse');
+    bpmValue.classList.remove('is-tick');
+    flashOverlay.classList.remove('is-flash-strong', 'is-flash-beat');
+    beatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
+  }
+}
+
+function renderStageLock() {
+  appEl.classList.toggle('is-stage-locked', isStageLocked);
+  stageLockBtn.setAttribute('aria-pressed', String(isStageLocked));
+  setElHidden(lockOpenIcon, isStageLocked);
+  setElHidden(lockClosedIcon, !isStageLocked);
+  stageLockLabel.hidden = !isStageLocked;
+}
+
+// ============================================================================
+// Build Static Grids (8 Voices & 12 Rhythm Patterns)
+// ============================================================================
+function buildSoundGrid() {
+  soundGrid.innerHTML = '';
+  SOUND_VOICES.forEach((voice) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sound-option';
+    btn.dataset.sound = voice.id;
+    btn.innerHTML = `<span class="sound-name">${voice.name}</span><span class="sound-tag">${voice.tag}</span>`;
+    btn.addEventListener('click', () => {
+      state.sound = voice.id;
+      engine.setSound(voice.id);
+      engine.auditionVoice();
+      renderSound();
+      renderSongBar();
+      savePreferences(state);
+    });
+    soundGrid.appendChild(btn);
+  });
+}
+
+function buildPatternGrid() {
+  patternGrid.innerHTML = '';
+  Object.values(RHYTHM_PATTERNS).forEach((pat) => {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'pattern-card';
+    card.dataset.pattern = pat.id;
+
+    const dotsWrap = document.createElement('div');
+    dotsWrap.className = 'pattern-dots';
+
+    pat.steps.forEach((st) => {
+      const dot = document.createElement('span');
+      dot.className =
+        st.kind === 'silentBeat'
+          ? 'pattern-dot pattern-dot--rest'
+          : st.kind === 'beat'
+          ? 'pattern-dot pattern-dot--main'
+          : 'pattern-dot';
+      // Map offset 0..0.9 -> 10%..90% across visual timeline
+      dot.style.left = `${12 + st.offset * 76}%`;
+      dotsWrap.appendChild(dot);
+    });
+
+    const label = document.createElement('span');
+    label.className = 'pattern-name';
+    label.textContent = pat.name;
+
+    card.append(dotsWrap, label);
+    card.addEventListener('click', () => {
+      if (guardFollowerControl()) return;
+      state.patternId = pat.id;
+      engine.setPattern(pat.id);
+      renderPattern();
+      renderSongBar();
+      broadcastStateIfLeader(true);
+    });
+    patternGrid.appendChild(card);
+  });
+}
+
+// ============================================================================
+// Tempo & Transport Actions
+// ============================================================================
+function setBpm(next, broadcast = true) {
+  const clamped = Math.max(20, Math.min(300, Math.round(next)));
+  if (clamped === state.bpm) return;
+  state.bpm = clamped;
+  engine.setBpm(clamped);
+  renderBpm();
+  renderSongBar();
+  if (broadcast) broadcastStateIfLeader(false);
+}
+
+function setBeatsPerBar(next, customAccents = null) {
+  const clamped = Math.max(1, Math.min(12, Math.round(next)));
+  state.beatsPerBar = clamped;
+  if (customAccents) {
+    state.accents = customAccents.slice(0, clamped);
+  } else {
+    const updated = state.accents.slice(0, clamped);
+    while (updated.length < clamped) {
+      updated.push(updated.length === 0 ? 3 : 1);
+    }
+    state.accents = updated;
+  }
+  engine.setBeatsPerBar(clamped);
+  engine.setAccents(state.accents);
+  renderBeatsCount();
+  renderSongBar();
+  broadcastStateIfLeader(true);
+}
+
+async function togglePlay() {
+  if (isFollowerLocked()) {
+    // Synchronously unlock Web Audio on iOS/Android inside the tap gesture
+    engine.unlockAudio();
+    await engine.ensureRunning(260);
+    if (bandSync.isLeaderPlaying && bandSync.activeTransport) {
+      const anchor = bandSync.transportToLocalAnchor(bandSync.activeTransport);
+      if (anchor) {
+        const targetAudioTime = engine.perfToAudioTime(anchor.localPerfMs);
+        if (!engine.isPlaying) {
+          engine.startAt(targetAudioTime, anchor.anchorBeat, anchor.anchorBeat);
+          requestWakeLock();
+        } else {
+          engine.syncPhase(targetAudioTime, anchor.anchorBeat);
+        }
+      }
+      showToast('Sound enabled · Synced to Leader');
+    } else {
+      showToast('Audio armed · Waiting for Band Leader');
+    }
+    renderPlayState();
+    renderSyncUI(bandSync.getSnapshot());
+    return;
+  }
+
+  if (isStartingPlay) return;
+
+  if (engine.isPlaying) {
+    engine.stop();
+    if (bandSync.isLeader) bandSync.broadcastStop();
+    releaseWakeLock();
+    renderPlayState();
+    return;
+  }
+
+  syncEngineWithState();
+  engine.unlockAudio();
+  isStartingPlay = true;
+  try {
+    // Ensure AudioContext clock is actually running before computing synced start timestamp
+    await engine.ensureRunning(260);
+    if (bandSync.isLeader) {
+      const leadMs = bandSync.peers.size > 0 ? 600 : 45;
+      const localPerfStart = bandSync.broadcastStart(getCurrentSyncStateSnapshot(), leadMs);
+      const targetAudioTime = engine.perfToAudioTime(localPerfStart);
+      engine.startAt(targetAudioTime, 0, 0);
+    } else {
+      engine.start();
+    }
+    requestWakeLock();
+  } finally {
+    isStartingPlay = false;
+  }
+  renderPlayState();
+}
+
+// ============================================================================
+// Setlist Management & Sharing
+// ============================================================================
+function getActiveSetlist() {
+  return (
+    setlistStore.setlists.find((s) => s.id === setlistStore.activeSetlistId) ||
+    setlistStore.setlists[0]
+  );
+}
+
+function loadSongAtIndex(index) {
+  if (guardFollowerControl()) return;
+  const sl = getActiveSetlist();
+  if (!sl || index < 0 || index >= sl.songs.length) return;
+
+  activeSongIndex = index;
+  syncedSongTitle = '';
+  const song = sl.songs[index];
+
+  state.bpm = song.bpm;
+  state.beatsPerBar = song.beatsPerBar;
+  state.accents = song.accents.slice();
+  state.patternId = song.patternId;
+  state.sound = song.sound;
+  state.accentPower = song.accentPower;
+
+  syncEngineWithState();
+  renderBpm();
+  renderBeatsCount();
+  renderPattern();
+  renderSound();
+  renderVolumeAndPower();
+  renderSongBar();
+  renderSetlistUI();
+  broadcastStateIfLeader(true);
+}
+
+function hasUnsavedSongChanges() {
+  if (isFollowerLocked()) return false;
+  const sl = getActiveSetlist();
+  if (!sl || activeSongIndex < 0 || activeSongIndex >= sl.songs.length) return false;
+  const song = sl.songs[activeSongIndex];
+  if (
+    song.bpm !== state.bpm ||
+    song.beatsPerBar !== state.beatsPerBar ||
+    song.patternId !== state.patternId ||
+    song.sound !== state.sound ||
+    song.accentPower !== state.accentPower
+  ) {
+    return true;
+  }
+  if (!Array.isArray(song.accents) || song.accents.length !== state.accents.length) {
+    return true;
+  }
+  return song.accents.some((v, i) => v !== state.accents[i]);
+}
+
+function updateActiveSong() {
+  const sl = getActiveSetlist();
+  if (!sl || activeSongIndex < 0 || activeSongIndex >= sl.songs.length) return;
+  const existing = sl.songs[activeSongIndex];
+  sl.songs[activeSongIndex] = sanitizeSong({
+    id: existing.id,
+    title: existing.title,
+    bpm: state.bpm,
+    beatsPerBar: state.beatsPerBar,
+    accents: state.accents.slice(),
+    patternId: state.patternId,
+    sound: state.sound,
+    accentPower: state.accentPower,
+  });
+  saveSetlistStore(setlistStore);
+  renderSongBar();
+  renderSetlistUI();
+  showToast(`Updated "${existing.title}"`);
+}
+
+function renameSong(idx) {
+  const sl = getActiveSetlist();
+  if (!sl || idx < 0 || idx >= sl.songs.length) return;
+  const song = sl.songs[idx];
+  const next = window.prompt('Rename song:', song.title);
+  if (!next || !next.trim()) return;
+  song.title = next.trim().slice(0, 60);
+  saveSetlistStore(setlistStore);
+  renderSetlistUI();
+  renderSongBar();
+  if (idx === activeSongIndex) {
+    broadcastStateIfLeader(true);
+  }
+  showToast(`Renamed to "${song.title}"`);
+}
+
+function renderSongBar() {
+  const sl = getActiveSetlist();
+  const follower = isFollowerLocked();
+
+  if (follower && syncedSongTitle) {
+    songBar.hidden = false;
+    activeSongTitle.textContent = syncedSongTitle;
+    activeSongPos.textContent = 'Synced Song';
+    prevSongBtn.hidden = true;
+    nextSongBtn.hidden = true;
+    bpmHeroRow.classList.remove('has-song-nav');
+    saveSongBtn.hidden = true;
+    clearSongBtn.hidden = true;
+    return;
+  }
+
+  if (sl && activeSongIndex >= 0 && activeSongIndex < sl.songs.length) {
+    const showNav = sl.songs.length > 1;
+    songBar.hidden = false;
+    activeSongTitle.textContent = sl.songs[activeSongIndex].title;
+    activeSongPos.textContent = `${activeSongIndex + 1} / ${sl.songs.length} · ${sl.name}`;
+    prevSongBtn.hidden = !showNav;
+    nextSongBtn.hidden = !showNav;
+    bpmHeroRow.classList.toggle('has-song-nav', showNav);
+    saveSongBtn.hidden = !hasUnsavedSongChanges();
+    clearSongBtn.hidden = false;
+  } else {
+    songBar.hidden = true;
+    prevSongBtn.hidden = true;
+    nextSongBtn.hidden = true;
+    bpmHeroRow.classList.remove('has-song-nav');
+    saveSongBtn.hidden = true;
+  }
+}
+
+function renderSetlistUI() {
+  setlistSelect.innerHTML = '';
+  setlistStore.setlists.forEach((sl) => {
+    const opt = document.createElement('option');
+    opt.value = sl.id;
+    opt.textContent = `${sl.name} (${sl.songs.length})`;
+    opt.selected = sl.id === setlistStore.activeSetlistId;
+    setlistSelect.appendChild(opt);
+  });
+
+  deleteSetlistBtn.disabled = setlistStore.setlists.length <= 1;
+
+  const sl = getActiveSetlist();
+  if (sl && activeSongIndex >= 0 && activeSongIndex < sl.songs.length) {
+    updateSongBanner.hidden = false;
+    updateSongName.textContent = sl.songs[activeSongIndex].title;
+    updateActiveSongBtn.textContent = hasUnsavedSongChanges() ? 'Save Changes' : 'Update';
+  } else {
+    updateSongBanner.hidden = true;
+  }
+
+  songListEl.innerHTML = '';
+
+  if (!sl || sl.songs.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = 'No songs yet. Enter a title above to save the current BPM & rhythm.';
+    songListEl.appendChild(empty);
+    return;
+  }
+
+  sl.songs.forEach((song, idx) => {
+    const row = document.createElement('div');
+    row.className = 'song-row';
+    if (idx === activeSongIndex) row.classList.add('is-current');
+
+    const mainBtn = document.createElement('button');
+    mainBtn.type = 'button';
+    mainBtn.className = 'song-row-main';
+    const patName = RHYTHM_PATTERNS[song.patternId]?.name || 'Quarter';
+    mainBtn.innerHTML = `
+      <span class="song-row-title">${idx + 1}. ${escapeHtml(song.title)}</span>
+      <span class="song-row-meta">${song.bpm} BPM · ${song.beatsPerBar} beats · ${patName} · ${SOUND_NAME_MAP[song.sound] || 'Woodblock'}</span>
+    `;
+    mainBtn.addEventListener('click', () => {
+      loadSongAtIndex(idx);
+      closeAllSheets();
+    });
+
+    const actions = document.createElement('div');
+    actions.className = 'song-row-actions';
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'tiny-icon-btn';
+    editBtn.textContent = '✎';
+    editBtn.title = 'Rename Song';
+    editBtn.addEventListener('click', () => renameSong(idx));
+
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'tiny-icon-btn';
+    upBtn.textContent = '↑';
+    upBtn.title = 'Move Up';
+    upBtn.disabled = idx === 0;
+    upBtn.addEventListener('click', () => moveSong(idx, -1));
+
+    const downBtn = document.createElement('button');
+    downBtn.type = 'button';
+    downBtn.className = 'tiny-icon-btn';
+    downBtn.textContent = '↓';
+    downBtn.title = 'Move Down';
+    downBtn.disabled = idx === sl.songs.length - 1;
+    downBtn.addEventListener('click', () => moveSong(idx, 1));
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'tiny-icon-btn tiny-icon-btn--danger';
+    delBtn.textContent = '✕';
+    delBtn.title = 'Delete Song';
+    delBtn.addEventListener('click', () => {
+      sl.songs.splice(idx, 1);
+      if (activeSongIndex === idx) activeSongIndex = -1;
+      else if (activeSongIndex > idx) activeSongIndex -= 1;
+      saveSetlistStore(setlistStore);
+      renderSetlistUI();
+      renderSongBar();
+    });
+
+    actions.append(editBtn, upBtn, downBtn, delBtn);
+    row.append(mainBtn, actions);
+    songListEl.appendChild(row);
+  });
+}
+
+function moveSong(idx, dir) {
+  const sl = getActiveSetlist();
+  const target = idx + dir;
+  if (!sl || target < 0 || target >= sl.songs.length) return;
+  const [item] = sl.songs.splice(idx, 1);
+  sl.songs.splice(target, 0, item);
+  if (activeSongIndex === idx) activeSongIndex = target;
+  else if (activeSongIndex === target) activeSongIndex = idx;
+  saveSetlistStore(setlistStore);
+  renderSetlistUI();
+  renderSongBar();
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function openImportModal(setlist, title, desc) {
+  pendingImportSetlist = setlist;
+  importModalTitle.textContent = title;
+  importModalDesc.textContent = desc;
+  importModalBackdrop.hidden = false;
+}
+
+function commitImportSetlist() {
+  if (!pendingImportSetlist) return;
+  setlistStore.setlists.push(pendingImportSetlist);
+  setlistStore.activeSetlistId = pendingImportSetlist.id;
+  activeSongIndex = pendingImportSetlist.songs.length > 0 ? 0 : -1;
+  saveSetlistStore(setlistStore);
+
+  importModalBackdrop.hidden = true;
+  if (activeSongIndex === 0 && !isFollowerLocked()) {
+    loadSongAtIndex(0);
+  }
+  renderSetlistUI();
+  renderSongBar();
+  showToast(`Imported "${pendingImportSetlist.name}"`);
+  pendingImportSetlist = null;
+}
+
+async function shareOrCopy(title, text, url) {
+  if (navigator.share) {
+    try {
+      await navigator.share({ title, text, url });
+      return;
+    } catch {
+      // Fall through to clipboard if user cancels or share unavailable
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast('Link copied to clipboard');
+  } catch {
+    window.prompt('Copy this link:', url);
+  }
+}
+
+// ============================================================================
+// Band Sync UI Rendering
+// ============================================================================
+function renderSyncUI(snap) {
+  const connected = snap.status === 'connected';
+  const connecting = snap.status === 'connecting';
+
+  syncNavDot.classList.toggle('is-connected', connected);
+  syncNavDot.classList.toggle('is-connecting', connecting);
+  syncNavLabel.textContent = connected
+    ? `${snap.roomCode}`
+    : connecting
+    ? '...'
+    : 'SYNC';
+
+  if (connected) {
+    syncStatusBadge.hidden = false;
+    const followerAudioBlocked = !snap.isLeader && !engine.isAudioRunning();
+    syncStatusBadge.classList.toggle(
+      'is-warning',
+      (!snap.hasActiveLeader && !snap.isSearchingRoom) || followerAudioBlocked
+    );
+
+    if (snap.isLeader) {
+      syncStatusBadge.textContent = `LEADER · ${snap.roomCode} (${snap.peerCount + 1})`;
+    } else if (snap.isSearchingRoom) {
+      syncStatusBadge.textContent = `JOINING ${snap.roomCode}...`;
+    } else if (!snap.hasActiveLeader) {
+      syncStatusBadge.textContent = `NO LEADER · ${snap.roomCode}`;
+    } else if (followerAudioBlocked) {
+      syncStatusBadge.textContent = snap.isLeaderPlaying ? 'TAP TO UNMUTE' : 'TAP TO ARM AUDIO';
+    } else if (!snap.hasClockSync) {
+      syncStatusBadge.textContent = 'CALIBRATING...';
+    } else {
+      const jitterText =
+        snap.jitterMs !== null ? ` ±${Math.max(1, snap.jitterMs)}ms` : '';
+      syncStatusBadge.textContent = `FOLLOWING${jitterText}`;
+    }
+  } else {
+    syncStatusBadge.hidden = true;
+    syncStatusBadge.classList.remove('is-warning');
+  }
+
+  syncDisconnectedPanel.hidden = connected;
+  syncConnectedPanel.hidden = !connected;
+
+  if (snap.status === 'error' && snap.errorMessage) {
+    syncAlert.textContent = snap.errorMessage;
+    syncAlert.hidden = false;
+  } else if (connecting) {
+    syncAlert.textContent = snap.errorMessage || `Connecting to room ${snap.roomCode}...`;
+    syncAlert.hidden = false;
+  } else {
+    syncAlert.hidden = true;
+  }
+
+  if (connected) {
+    roomCodeDisplay.textContent = snap.roomCode;
+
+    if (snap.isLeader) {
+      roleBannerText.textContent = 'You are the Band Leader';
+      claimLeaderBtn.hidden = true;
+    } else if (snap.isSearchingRoom) {
+      roleBannerText.textContent = `Searching for Band Leader in ${snap.roomCode}...`;
+      claimLeaderBtn.hidden = true;
+    } else if (!snap.hasActiveLeader) {
+      roleBannerText.textContent = 'No active leader in room — check code or take control';
+      claimLeaderBtn.hidden = false;
+      claimLeaderBtn.textContent = 'Claim Leader';
+    } else {
+      roleBannerText.textContent = 'Following Band Leader';
+      claimLeaderBtn.hidden = false;
+      claimLeaderBtn.textContent = 'Take Leader';
+    }
+
+    syncRttLabel.textContent = snap.isLeader
+      ? `${snap.peerCount + 1} in room · ${snap.brokerLabel || 'Cloud'}`
+      : snap.isSearchingRoom
+      ? 'Finding bandmates...'
+      : !engine.isAudioRunning()
+      ? 'Tap main bar to arm audio'
+      : snap.hasClockSync && snap.rttMs !== null
+      ? `Synced · ${snap.rttMs}ms relay${snap.jitterMs !== null ? ` (±${Math.max(1, snap.jitterMs)}ms)` : ''}`
+      : 'Calibrating clock...';
+
+    // Peer List (include self at top)
+    peerListEl.innerHTML = '';
+
+    const selfRow = document.createElement('div');
+    selfRow.className = 'peer-row';
+    selfRow.innerHTML = `<div>${escapeHtml(snap.displayName)} (You)${
+      snap.isLeader ? '<span class="peer-tag">LEADER</span>' : ''
+    }</div>`;
+    peerListEl.appendChild(selfRow);
+
+    snap.peers.forEach((peer) => {
+      const row = document.createElement('div');
+      row.className = 'peer-row';
+
+      const left = document.createElement('div');
+      left.innerHTML = `${escapeHtml(peer.name)}${
+        peer.isLeader ? '<span class="peer-tag">LEADER</span>' : ''
+      }`;
+      row.appendChild(left);
+
+      if (snap.isLeader) {
+        const transferBtn = document.createElement('button');
+        transferBtn.type = 'button';
+        transferBtn.className = 'small-action-btn';
+        transferBtn.textContent = 'Make Leader';
+        transferBtn.addEventListener('click', () => {
+          bandSync.transferLeadership(peer.id);
+          showToast(`Transferred Leader to ${peer.name}`);
+        });
+        row.appendChild(transferBtn);
+      }
+
+      peerListEl.appendChild(row);
+    });
+  }
+
+  syncOffsetSlider.value = String(snap.latencyOffsetMs);
+  syncOffsetValue.textContent = `${snap.latencyOffsetMs > 0 ? '+' : ''}${snap.latencyOffsetMs} ms`;
+  updateSliderFill(syncOffsetSlider);
+
+  renderPlayState();
+  renderSongBar();
+}
+
+// ============================================================================
+// Event Listeners
+// ============================================================================
+
+// Stage Lock
+stageLockBtn.addEventListener('click', () => {
+  isStageLocked = !isStageLocked;
+  if (isStageLocked) closeAllSheets();
+  renderStageLock();
+  showToast(isStageLocked ? 'Stage Lock ON' : 'Stage Lock OFF', 1500);
+});
+
+// Sheet Open / Close
+openSettingsBtn.addEventListener('click', () => openSheet(settingsBackdrop));
+openRhythmBtn.addEventListener('click', () => openSheet(rhythmBackdrop));
+openSetlistBtn.addEventListener('click', () => {
+  renderSetlistUI();
+  openSheet(setlistBackdrop);
+});
+openSyncBtn.addEventListener('click', () => {
+  renderSyncUI(bandSync.getSnapshot());
+  openSheet(syncBackdrop);
+});
+
+document.querySelectorAll('[data-close-sheet]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const id = btn.dataset.closeSheet;
+    const el = document.getElementById(id);
+    if (el) el.hidden = true;
+  });
+});
+
+[settingsBackdrop, rhythmBackdrop, setlistBackdrop, syncBackdrop].forEach((backdrop) => {
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) backdrop.hidden = true;
+  });
+});
+
+// BPM Slider
+bpmSlider.addEventListener('input', (e) => {
+  if (guardFollowerControl()) {
+    bpmSlider.value = String(state.bpm);
+    updateSliderFill(bpmSlider);
+    return;
+  }
+  setBpm(Number(e.target.value));
+});
+
+// BPM Steppers (with hold-to-repeat)
+stepButtons.forEach((btn) => {
+  const delta = Number(btn.dataset.delta);
+  let holdTimer = null;
+  let repeatTimer = null;
+  let handledByPointer = false;
+
+  const stopHold = () => {
+    clearTimeout(holdTimer);
+    clearInterval(repeatTimer);
+    holdTimer = null;
+    repeatTimer = null;
+  };
+
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (guardFollowerControl()) return;
+    handledByPointer = true;
+    setBpm(state.bpm + delta);
+    holdTimer = setTimeout(() => {
+      repeatTimer = setInterval(() => setBpm(state.bpm + delta), 75);
+    }, 350);
+  });
+
+  btn.addEventListener('pointerup', stopHold);
+  btn.addEventListener('pointercancel', stopHold);
+  btn.addEventListener('pointerleave', stopHold);
+
+  btn.addEventListener('click', () => {
+    if (handledByPointer) {
+      handledByPointer = false;
+      return;
+    }
+    if (guardFollowerControl()) return;
+    setBpm(state.bpm + delta);
+  });
+});
+
+// Beats Stepper
+beatsDecBtn.addEventListener('click', () => {
+  if (guardFollowerControl()) return;
+  setBeatsPerBar(state.beatsPerBar - 1);
+});
+beatsIncBtn.addEventListener('click', () => {
+  if (guardFollowerControl()) return;
+  setBeatsPerBar(state.beatsPerBar + 1);
+});
+
+// Quick Rhythm Buttons
+quickRhythmButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (guardFollowerControl()) return;
+    const patId = btn.dataset.pattern;
+    state.patternId = patId;
+    engine.setPattern(patId);
+    renderPattern();
+    renderSongBar();
+    broadcastStateIfLeader(true);
+  });
+});
+
+// Meter Presets
+presetButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (guardFollowerControl()) return;
+    const beats = Number(btn.dataset.beats);
+    const pat = btn.dataset.pattern;
+    const accents = btn.dataset.accents.split(',').map(Number);
+    state.patternId = pat;
+    engine.setPattern(pat);
+    setBeatsPerBar(beats, accents);
+    renderPattern();
+    rhythmBackdrop.hidden = true;
+  });
+});
+
+// Tap Tempo
+let tapTimes = [];
+let tapFlashTimer = null;
+
+function handleTapTempo() {
+  if (guardFollowerControl()) return;
+  const now = performance.now();
+  if (tapTimes.length > 0 && now - tapTimes[tapTimes.length - 1] > 2000) {
+    tapTimes = [];
+  }
+  tapTimes.push(now);
+  if (tapTimes.length > 6) tapTimes.shift();
+
+  tapBtn.classList.add('is-flash');
+  clearTimeout(tapFlashTimer);
+  tapFlashTimer = setTimeout(() => tapBtn.classList.remove('is-flash'), 105);
+
+  if (tapTimes.length >= 2) {
+    let sum = 0;
+    for (let i = 1; i < tapTimes.length; i++) sum += tapTimes[i] - tapTimes[i - 1];
+    const avgMs = sum / (tapTimes.length - 1);
+    if (avgMs > 0) setBpm(Math.round(60000 / avgMs));
+  }
+}
+
+tapBtn.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  handleTapTempo();
+});
+
+// Play / Stop
+playBtn.addEventListener('click', togglePlay);
+
+// Active Song Bar Navigation
+prevSongBtn.addEventListener('click', () => {
+  const sl = getActiveSetlist();
+  if (!sl || sl.songs.length === 0) return;
+  const prev = (activeSongIndex - 1 + sl.songs.length) % sl.songs.length;
+  loadSongAtIndex(prev);
+});
+
+nextSongBtn.addEventListener('click', () => {
+  const sl = getActiveSetlist();
+  if (!sl || sl.songs.length === 0) return;
+  const next = (activeSongIndex + 1) % sl.songs.length;
+  loadSongAtIndex(next);
+});
+
+saveSongBtn.addEventListener('click', updateActiveSong);
+updateActiveSongBtn.addEventListener('click', updateActiveSong);
+
+clearSongBtn.addEventListener('click', () => {
+  activeSongIndex = -1;
+  renderSongBar();
+  renderSetlistUI();
+  broadcastStateIfLeader(true);
+});
+
+// Sound & Visual Settings
+volumeSlider.addEventListener('input', (e) => {
+  state.volume = Number(e.target.value);
+  engine.setVolume(state.volume / 100);
+  renderVolumeAndPower();
+  savePreferences(state);
+});
+
+accentPowerSlider.addEventListener('input', (e) => {
+  state.accentPower = Number(e.target.value);
+  engine.setAccentPower(state.accentPower / 100);
+  renderVolumeAndPower();
+  renderSongBar();
+  savePreferences(state);
+});
+
+flashModeButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.flashMode = btn.dataset.flash;
+    renderFlashMode();
+    savePreferences(state);
+  });
+});
+
+themeButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    applyTheme(btn.dataset.theme);
+    savePreferences(state);
+  });
+});
+
+wakeLockToggle.checked = state.keepAwake;
+wakeLockToggle.addEventListener('change', () => {
+  state.keepAwake = wakeLockToggle.checked;
+  savePreferences(state);
+  if (state.keepAwake && engine.isPlaying) requestWakeLock();
+  else releaseWakeLock();
+});
+
+// Setlist Sheet Controls
+setlistSelect.addEventListener('change', () => {
+  setlistStore.activeSetlistId = setlistSelect.value;
+  activeSongIndex = -1;
+  saveSetlistStore(setlistStore);
+  renderSetlistUI();
+  renderSongBar();
+});
+
+newSetlistBtn.addEventListener('click', () => {
+  const name = window.prompt('New setlist name:', 'Gig Setlist');
+  if (!name || !name.trim()) return;
+  const created = createSetlist(name.trim());
+  setlistStore.setlists.push(created);
+  setlistStore.activeSetlistId = created.id;
+  activeSongIndex = -1;
+  saveSetlistStore(setlistStore);
+  renderSetlistUI();
+  renderSongBar();
+});
+
+renameSetlistBtn.addEventListener('click', () => {
+  const sl = getActiveSetlist();
+  if (!sl) return;
+  const next = window.prompt('Rename setlist:', sl.name);
+  if (!next || !next.trim()) return;
+  sl.name = next.trim().slice(0, 48);
+  saveSetlistStore(setlistStore);
+  renderSetlistUI();
+  renderSongBar();
+});
+
+deleteSetlistBtn.addEventListener('click', () => {
+  if (setlistStore.setlists.length <= 1) return;
+  const sl = getActiveSetlist();
+  if (!window.confirm(`Delete setlist "${sl.name}"?`)) return;
+  setlistStore.setlists = setlistStore.setlists.filter((item) => item.id !== sl.id);
+  setlistStore.activeSetlistId = setlistStore.setlists[0].id;
+  activeSongIndex = -1;
+  saveSetlistStore(setlistStore);
+  renderSetlistUI();
+  renderSongBar();
+});
+
+addSongForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const sl = getActiveSetlist();
+  if (!sl) return;
+  const title = newSongTitleInput.value.trim() || `Song ${sl.songs.length + 1}`;
+  const song = sanitizeSong({
+    title,
+    bpm: state.bpm,
+    beatsPerBar: state.beatsPerBar,
+    accents: state.accents.slice(),
+    patternId: state.patternId,
+    sound: state.sound,
+    accentPower: state.accentPower,
+  });
+  sl.songs.push(song);
+  activeSongIndex = sl.songs.length - 1;
+  newSongTitleInput.value = '';
+  saveSetlistStore(setlistStore);
+  renderSetlistUI();
+  renderSongBar();
+  showToast(`Saved "${song.title}"`);
+});
+
+shareSetlistBtn.addEventListener('click', () => {
+  const sl = getActiveSetlist();
+  if (!sl || sl.songs.length === 0) {
+    showToast('Add at least 1 song before sharing');
+    return;
+  }
+  const url = buildSetlistShareUrl(sl);
+  shareOrCopy(
+    `Synctronome Setlist: ${sl.name}`,
+    `Open "${sl.name}" (${sl.songs.length} songs) in Synctronome`,
+    url
+  );
+});
+
+exportSetlistBtn.addEventListener('click', () => {
+  const sl = getActiveSetlist();
+  if (!sl) return;
+  const json = exportSetlistJson(sl);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${sl.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'setlist'}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast('Exported JSON');
+});
+
+importSetlistBtn.addEventListener('click', () => importFileInput.click());
+importFileInput.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  importFileInput.value = '';
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const parsed = parseSetlistJson(text);
+    if (!parsed) {
+      showToast('Invalid setlist JSON file');
+      return;
+    }
+    openImportModal(
+      parsed,
+      'Import Setlist File?',
+      `"${parsed.name}" (${parsed.songs.length} songs)`
+    );
+  } catch {
+    showToast('Could not read file');
+  }
+});
+
+// Import Modal
+cancelImportBtn.addEventListener('click', () => {
+  pendingImportSetlist = null;
+  importModalBackdrop.hidden = true;
+});
+confirmImportBtn.addEventListener('click', commitImportSetlist);
+
+// Band Sync Sheet Controls
+syncNameInput.value = bandSync.displayName;
+syncNameInput.addEventListener('change', () => {
+  bandSync.setDisplayName(syncNameInput.value);
+});
+
+createRoomBtn.addEventListener('click', async () => {
+  engine.unlockAudio();
+  const code = await bandSync.createRoom();
+  if (bandSync.isConnected) {
+    if (engine.isPlaying) {
+      emitLeaderStateNow();
+    }
+    showToast(`Room ${code} created`);
+  }
+});
+
+joinRoomForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  // Synchronously unlock Web Audio on iOS/Android inside the tap gesture
+  engine.unlockAudio();
+  if (engine.isPlaying) {
+    engine.stop();
+    releaseWakeLock();
+    renderPlayState();
+  }
+  const code = normalizeRoomCode(joinRoomInput.value);
+  joinRoomInput.value = code;
+  const ok = await bandSync.joinRoom(code);
+  if (ok) {
+    showToast(`Joined ${code} · Audio armed`);
+  }
+});
+
+copyRoomLinkBtn.addEventListener('click', () => {
+  if (!bandSync.roomCode) return;
+  const url = `${window.location.origin}${window.location.pathname}#room=${bandSync.roomCode}`;
+  shareOrCopy(
+    `Join Synctronome Band Sync (${bandSync.roomCode})`,
+    `Join my synced metronome room: ${bandSync.roomCode}`,
+    url
+  );
+});
+
+leaveRoomBtn.addEventListener('click', () => {
+  bandSync.leaveRoom();
+  syncedSongTitle = '';
+  renderSongBar();
+  showToast('Left Band Sync room');
+});
+
+claimLeaderBtn.addEventListener('click', () => {
+  bandSync.claimLeadership();
+  if (engine.isPlaying) {
+    emitLeaderStateNow();
+  }
+  showToast('You are now the Band Leader');
+});
+
+pushSetlistRoomBtn.addEventListener('click', () => {
+  const sl = getActiveSetlist();
+  if (!sl || sl.songs.length === 0) {
+    showToast('Current setlist is empty');
+    return;
+  }
+  bandSync.pushSetlistToRoom(sl);
+  showToast(`Sent "${sl.name}" to band`);
+});
+
+syncOffsetSlider.addEventListener('input', (e) => {
+  bandSync.setLatencyOffsetMs(Number(e.target.value));
+});
+
+resetOffsetBtn.addEventListener('click', () => {
+  bandSync.setLatencyOffsetMs(0);
+});
+
+// Auto-arm mobile Web Audio on any tap while in a Band Sync room
+document.addEventListener(
+  'pointerdown',
+  () => {
+    if (bandSync.isConnected && !engine.isAudioRunning()) {
+      engine.unlockAudio();
+    }
+  },
+  { passive: true }
+);
+
+// Visibility Wake Lock recovery
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    if (engine.isPlaying) requestWakeLock();
+    if (bandSync.isConnected && !bandSync.isLeader && bandSync.isLeaderPlaying) {
+      const anchor = bandSync.transportToLocalAnchor(bandSync.activeTransport);
+      if (anchor && engine.isPlaying) {
+        engine.syncPhase(engine.perfToAudioTime(anchor.localPerfMs), anchor.anchorBeat);
+      }
+    }
+  }
+});
+
+// Keyboard Shortcuts
+document.addEventListener('keydown', (e) => {
+  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    togglePlay();
+  } else if (e.key === 'Escape') {
+    closeAllSheets();
+    importModalBackdrop.hidden = true;
+  } else if (!isStageLocked) {
+    if (e.key === 'ArrowUp' || e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      if (!guardFollowerControl()) setBpm(state.bpm + (e.shiftKey ? 5 : 1));
+    } else if (e.key === 'ArrowDown' || e.key === '-') {
+      e.preventDefault();
+      if (!guardFollowerControl()) setBpm(state.bpm - (e.shiftKey ? 5 : 1));
+    } else if (e.key === 't' || e.key === 'T') {
+      handleTapTempo();
+    }
+  }
+  if (e.key === 'ArrowLeft' && activeSongIndex >= 0) {
+    prevSongBtn.click();
+  } else if (e.key === 'ArrowRight' && activeSongIndex >= 0) {
+    nextSongBtn.click();
+  }
+});
+
+// ============================================================================
+// Incoming URL Hash Handler (#setlist=... or #room=...)
+// ============================================================================
+function handleIncomingHash() {
+  const hash = window.location.hash || '';
+  if (hash.startsWith('#setlist=')) {
+    const encoded = hash.slice('#setlist='.length);
+    const decoded = decodeSetlistFromUrl(encoded);
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+    if (decoded) {
+      openImportModal(
+        decoded,
+        'Import Shared Setlist?',
+        `"${decoded.name}" (${decoded.songs.length} song${decoded.songs.length === 1 ? '' : 's'})`
+      );
+    } else {
+      showToast('Invalid shared setlist link');
+    }
+  } else if (hash.startsWith('#room=')) {
+    const code = normalizeRoomCode(hash.slice('#room='.length));
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+    if (code.length >= 3) {
+      joinRoomInput.value = code;
+      openSheet(syncBackdrop);
+      showToast(`Tap "Join & Arm" to enter room ${code}`, 3200);
+    }
+  }
+}
+
+window.addEventListener('hashchange', handleIncomingHash);
+
+// ============================================================================
+// Initial Render & Boot
+// ============================================================================
+buildSoundGrid();
+buildPatternGrid();
+syncEngineWithState();
+applyTheme(state.theme);
+renderBpm();
+renderBeatsCount();
+renderPattern();
+renderSound();
+renderVolumeAndPower();
+renderFlashMode();
+renderStageLock();
+renderSetlistUI();
+renderSongBar();
+renderSyncUI(bandSync.getSnapshot());
+renderPlayState();
+handleIncomingHash();
+
+// Register Service Worker for offline PWA support
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}

@@ -1,0 +1,982 @@
+// Synctronome v2 — Precision Web Audio API Metronome Engine
+// Features:
+// - Sample-accurate lookahead scheduling via Web Worker clock
+// - 12 musical rhythm & groove patterns (normalized beat offsets)
+// - 4-level per-beat stress (3=Strong, 2=Medium, 1=Normal, 0=Mute) + Accent Power control
+// - 8 zero-latency synthesized studio voices
+// - External synchronized startAt(audioCtxTime) for cross-device Band Sync
+
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+
+function createValidSilentWavBlobUrl() {
+  const sampleRate = 8000;
+  const numSamples = 2000;
+  const buffer = new ArrayBuffer(44 + numSamples);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate, true);
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true);
+  writeStr(36, 'data');
+  view.setUint32(40, numSamples, true);
+
+  new Uint8Array(buffer, 44).fill(128);
+
+  try {
+    return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+  } catch {
+    return SILENT_WAV_DATA_URI;
+  }
+}
+
+export const RHYTHM_PATTERNS = {
+  quarter: {
+    id: 'quarter',
+    name: 'Quarter',
+    short: '1',
+    steps: [{ offset: 0, kind: 'beat' }],
+  },
+  eighth: {
+    id: 'eighth',
+    name: 'Eighth',
+    short: '2',
+    steps: [
+      { offset: 0, kind: 'beat' },
+      { offset: 0.5, kind: 'sub', weight: 0.9 },
+    ],
+  },
+  triplet: {
+    id: 'triplet',
+    name: 'Triplet',
+    short: '3',
+    steps: [
+      { offset: 0, kind: 'beat' },
+      { offset: 1 / 3, kind: 'sub', weight: 0.85 },
+      { offset: 2 / 3, kind: 'sub', weight: 0.85 },
+    ],
+  },
+  sixteenth: {
+    id: 'sixteenth',
+    name: 'Sixteenth',
+    short: '4',
+    steps: [
+      { offset: 0, kind: 'beat' },
+      { offset: 0.25, kind: 'sub', weight: 0.72 },
+      { offset: 0.5, kind: 'sub', weight: 0.95 },
+      { offset: 0.75, kind: 'sub', weight: 0.72 },
+    ],
+  },
+  quintuplet: {
+    id: 'quintuplet',
+    name: 'Quintuplet',
+    short: '5',
+    steps: [
+      { offset: 0, kind: 'beat' },
+      { offset: 0.2, kind: 'sub', weight: 0.78 },
+      { offset: 0.4, kind: 'sub', weight: 0.78 },
+      { offset: 0.6, kind: 'sub', weight: 0.78 },
+      { offset: 0.8, kind: 'sub', weight: 0.78 },
+    ],
+  },
+  sextuplet: {
+    id: 'sextuplet',
+    name: 'Sextuplet',
+    short: '6',
+    steps: [
+      { offset: 0, kind: 'beat' },
+      { offset: 1 / 6, kind: 'sub', weight: 0.68 },
+      { offset: 2 / 6, kind: 'sub', weight: 0.75 },
+      { offset: 3 / 6, kind: 'sub', weight: 0.92 },
+      { offset: 4 / 6, kind: 'sub', weight: 0.68 },
+      { offset: 5 / 6, kind: 'sub', weight: 0.75 },
+    ],
+  },
+  swing: {
+    id: 'swing',
+    name: 'Swing',
+    short: 'SWG',
+    steps: [
+      { offset: 0, kind: 'beat' },
+      { offset: 2 / 3, kind: 'sub', weight: 0.95 },
+    ],
+  },
+  dotted_8_16: {
+    id: 'dotted_8_16',
+    name: 'Dotted 8+16',
+    short: 'D8',
+    steps: [
+      { offset: 0, kind: 'beat' },
+      { offset: 0.75, kind: 'sub', weight: 0.95 },
+    ],
+  },
+  sixteenth_dotted_8: {
+    id: 'sixteenth_dotted_8',
+    name: '16+Dotted 8',
+    short: '16D',
+    steps: [
+      { offset: 0, kind: 'beat' },
+      { offset: 0.25, kind: 'sub', weight: 0.95 },
+    ],
+  },
+  gallop: {
+    id: 'gallop',
+    name: 'Gallop',
+    short: 'GLP',
+    steps: [
+      { offset: 0, kind: 'beat' },
+      { offset: 0.5, kind: 'sub', weight: 0.9 },
+      { offset: 0.75, kind: 'sub', weight: 0.82 },
+    ],
+  },
+  rev_gallop: {
+    id: 'rev_gallop',
+    name: 'Rev. Gallop',
+    short: 'RGL',
+    steps: [
+      { offset: 0, kind: 'beat' },
+      { offset: 0.25, kind: 'sub', weight: 0.82 },
+      { offset: 0.5, kind: 'sub', weight: 0.9 },
+    ],
+  },
+  offbeat: {
+    id: 'offbeat',
+    name: 'Offbeat',
+    short: 'OFF',
+    steps: [
+      { offset: 0, kind: 'silentBeat' },
+      { offset: 0.5, kind: 'beat', weight: 1.0 },
+    ],
+  },
+};
+
+export const SOUND_VOICES = [
+  { id: 'woodblock', name: 'Woodblock', tag: 'Warm' },
+  { id: 'crisp', name: 'Crisp', tag: 'Digital' },
+  { id: 'mechanical', name: 'Mechanical', tag: 'Pendulum' },
+  { id: 'rim', name: 'Rimshot', tag: 'Stick' },
+  { id: 'cowbell', name: 'Cowbell', tag: 'Stage Cut' },
+  { id: 'hihat', name: 'Hi-Hat', tag: 'Groove' },
+  { id: 'clave', name: 'Clave', tag: 'Sharp' },
+  { id: 'thump', name: 'Low Thump', tag: 'Sub Kick' },
+];
+
+export class MetronomeEngine {
+  constructor({ onBeat, onAudioStateChange } = {}) {
+    this.onBeat = onBeat || (() => {});
+    this.onAudioStateChange = onAudioStateChange || (() => {});
+
+    this.bpm = 120;
+    this.beatsPerBar = 4;
+    // 3 = Strong Accent, 2 = Medium Accent, 1 = Normal, 0 = Mute
+    this.accents = [3, 1, 1, 1];
+    this.patternId = 'quarter';
+    this.sound = 'woodblock';
+    this.volume = 0.85;
+    // 0.0 (flat dynamics) to 1.0 (maximum strong-accent punch)
+    this.accentPower = 0.7;
+
+    this.isPlaying = false;
+    this.audioCtx = null;
+    this.masterGain = null;
+    this.noiseBuffer = null;
+
+    this.lookaheadMs = 25;
+    this.scheduleAheadTime = 0.14;
+    this.nextBeatTime = 0;
+    this.currentBeat = 0;
+    this.absoluteBeat = 0;
+    this.lastScheduledBeatTime = -Infinity;
+
+    this.worker = null;
+    this.fallbackTimerId = null;
+    this.rafId = null;
+    this.visualQueue = [];
+
+    this.silentAudioEl = null;
+    this.silentAudioUrl = null;
+    this.keepAliveInRoom = false;
+  }
+
+  ensureAudioContext() {
+    if (!this.audioCtx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      this.audioCtx = new AudioCtx({ latencyHint: 'interactive' });
+      this.audioCtx.addEventListener('statechange', () => {
+        this.onAudioStateChange(this.audioCtx ? this.audioCtx.state : 'closed');
+      });
+
+      this.masterGain = this.audioCtx.createGain();
+      this.masterGain.gain.value = this.volume;
+
+      const compressor = this.audioCtx.createDynamicsCompressor();
+      compressor.threshold.value = -5;
+      compressor.knee.value = 10;
+      compressor.ratio.value = 6;
+      compressor.attack.value = 0.002;
+      compressor.release.value = 0.05;
+
+      this.masterGain.connect(compressor);
+      compressor.connect(this.audioCtx.destination);
+
+      this.noiseBuffer = this._createNoiseBuffer(this.audioCtx);
+      this.onAudioStateChange(this.audioCtx.state);
+    }
+    return this.audioCtx;
+  }
+
+  getAudioState() {
+    return this.audioCtx ? this.audioCtx.state : 'uninitialized';
+  }
+
+  isAudioRunning() {
+    return Boolean(this.audioCtx && this.audioCtx.state === 'running');
+  }
+
+  setRoomKeepAlive(enabled) {
+    this.keepAliveInRoom = Boolean(enabled);
+    if (!this.keepAliveInRoom && !this.isPlaying) {
+      this._stopSilentIOSAudio();
+    }
+  }
+
+  getAudioTime() {
+    const ctx = this.ensureAudioContext();
+    return ctx.currentTime;
+  }
+
+  // Maps speaker output audio time <-> performance.now()
+  _getClockAnchor() {
+    const ctx = this.ensureAudioContext();
+    const perfNow = performance.now();
+    const ctxNow = ctx.currentTime;
+
+    if (typeof ctx.getOutputTimestamp === 'function') {
+      try {
+        const ts = ctx.getOutputTimestamp();
+        if (
+          ts &&
+          typeof ts.contextTime === 'number' &&
+          typeof ts.performanceTime === 'number' &&
+          ts.contextTime > 0 &&
+          ts.performanceTime > 0 &&
+          Math.abs(perfNow - ts.performanceTime) < 500 &&
+          ts.contextTime <= ctxNow + 0.05 &&
+          ctxNow - ts.contextTime < 0.5
+        ) {
+          return {
+            audioTime: ts.contextTime,
+            perfTime: ts.performanceTime,
+          };
+        }
+      } catch {
+        // fall through to latency estimate
+      }
+    }
+
+    const rawLatency = (ctx.baseLatency || 0) + (ctx.outputLatency || 0);
+    const latencySec = Number.isFinite(rawLatency)
+      ? Math.max(0, Math.min(0.25, rawLatency))
+      : 0;
+    return {
+      audioTime: ctxNow - latencySec,
+      perfTime: perfNow,
+    };
+  }
+
+  perfToAudioTime(targetPerfMs) {
+    const anchor = this._getClockAnchor();
+    return anchor.audioTime + (targetPerfMs - anchor.perfTime) / 1000;
+  }
+
+  audioTimeToPerf(targetAudioTime) {
+    const anchor = this._getClockAnchor();
+    return anchor.perfTime + (targetAudioTime - anchor.audioTime) * 1000;
+  }
+
+  // Wait briefly after unlockAudio() so AudioContext hardware clock is actually ticking
+  async ensureRunning(maxWaitMs = 280) {
+    const ctx = this.ensureAudioContext();
+    if (ctx.state === 'suspended') {
+      try {
+        await Promise.race([
+          ctx.resume(),
+          new Promise((resolve) => setTimeout(resolve, maxWaitMs)),
+        ]);
+      } catch {
+        // ignore
+      }
+    }
+    const startWait = performance.now();
+    while (
+      ctx.state === 'running' &&
+      ctx.currentTime === 0 &&
+      performance.now() - startWait < maxWaitMs
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    this.onAudioStateChange(ctx.state);
+    return ctx.state === 'running';
+  }
+
+  getNextBeatAnchor() {
+    const ctx = this.ensureAudioContext();
+    const audioTime = this.isPlaying ? this.nextBeatTime : ctx.currentTime + 0.04;
+    return {
+      audioTime,
+      perfMs: this.audioTimeToPerf(audioTime),
+      beatIndex: this.currentBeat,
+      absoluteBeat: this.absoluteBeat,
+    };
+  }
+
+  // Must be called synchronously inside a user tap/click on iOS/Android
+  unlockAudio() {
+    const ctx = this.ensureAudioContext();
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+
+    try {
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // ignore
+    }
+
+    try {
+      if (!this.silentAudioEl) {
+        this.silentAudioUrl = createValidSilentWavBlobUrl();
+        const audio = document.createElement('audio');
+        audio.setAttribute('playsinline', '');
+        audio.setAttribute('webkit-playsinline', '');
+        audio.loop = true;
+        audio.preload = 'auto';
+        audio.src = this.silentAudioUrl;
+        this.silentAudioEl = audio;
+      }
+      const p = this.silentAudioEl.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  _stopSilentIOSAudio() {
+    if (this.silentAudioEl) {
+      try {
+        this.silentAudioEl.pause();
+        this.silentAudioEl.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  _createNoiseBuffer(ctx) {
+    const length = Math.floor(ctx.sampleRate * 0.12);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    return buffer;
+  }
+
+  _startClock() {
+    this._stopClock();
+    try {
+      const workerCode = `
+        let timerId = null;
+        self.onmessage = function(e) {
+          if (e.data === 'start') {
+            if (timerId) clearInterval(timerId);
+            timerId = setInterval(() => self.postMessage('tick'), ${this.lookaheadMs});
+          } else if (e.data === 'stop') {
+            if (timerId) { clearInterval(timerId); timerId = null; }
+          }
+        };
+      `;
+      const blob = new Blob([workerCode], { type: 'application/javascript' });
+      const url = URL.createObjectURL(blob);
+      this.worker = new Worker(url);
+      URL.revokeObjectURL(url);
+      this.worker.onmessage = () => this._scheduler();
+      this.worker.postMessage('start');
+    } catch {
+      this.fallbackTimerId = window.setInterval(
+        () => this._scheduler(),
+        this.lookaheadMs
+      );
+    }
+  }
+
+  _stopClock() {
+    if (this.worker) {
+      try {
+        this.worker.postMessage('stop');
+        this.worker.terminate();
+      } catch {
+        // ignore
+      }
+      this.worker = null;
+    }
+    if (this.fallbackTimerId !== null) {
+      clearInterval(this.fallbackTimerId);
+      this.fallbackTimerId = null;
+    }
+  }
+
+  start() {
+    const ctx = this.ensureAudioContext();
+    this.unlockAudio();
+    this.startAt(ctx.currentTime + 0.035, 0);
+  }
+
+  // Start playing aligned to an exact AudioContext timestamp (used by Band Sync)
+  startAt(targetAudioTime, startBeat = 0, absoluteBeat = startBeat) {
+    const ctx = this.ensureAudioContext();
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+
+    this.isPlaying = true;
+    this.visualQueue = [];
+    this.lastScheduledBeatTime = -Infinity;
+
+    const beatDur = 60.0 / this.bpm;
+    let absBeat = Number.isFinite(absoluteBeat) ? Math.round(absoluteBeat) : Math.round(startBeat);
+    let nextTime = Number.isFinite(targetAudioTime) ? targetAudioTime : ctx.currentTime + 0.035;
+
+    const now = ctx.currentTime;
+    // Guard against stale/past timestamps: advance cleanly on the beat grid
+    if (nextTime < now + 0.012) {
+      const beatsBehind = Math.ceil((now + 0.025 - nextTime) / beatDur);
+      nextTime += beatsBehind * beatDur;
+      absBeat += beatsBehind;
+    } else if (nextTime > now + 8.0) {
+      // Guard against bogus far-future timestamps (e.g. uncalibrated clock)
+      const beatsAhead = Math.floor((nextTime - (now + 0.08)) / beatDur);
+      nextTime -= beatsAhead * beatDur;
+      absBeat -= beatsAhead;
+    }
+
+    this.absoluteBeat = absBeat;
+    this.currentBeat = ((absBeat % this.beatsPerBar) + this.beatsPerBar) % this.beatsPerBar;
+    this.nextBeatTime = nextTime;
+
+    this._scheduler();
+    this._startClock();
+    this._startVisualLoop();
+    this.onAudioStateChange(ctx.state);
+  }
+
+  // Smoothly phase-lock running metronome to Leader's beat grid (or snap if >35ms / wrong beat)
+  syncPhase(anchorAudioTime, anchorAbsoluteBeat = 0) {
+    if (!this.isPlaying || !this.audioCtx) return 0;
+    const now = this.audioCtx.currentTime;
+    const beatDur = 60.0 / this.bpm;
+    if (!Number.isFinite(anchorAudioTime) || !Number.isFinite(beatDur) || beatDur <= 0) {
+      return 0;
+    }
+
+    const kFloat = (this.nextBeatTime - anchorAudioTime) / beatDur;
+    const kNearest = Math.round(kFloat);
+    const expectedTime = anchorAudioTime + kNearest * beatDur;
+    const expectedAbsBeat = Math.round(anchorAbsoluteBeat) + kNearest;
+    const expectedBeatInBar =
+      ((expectedAbsBeat % this.beatsPerBar) + this.beatsPerBar) % this.beatsPerBar;
+
+    const errSec = expectedTime - this.nextBeatTime;
+    const wrongBeat = this.currentBeat !== expectedBeatInBar;
+
+    if (wrongBeat || Math.abs(errSec) > 0.035) {
+      const minSafeTime = Math.max(now + 0.035, this.lastScheduledBeatTime + beatDur * 0.45);
+      const kFuture = Math.ceil((minSafeTime - anchorAudioTime) / beatDur);
+      const snappedTime = anchorAudioTime + kFuture * beatDur;
+      const snappedAbsBeat = Math.round(anchorAbsoluteBeat) + kFuture;
+
+      this.nextBeatTime = snappedTime;
+      this.absoluteBeat = snappedAbsBeat;
+      this.currentBeat =
+        ((snappedAbsBeat % this.beatsPerBar) + this.beatsPerBar) % this.beatsPerBar;
+      return Math.round(errSec * 1000);
+    }
+
+    if (Math.abs(errSec) > 0.002) {
+      const maxStep = Math.min(0.012, beatDur * 0.05);
+      const correction = Math.max(-maxStep, Math.min(maxStep, errSec * 0.5));
+      const adjusted = this.nextBeatTime + correction;
+      if (adjusted > now + 0.015) {
+        this.nextBeatTime = adjusted;
+      }
+    }
+
+    return Math.round(errSec * 1000);
+  }
+
+  stop() {
+    if (!this.isPlaying) return;
+    this.isPlaying = false;
+    this._stopClock();
+    if (!this.keepAliveInRoom) {
+      this._stopSilentIOSAudio();
+    }
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.visualQueue = [];
+    this.lastScheduledBeatTime = -Infinity;
+  }
+
+  setBpm(bpm) {
+    this.bpm = Math.max(20, Math.min(300, Math.round(bpm)));
+  }
+
+  setBeatsPerBar(beats) {
+    const clamped = Math.max(1, Math.min(12, Math.round(beats)));
+    const prev = this.accents.slice();
+    const next = [];
+    for (let i = 0; i < clamped; i++) {
+      if (i < prev.length) {
+        next.push(prev[i]);
+      } else {
+        next.push(i === 0 ? 3 : 1);
+      }
+    }
+    this.beatsPerBar = clamped;
+    this.accents = next;
+    if (this.currentBeat >= clamped) {
+      this.currentBeat = 0;
+    }
+  }
+
+  setAccents(accents) {
+    this.accents = accents.slice(0, this.beatsPerBar);
+  }
+
+  setPattern(patternId) {
+    this.patternId = RHYTHM_PATTERNS[patternId] ? patternId : 'quarter';
+  }
+
+  setSound(sound) {
+    this.sound = sound;
+  }
+
+  setVolume(vol) {
+    this.volume = Math.max(0, Math.min(1, vol));
+    if (this.masterGain && this.audioCtx) {
+      this.masterGain.gain.setTargetAtTime(
+        this.volume,
+        this.audioCtx.currentTime,
+        0.015
+      );
+    }
+  }
+
+  setAccentPower(power) {
+    this.accentPower = Math.max(0, Math.min(1, power));
+  }
+
+  // Play a short preview click when selecting a voice while stopped
+  auditionVoice() {
+    if (this.isPlaying) return;
+    const ctx = this.ensureAudioContext();
+    this.unlockAudio();
+    const t = ctx.currentTime + 0.02;
+    this._triggerSound('strong', 1.0, t);
+  }
+
+  _scheduler() {
+    if (!this.isPlaying || !this.audioCtx) return;
+
+    if (this.audioCtx.state === 'suspended') {
+      this.audioCtx.resume().catch(() => {});
+    }
+
+    const now = this.audioCtx.currentTime;
+    const beatDur = 60.0 / this.bpm;
+    if (this.nextBeatTime < now - 0.05) {
+      const skipped = Math.ceil((now + 0.025 - this.nextBeatTime) / beatDur);
+      this.nextBeatTime += skipped * beatDur;
+      this.absoluteBeat += skipped;
+      this.currentBeat =
+        ((this.absoluteBeat % this.beatsPerBar) + this.beatsPerBar) % this.beatsPerBar;
+    }
+
+    while (this.nextBeatTime < now + this.scheduleAheadTime) {
+      this._scheduleBeat(this.currentBeat, this.nextBeatTime, beatDur);
+      this.lastScheduledBeatTime = this.nextBeatTime;
+      this.nextBeatTime += beatDur;
+      this.absoluteBeat += 1;
+      this.currentBeat =
+        ((this.absoluteBeat % this.beatsPerBar) + this.beatsPerBar) % this.beatsPerBar;
+    }
+  }
+
+  _scheduleBeat(beatIndex, beatStartTime, beatDur) {
+    const accentLevel = this.accents[beatIndex] ?? 1;
+    const pattern = RHYTHM_PATTERNS[this.patternId] || RHYTHM_PATTERNS.quarter;
+
+    pattern.steps.forEach((step, subIndex) => {
+      const time = beatStartTime + step.offset * beatDur;
+
+      // Always emit visual cue for the primary beat pulse
+      if (subIndex === 0 || step.kind !== 'silentBeat') {
+        this.visualQueue.push({
+          beatIndex,
+          subIndex,
+          isMainBeat: subIndex === 0,
+          accentLevel,
+          time,
+        });
+      }
+
+      if (accentLevel === 0 || step.kind === 'silentBeat') return;
+
+      let clickType = 'sub';
+      if (step.kind === 'beat') {
+        if (accentLevel === 3) clickType = 'strong';
+        else if (accentLevel === 2) clickType = 'medium';
+        else clickType = 'normal';
+      }
+
+      const weight = step.weight ?? 1.0;
+      const gainScale = this._computeDynamicGain(clickType, weight);
+      this._triggerSound(clickType, gainScale, time);
+    });
+  }
+
+  // Maps accentPower (0..1) into dynamic spread between Strong Accent, Medium, Normal, and Sub
+  _computeDynamicGain(type, weight) {
+    const p = this.accentPower; // 0 = flat, 0.7 = punchy, 1.0 = extreme contrast
+    const strong = 0.85 + 0.45 * p; // 0.85 .. 1.30
+    const medium = 0.76 + 0.14 * p; // 0.76 .. 0.90
+    const normal = 0.72 - 0.24 * p; // 0.72 .. 0.48
+    const sub = (0.52 - 0.24 * p) * weight; // 0.52 .. 0.28
+
+    switch (type) {
+      case 'strong':
+        return strong;
+      case 'medium':
+        return medium;
+      case 'normal':
+        return normal;
+      default:
+        return Math.max(0.14, sub);
+    }
+  }
+
+  _startVisualLoop() {
+    const tick = () => {
+      if (!this.isPlaying || !this.audioCtx) return;
+      const now = this.audioCtx.currentTime;
+      let latestDue = null;
+
+      while (
+        this.visualQueue.length > 0 &&
+        this.visualQueue[0].time <= now + 0.01
+      ) {
+        latestDue = this.visualQueue.shift();
+      }
+
+      if (latestDue) {
+        this.onBeat(latestDue);
+      }
+
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  _triggerSound(type, gainScale, time) {
+    switch (this.sound) {
+      case 'crisp':
+        this._playCrisp(type, gainScale, time);
+        break;
+      case 'mechanical':
+        this._playMechanical(type, gainScale, time);
+        break;
+      case 'rim':
+        this._playRim(type, gainScale, time);
+        break;
+      case 'cowbell':
+        this._playCowbell(type, gainScale, time);
+        break;
+      case 'hihat':
+        this._playHiHat(type, gainScale, time);
+        break;
+      case 'clave':
+        this._playClave(type, gainScale, time);
+        break;
+      case 'thump':
+        this._playThump(type, gainScale, time);
+        break;
+      case 'woodblock':
+      default:
+        this._playWoodblock(type, gainScale, time);
+        break;
+    }
+  }
+
+  _pitchFactor(type) {
+    const boost = 1 + 0.12 * this.accentPower;
+    if (type === 'strong') return 1.38 * boost;
+    if (type === 'medium') return 1.15;
+    if (type === 'normal') return 1.0;
+    return 0.78;
+  }
+
+  _playWoodblock(type, gainScale, time) {
+    const ctx = this.audioCtx;
+    const baseFreq = 820 * this._pitchFactor(type);
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(baseFreq * 1.14, time);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq, time + 0.012);
+
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(gainScale * 0.9, time + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.068);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(time);
+    osc.stop(time + 0.075);
+
+    const over = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    over.type = 'sine';
+    over.frequency.setValueAtTime(baseFreq * 2.42, time);
+
+    oGain.gain.setValueAtTime(0.0001, time);
+    oGain.gain.linearRampToValueAtTime(gainScale * 0.38, time + 0.0015);
+    oGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.022);
+
+    over.connect(oGain);
+    oGain.connect(this.masterGain);
+    over.start(time);
+    over.stop(time + 0.028);
+  }
+
+  _playCrisp(type, gainScale, time) {
+    const ctx = this.audioCtx;
+    const freq = 1040 * this._pitchFactor(type);
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, time);
+
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(gainScale * 0.82, time + 0.0015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.044);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(time);
+    osc.stop(time + 0.05);
+  }
+
+  _playMechanical(type, gainScale, time) {
+    const ctx = this.audioCtx;
+    const centerFreq = 1800 * this._pitchFactor(type);
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(centerFreq, time);
+    filter.Q.value = 3.2;
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.0001, time);
+    nGain.gain.linearRampToValueAtTime(gainScale * 0.9, time + 0.001);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.02);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.masterGain);
+    noise.start(time);
+    noise.stop(time + 0.025);
+
+    const body = ctx.createOscillator();
+    const bGain = ctx.createGain();
+    body.type = 'sine';
+    const startF = 680 * this._pitchFactor(type);
+    body.frequency.setValueAtTime(startF, time);
+    body.frequency.exponentialRampToValueAtTime(startF * 0.55, time + 0.02);
+
+    bGain.gain.setValueAtTime(0.0001, time);
+    bGain.gain.linearRampToValueAtTime(gainScale * 0.45, time + 0.0015);
+    bGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.032);
+
+    body.connect(bGain);
+    bGain.connect(this.masterGain);
+    body.start(time);
+    body.stop(time + 0.038);
+  }
+
+  _playRim(type, gainScale, time) {
+    const ctx = this.audioCtx;
+    const freq = 1280 * this._pitchFactor(type);
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(type === 'strong' ? 1900 : 1200, time);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.0001, time);
+    nGain.gain.linearRampToValueAtTime(gainScale * 0.65, time + 0.001);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.026);
+
+    noise.connect(hp);
+    hp.connect(nGain);
+    nGain.connect(this.masterGain);
+    noise.start(time);
+    noise.stop(time + 0.03);
+
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, time);
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.62, time + 0.018);
+
+    oGain.gain.setValueAtTime(0.0001, time);
+    oGain.gain.linearRampToValueAtTime(gainScale * 0.6, time + 0.0015);
+    oGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.04);
+
+    osc.connect(oGain);
+    oGain.connect(this.masterGain);
+    osc.start(time);
+    osc.stop(time + 0.045);
+  }
+
+  _playCowbell(type, gainScale, time) {
+    const ctx = this.audioCtx;
+    const pf = type === 'strong' ? 1.16 : type === 'medium' ? 1.06 : type === 'normal' ? 1.0 : 0.88;
+    const freqs = [545 * pf, 815 * pf];
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(920 * pf, time);
+    bp.Q.value = 2.6;
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, time);
+    env.gain.linearRampToValueAtTime(gainScale * 0.72, time + 0.002);
+    env.gain.exponentialRampToValueAtTime(0.0001, time + (type === 'strong' ? 0.11 : 0.075));
+
+    bp.connect(env);
+    env.connect(this.masterGain);
+
+    freqs.forEach((f) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(f, time);
+      osc.connect(bp);
+      osc.start(time);
+      osc.stop(time + 0.12);
+    });
+  }
+
+  _playHiHat(type, gainScale, time) {
+    const ctx = this.audioCtx;
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(type === 'strong' ? 6200 : 7600, time);
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(type === 'strong' ? 9200 : 10500, time);
+    bp.Q.value = 1.4;
+
+    const decay = type === 'strong' ? 0.085 : type === 'medium' ? 0.055 : 0.036;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, time);
+    env.gain.linearRampToValueAtTime(gainScale * 0.85, time + 0.0015);
+    env.gain.exponentialRampToValueAtTime(0.0001, time + decay);
+
+    noise.connect(hp);
+    hp.connect(bp);
+    bp.connect(env);
+    env.connect(this.masterGain);
+    noise.start(time);
+    noise.stop(time + decay + 0.01);
+  }
+
+  _playClave(type, gainScale, time) {
+    const ctx = this.audioCtx;
+    const freq = 2250 * (type === 'strong' ? 1.15 : type === 'medium' ? 1.06 : type === 'normal' ? 1.0 : 0.86);
+
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, time);
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.94, time + 0.03);
+
+    env.gain.setValueAtTime(0.0001, time);
+    env.gain.linearRampToValueAtTime(gainScale * 0.78, time + 0.0015);
+    env.gain.exponentialRampToValueAtTime(0.0001, time + 0.038);
+
+    osc.connect(env);
+    env.connect(this.masterGain);
+    osc.start(time);
+    osc.stop(time + 0.045);
+  }
+
+  _playThump(type, gainScale, time) {
+    const ctx = this.audioCtx;
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.type = 'sine';
+
+    const startF = type === 'strong' ? 165 : type === 'medium' ? 140 : type === 'normal' ? 120 : 210;
+    const endF = type === 'sub' ? 95 : 46;
+    osc.frequency.setValueAtTime(startF, time);
+    osc.frequency.exponentialRampToValueAtTime(endF, time + 0.055);
+
+    env.gain.setValueAtTime(0.0001, time);
+    env.gain.linearRampToValueAtTime(gainScale * 0.95, time + 0.003);
+    env.gain.exponentialRampToValueAtTime(0.0001, time + 0.095);
+
+    osc.connect(env);
+    env.connect(this.masterGain);
+    osc.start(time);
+    osc.stop(time + 0.105);
+  }
+}

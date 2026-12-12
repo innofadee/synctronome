@@ -1,0 +1,1355 @@
+// Synctronome v3 — Zero-Dependency Cross-Network Band Sync (iOS <-> Android)
+// Direct MQTT 3.1.1 over Secure WebSocket (WSS) — works reliably across DIFFERENT
+// internet connections (4G/5G CGNAT, different Wi-Fi networks, firewalls, iOS & Android)
+// with retained room state, LWT presence, NTP lowest-RTT calibration, and continuous phase-lock.
+
+const MQTT_BROKERS = [
+  { url: 'wss://broker.emqx.io:8084/mqtt', protocol: 'mqtt', label: 'EMQX' },
+  { url: 'wss://broker.hivemq.com:8884/mqtt', protocol: null, label: 'HiveMQ' },
+];
+
+const TOPIC_ROOT = 'synctronome-innofadee/v3';
+const NAME_STORAGE_KEY = 'synctronome:syncName';
+const OFFSET_STORAGE_KEY = 'synctronome:syncOffsetMs';
+const MAX_OFFSET_MS = 200;
+const PRESENCE_STALE_MS = 2 * 60 * 60 * 1000; // Ignore stale retained messages > 2h old
+
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+export function generateRoomCode(len = 4) {
+  let out = '';
+  for (let i = 0; i < len; i++) {
+    out += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+  }
+  return out;
+}
+
+function generatePeerId() {
+  let out = '';
+  for (let i = 0; i < 10; i++) {
+    out += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+  }
+  return out;
+}
+
+export function normalizeRoomCode(input) {
+  return String(input || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 8);
+}
+
+export function loadSavedDisplayName() {
+  try {
+    const saved = localStorage.getItem(NAME_STORAGE_KEY);
+    if (saved && saved.trim()) return saved.trim().slice(0, 20);
+  } catch {
+    // ignore
+  }
+  const suffix = generateRoomCode(2);
+  return `Player-${suffix}`;
+}
+
+export function saveDisplayName(name) {
+  try {
+    localStorage.setItem(NAME_STORAGE_KEY, String(name || '').trim().slice(0, 20));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadSavedOffsetMs() {
+  try {
+    const val = Number(localStorage.getItem(OFFSET_STORAGE_KEY));
+    if (!Number.isNaN(val)) {
+      return Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, Math.round(val)));
+    }
+  } catch {
+    // ignore
+  }
+  return 0;
+}
+
+export function saveOffsetMs(ms) {
+  try {
+    localStorage.setItem(
+      OFFSET_STORAGE_KEY,
+      String(Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, Math.round(ms))))
+    );
+  } catch {
+    // ignore
+  }
+}
+
+// ============================================================================
+// Minimal, Spec-Compliant MQTT 3.1.1 Binary Client over Native WebSocket
+// ============================================================================
+function encodeRemainingLength(len) {
+  const bytes = [];
+  let n = len;
+  do {
+    let digit = n % 128;
+    n = Math.floor(n / 128);
+    if (n > 0) digit |= 0x80;
+    bytes.push(digit);
+  } while (n > 0);
+  return bytes;
+}
+
+function encodeMqttString(str) {
+  const utf8 = textEncoder.encode(str);
+  const out = new Uint8Array(2 + utf8.length);
+  out[0] = (utf8.length >> 8) & 0xff;
+  out[1] = utf8.length & 0xff;
+  out.set(utf8, 2);
+  return out;
+}
+
+function buildMqttPacket(headerByte, body) {
+  const rem = encodeRemainingLength(body.length);
+  const pkt = new Uint8Array(1 + rem.length + body.length);
+  pkt[0] = headerByte;
+  pkt.set(rem, 1);
+  pkt.set(body, 1 + rem.length);
+  return pkt;
+}
+
+function buildConnectPacket({ clientId, keepAliveSec = 25, willTopic = null, willPayload = '' }) {
+  const proto = encodeMqttString('MQTT');
+  const cid = encodeMqttString(clientId);
+  const hasWill = Boolean(willTopic);
+  const wt = hasWill ? encodeMqttString(willTopic) : new Uint8Array(0);
+  const wp = hasWill ? encodeMqttString(willPayload) : new Uint8Array(0);
+
+  const body = new Uint8Array(proto.length + 4 + cid.length + wt.length + wp.length);
+  let i = 0;
+  body.set(proto, i);
+  i += proto.length;
+  body[i++] = 4; // MQTT 3.1.1
+  // CleanSession (0x02) + optional Will Flag (0x04) + Will Retain (0x20)
+  body[i++] = hasWill ? 0x26 : 0x02;
+  body[i++] = (keepAliveSec >> 8) & 0xff;
+  body[i++] = keepAliveSec & 0xff;
+  body.set(cid, i);
+  i += cid.length;
+  if (hasWill) {
+    body.set(wt, i);
+    i += wt.length;
+    body.set(wp, i);
+  }
+  return buildMqttPacket(0x10, body);
+}
+
+function buildSubscribePacket(packetId, topicFilter) {
+  const topic = encodeMqttString(topicFilter);
+  const body = new Uint8Array(2 + topic.length + 1);
+  body[0] = (packetId >> 8) & 0xff;
+  body[1] = packetId & 0xff;
+  body.set(topic, 2);
+  body[2 + topic.length] = 0; // QoS 0
+  return buildMqttPacket(0x82, body);
+}
+
+function buildPublishPacket(topic, payloadStr, retain = false) {
+  const t = encodeMqttString(topic);
+  const p = payloadStr ? textEncoder.encode(payloadStr) : new Uint8Array(0);
+  const body = new Uint8Array(t.length + p.length);
+  body.set(t, 0);
+  body.set(p, t.length);
+  const headerByte = 0x30 | (retain ? 0x01 : 0x00); // QoS 0
+  return buildMqttPacket(headerByte, body);
+}
+
+const PACKET_PINGREQ = new Uint8Array([0xc0, 0x00]);
+const PACKET_DISCONNECT = new Uint8Array([0xe0, 0x00]);
+
+class MiniMqttSocket {
+  constructor({ url, protocol, clientId, willTopic, willPayload = '', onMessage, onClose }) {
+    this.url = url;
+    this.protocol = protocol;
+    this.clientId = clientId;
+    this.willTopic = willTopic;
+    this.willPayload = willPayload;
+    this.onMessage = onMessage || (() => {});
+    this.onClose = onClose || (() => {});
+
+    this.ws = null;
+    this.connected = false;
+    this.closed = false;
+    this.packetId = 1;
+    this.keepAliveTimer = null;
+    this.rxBuffer = new Uint8Array(0);
+    this._subWaiters = new Map();
+  }
+
+  connect(timeoutMs = 6000) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (err) {
+          this.close(false);
+          reject(err);
+        } else {
+          resolve();
+        }
+      };
+
+      const timer = setTimeout(() => done(new Error('Broker connection timed out')), timeoutMs);
+
+      try {
+        this.ws = this.protocol
+          ? new WebSocket(this.url, this.protocol)
+          : new WebSocket(this.url);
+        this.ws.binaryType = 'arraybuffer';
+      } catch (err) {
+        done(err);
+        return;
+      }
+
+      this._onConnAck = (returnCode) => {
+        if (returnCode === 0) {
+          this.connected = true;
+          this.keepAliveTimer = setInterval(() => {
+            if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+              try {
+                this.ws.send(PACKET_PINGREQ);
+              } catch {
+                // ignore
+              }
+            }
+          }, 15000);
+          done(null);
+        } else {
+          done(new Error(`MQTT CONNACK rejected (${returnCode})`));
+        }
+      };
+
+      this.ws.onopen = () => {
+        try {
+          this.ws.send(
+            buildConnectPacket({
+              clientId: this.clientId,
+              keepAliveSec: 25,
+              willTopic: this.willTopic,
+              willPayload: this.willPayload,
+            })
+          );
+        } catch (err) {
+          done(err);
+        }
+      };
+
+      this.ws.onerror = () => {
+        done(new Error('WebSocket connection error'));
+      };
+
+      this.ws.onclose = () => {
+        const wasConnected = this.connected;
+        this.connected = false;
+        clearInterval(this.keepAliveTimer);
+        this.keepAliveTimer = null;
+        if (!settled) {
+          done(new Error('WebSocket closed before CONNACK'));
+        } else if (wasConnected && !this.closed) {
+          this.onClose();
+        }
+      };
+
+      this.ws.onmessage = (ev) => {
+        if (ev.data instanceof ArrayBuffer) {
+          this._handleBytes(new Uint8Array(ev.data));
+        } else if (typeof Blob !== 'undefined' && ev.data instanceof Blob) {
+          ev.data.arrayBuffer().then((ab) => this._handleBytes(new Uint8Array(ab)));
+        }
+      };
+    });
+  }
+
+  subscribe(topicFilter, timeoutMs = 4000) {
+    return new Promise((resolve, reject) => {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+        reject(new Error('Socket not open'));
+        return;
+      }
+      const id = this.packetId;
+      this.packetId = (this.packetId % 65535) + 1;
+      const timer = setTimeout(() => {
+        this._subWaiters.delete(id);
+        resolve(); // proceed even if SUBACK delayed
+      }, timeoutMs);
+      this._subWaiters.set(id, () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      this.ws.send(buildSubscribePacket(id, topicFilter));
+    });
+  }
+
+  publish(topic, payloadStr, retain = false) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      this.ws.send(buildPublishPacket(topic, payloadStr, retain));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  close(graceful = true) {
+    this.closed = true;
+    this.connected = false;
+    clearInterval(this.keepAliveTimer);
+    this.keepAliveTimer = null;
+    this._subWaiters.clear();
+    if (this.ws) {
+      try {
+        if (graceful && this.ws.readyState === WebSocket.OPEN) {
+          this.ws.send(PACKET_DISCONNECT);
+        }
+        this.ws.close();
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+  }
+
+  _handleBytes(chunk) {
+    // Append chunk to rxBuffer so split/concatenated MQTT frames are parsed cleanly
+    const merged = new Uint8Array(this.rxBuffer.length + chunk.length);
+    merged.set(this.rxBuffer, 0);
+    merged.set(chunk, this.rxBuffer.length);
+
+    let offset = 0;
+    while (offset + 2 <= merged.length) {
+      const headerByte = merged[offset];
+      let multiplier = 1;
+      let remLen = 0;
+      let idx = offset + 1;
+      let decoded = false;
+
+      while (idx < merged.length) {
+        const b = merged[idx++];
+        remLen += (b & 0x7f) * multiplier;
+        if ((b & 0x80) === 0) {
+          decoded = true;
+          break;
+        }
+        multiplier *= 128;
+        if (multiplier > 128 * 128 * 128) break;
+      }
+
+      if (!decoded) break;
+      const packetEnd = idx + remLen;
+      if (packetEnd > merged.length) break;
+
+      this._dispatchPacket(headerByte, merged.subarray(idx, packetEnd));
+      offset = packetEnd;
+    }
+
+    this.rxBuffer = offset < merged.length ? merged.slice(offset) : new Uint8Array(0);
+  }
+
+  _dispatchPacket(headerByte, body) {
+    const type = headerByte >> 4;
+    const flags = headerByte & 0x0f;
+
+    if (type === 2 && body.length >= 2) {
+      // CONNACK
+      this._onConnAck?.(body[1]);
+    } else if (type === 9 && body.length >= 2) {
+      // SUBACK
+      const id = (body[0] << 8) | body[1];
+      const fn = this._subWaiters.get(id);
+      if (fn) {
+        this._subWaiters.delete(id);
+        fn();
+      }
+    } else if (type === 3 && body.length >= 2) {
+      // PUBLISH
+      const qos = (flags >> 1) & 0x03;
+      const retain = Boolean(flags & 0x01);
+      const topicLen = (body[0] << 8) | body[1];
+      if (2 + topicLen > body.length) return;
+      const topic = textDecoder.decode(body.subarray(2, 2 + topicLen));
+      let payloadStart = 2 + topicLen;
+      if (qos > 0) payloadStart += 2; // skip packetId if QoS 1/2
+      const payload =
+        payloadStart < body.length ? textDecoder.decode(body.subarray(payloadStart)) : '';
+      this.onMessage(topic, payload, retain);
+    }
+  }
+}
+
+// ============================================================================
+// BandSyncClient
+// ============================================================================
+export class BandSyncClient {
+  constructor({
+    onStatusChange,
+    onRemoteStart,
+    onRemoteStop,
+    onRemoteState,
+    onPhaseSync,
+    onOffsetChange,
+    onRemoteSetlist,
+    getLocalStateSnapshot,
+  } = {}) {
+    this.onStatusChange = onStatusChange || (() => {});
+    this.onRemoteStart = onRemoteStart || (() => {});
+    this.onRemoteStop = onRemoteStop || (() => {});
+    this.onRemoteState = onRemoteState || (() => {});
+    this.onPhaseSync = onPhaseSync || (() => {});
+    this.onOffsetChange = onOffsetChange || (() => {});
+    this.onRemoteSetlist = onRemoteSetlist || (() => {});
+    this.getLocalStateSnapshot = getLocalStateSnapshot || (() => ({}));
+
+    this.mqtt = null;
+    this.brokerLabel = '';
+    this.roomCode = null;
+    this.topicPrefix = null;
+    this.selfId = generatePeerId();
+    this.displayName = loadSavedDisplayName();
+    this.latencyOffsetMs = loadSavedOffsetMs();
+
+    this.status = 'disconnected'; // 'disconnected' | 'connecting' | 'connected' | 'error'
+    this.errorMessage = '';
+    this.isSearchingRoom = false;
+    this._searchTimerId = null;
+    this._reconnectTimerId = null;
+    this._reconnectAttempt = 0;
+    this._presenceIntervalId = null;
+    this._asCreator = false;
+
+    this.leaderId = null;
+    this.leaderEpoch = 0;
+    this.peers = new Map(); // peerId -> { id, name, lastSeenWall }
+
+    // NTP clock offset estimation: masterPerfNow = localPerfNow + clockOffsetMs
+    this.clockOffsetMs = 0;
+    this.hasClockSync = false;
+    this.bestRttMs = null;
+    this.clockJitterMs = null;
+    this.lastPhaseErrorMs = null;
+    this.ntpSamples = [];
+    this.ntpBurstTimers = [];
+    this.ntpIntervalId = null;
+
+    // Leader periodic heartbeat timer
+    this.heartbeatIntervalId = null;
+
+    // Leader's active transport timeline anchor (or last received on follower)
+    this.transportSeq = 0;
+    this.activeTransport = null; // { id, isPlaying, anchorMasterMs, anchorBeat, sentMasterMs }
+  }
+
+  get isConnected() {
+    return this.status === 'connected' && this.mqtt !== null && this.mqtt.connected;
+  }
+
+  get isLeader() {
+    return this.isConnected && this.leaderId === this.selfId;
+  }
+
+  get hasActiveLeader() {
+    if (!this.isConnected || !this.leaderId) return false;
+    return this.leaderId === this.selfId || this.peers.has(this.leaderId);
+  }
+
+  get isLeaderPlaying() {
+    return Boolean(this.activeTransport && this.activeTransport.isPlaying);
+  }
+
+  setDisplayName(name) {
+    const clean = String(name || '').trim().slice(0, 20) || 'Player';
+    this.displayName = clean;
+    saveDisplayName(clean);
+    if (this.isConnected) {
+      this._publishPresence();
+      this._publishBroadcast({
+        t: 'hello',
+        name: this.displayName,
+        leaderId: this.leaderId,
+        leaderEpoch: this.leaderEpoch,
+      });
+    }
+    this._emitStatus();
+  }
+
+  setLatencyOffsetMs(ms) {
+    this.latencyOffsetMs = Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, Math.round(ms)));
+    saveOffsetMs(this.latencyOffsetMs);
+    this.onOffsetChange(this.latencyOffsetMs);
+    if (!this.isLeader && this.activeTransport?.isPlaying) {
+      this._emitPhaseSync(null);
+    }
+    this._emitStatus();
+  }
+
+  setLastPhaseErrorMs(ms) {
+    this.lastPhaseErrorMs = typeof ms === 'number' ? Math.round(ms) : null;
+  }
+
+  getSnapshot() {
+    const peerList = Array.from(this.peers.values()).map((p) => ({
+      id: p.id,
+      name: p.name,
+      isLeader: p.id === this.leaderId,
+    }));
+    return {
+      status: this.status,
+      errorMessage: this.errorMessage,
+      isSearchingRoom: this.isSearchingRoom,
+      brokerLabel: this.brokerLabel,
+      roomCode: this.roomCode,
+      selfId: this.selfId,
+      displayName: this.displayName,
+      isLeader: this.isLeader,
+      leaderId: this.leaderId,
+      hasActiveLeader: this.hasActiveLeader,
+      isLeaderPlaying: this.isLeaderPlaying,
+      hasClockSync: this.isLeader || this.hasClockSync,
+      peers: peerList,
+      peerCount: peerList.length,
+      rttMs: this.bestRttMs,
+      jitterMs: this.clockJitterMs,
+      phaseErrorMs: this.lastPhaseErrorMs,
+      latencyOffsetMs: this.latencyOffsetMs,
+    };
+  }
+
+  _emitStatus() {
+    this.onStatusChange(this.getSnapshot());
+  }
+
+  _publishBroadcast(msg) {
+    if (!this.mqtt || !this.mqtt.connected || !this.topicPrefix) return;
+    const envelope = { ...msg, from: this.selfId };
+    this.mqtt.publish(`${this.topicPrefix}/m`, JSON.stringify(envelope), false);
+  }
+
+  _publishDirect(targetPeerId, msg) {
+    if (!this.mqtt || !this.mqtt.connected || !this.topicPrefix || !targetPeerId) return;
+    const envelope = { ...msg, from: this.selfId };
+    this.mqtt.publish(`${this.topicPrefix}/d/${targetPeerId}`, JSON.stringify(envelope), false);
+  }
+
+  _publishPresence() {
+    if (!this.mqtt || !this.mqtt.connected || !this.topicPrefix) return;
+    this.mqtt.publish(
+      `${this.topicPrefix}/p/${this.selfId}`,
+      JSON.stringify({
+        id: this.selfId,
+        name: this.displayName,
+        wallTs: Date.now(),
+      }),
+      true
+    );
+  }
+
+  _publishRetainedRoomState() {
+    if (!this.isLeader || !this.mqtt || !this.mqtt.connected || !this.topicPrefix) return;
+    this.mqtt.publish(
+      `${this.topicPrefix}/r`,
+      JSON.stringify({
+        from: this.selfId,
+        leaderId: this.leaderId,
+        leaderEpoch: this.leaderEpoch,
+        leaderName: this.displayName,
+        state: this.getLocalStateSnapshot(),
+        transport: this._snapshotActiveTransport(),
+        wallTs: Date.now(),
+      }),
+      true
+    );
+  }
+
+  async createRoom() {
+    const code = generateRoomCode(4);
+    await this._connect(code, true);
+    return code;
+  }
+
+  async joinRoom(rawCode) {
+    const code = normalizeRoomCode(rawCode);
+    if (code.length < 3) {
+      this.status = 'error';
+      this.errorMessage = 'Enter a valid room code (at least 3 characters).';
+      this._emitStatus();
+      return false;
+    }
+    await this._connect(code, false);
+    return this.isConnected;
+  }
+
+  async _connect(code, asCreator, isReconnect = false) {
+    if (!isReconnect) {
+      this.leaveRoom(true);
+      this.roomCode = code;
+      this.topicPrefix = `${TOPIC_ROOT}/${code}`;
+      this._asCreator = asCreator;
+      this._reconnectAttempt = 0;
+      this.leaderId = asCreator ? this.selfId : null;
+      this.leaderEpoch = asCreator ? 1 : 0;
+      this.peers.clear();
+      this.activeTransport = null;
+      this._resetNtp();
+    }
+
+    this.status = 'connecting';
+    this.errorMessage = '';
+    this.isSearchingRoom = !asCreator;
+    this._emitStatus();
+
+    const willTopic = `${this.topicPrefix}/p/${this.selfId}`;
+    let connectedClient = null;
+    let connectedBroker = null;
+
+    for (const broker of MQTT_BROKERS) {
+      const client = new MiniMqttSocket({
+        url: broker.url,
+        protocol: broker.protocol,
+        clientId: `sync-${this.selfId}-${Math.random().toString(36).slice(2, 6)}`,
+        willTopic,
+        willPayload: '',
+        onMessage: (topic, payload, retain) => this._handleRawTopic(topic, payload, retain),
+        onClose: () => this._handleUnexpectedDisconnect(),
+      });
+      try {
+        await client.connect(6000);
+        // Guard against user having left room during async connect
+        if (this.roomCode !== code) {
+          client.close(true);
+          return;
+        }
+        connectedClient = client;
+        connectedBroker = broker;
+        break;
+      } catch {
+        client.close(false);
+      }
+    }
+
+    if (!connectedClient) {
+      this.status = 'error';
+      this.isSearchingRoom = false;
+      this.errorMessage =
+        'Could not reach Band Sync relay. Check your internet connection and try again.';
+      this.mqtt = null;
+      this._emitStatus();
+      return;
+    }
+
+    this.mqtt = connectedClient;
+    this.brokerLabel = connectedBroker.label;
+    this._reconnectAttempt = 0;
+
+    // Subscribe to all room subtopics before announcing presence
+    await this.mqtt.subscribe(`${this.topicPrefix}/#`);
+    if (this.roomCode !== code) return;
+
+    this.status = 'connected';
+
+    // Publish online presence (retained + auto-cleared by LWT on disconnect)
+    this._publishPresence();
+    this._startPresenceRefresh();
+
+    // Introduce ourselves to anyone already in the room
+    this._publishBroadcast({
+      t: 'hello',
+      name: this.displayName,
+      leaderId: this.leaderId,
+      leaderEpoch: this.leaderEpoch,
+    });
+
+    if (this.isLeader) {
+      this.isSearchingRoom = false;
+      this.bestRttMs = 0;
+      this.clockJitterMs = 0;
+      this.hasClockSync = true;
+      this._publishRetainedRoomState();
+      this._startLeaderHeartbeat();
+    } else {
+      // Give retained messages + live leader replies 3.5s before showing "No active leader"
+      clearTimeout(this._searchTimerId);
+      this._searchTimerId = setTimeout(() => {
+        if (this.isSearchingRoom) {
+          this.isSearchingRoom = false;
+          this._emitStatus();
+        }
+      }, 3500);
+    }
+
+    this._emitStatus();
+  }
+
+  _handleUnexpectedDisconnect() {
+    if (!this.roomCode || this.status === 'disconnected') return;
+    this._stopNtpLoop();
+    this._stopLeaderHeartbeat();
+    this._stopPresenceRefresh();
+    this.mqtt = null;
+    this.status = 'connecting';
+    this.errorMessage = 'Reconnecting to Band Sync...';
+    this._emitStatus();
+
+    const delayMs = Math.min(5000, 1500 * (this._reconnectAttempt + 1));
+    this._reconnectAttempt += 1;
+    clearTimeout(this._reconnectTimerId);
+    this._reconnectTimerId = setTimeout(() => {
+      if (this.roomCode) {
+        this._connect(this.roomCode, this.isLeader || this._asCreator, true);
+      }
+    }, delayMs);
+  }
+
+  _handleRawTopic(topic, payload, retain) {
+    if (!this.topicPrefix || !topic.startsWith(`${this.topicPrefix}/`)) return;
+    const sub = topic.slice(this.topicPrefix.length + 1);
+
+    // 1. Peer Presence: p/<peerId>
+    if (sub.startsWith('p/')) {
+      const peerId = sub.slice(2);
+      if (!peerId || peerId === this.selfId) return;
+
+      if (!payload) {
+        // Presence cleared (peer left or LWT fired)
+        if (this.peers.delete(peerId)) {
+          if (peerId === this.leaderId) {
+            this._onLeaderLeft();
+          }
+          this._emitStatus();
+        }
+        return;
+      }
+
+      try {
+        const data = JSON.parse(payload);
+        if (retain && data.wallTs && Date.now() - data.wallTs > PRESENCE_STALE_MS) {
+          return;
+        }
+        const isNew = !this.peers.has(peerId);
+        this.peers.set(peerId, {
+          id: peerId,
+          name: String(data.name || 'Bandmate').slice(0, 20),
+          lastSeenWall: Date.now(),
+        });
+        if (isNew && this.isLeader) {
+          this._sendWelcomeTo(peerId);
+        } else if (!this.isLeader && peerId === this.leaderId && !this.hasClockSync) {
+          this._startNtpSync();
+        }
+        this._emitStatus();
+      } catch {
+        // ignore malformed presence
+      }
+      return;
+    }
+
+    // 2. Retained Room Snapshot: r
+    if (sub === 'r') {
+      if (!payload) return;
+      try {
+        const data = JSON.parse(payload);
+        if (data.from === this.selfId) return;
+        if (retain && data.wallTs && Date.now() - data.wallTs > PRESENCE_STALE_MS) {
+          return;
+        }
+        if (data.leaderId && data.leaderId !== this.selfId) {
+          // Only adopt retained leader if they are actually present (or message is live)
+          if (!retain || this.peers.has(data.leaderId)) {
+            this._maybeAdoptLeader(data.leaderId, data.leaderEpoch);
+            if (!this.isLeader && data.leaderId === this.leaderId) {
+              this.isSearchingRoom = false;
+              if (data.state) this.onRemoteState(data.state);
+              if (data.transport) {
+                this._applyRemoteTransport(data.transport, data.state, true);
+              }
+              this._emitStatus();
+            }
+          } else {
+            // Presence packet might arrive right after 'r'; remember candidate briefly
+            this._pendingRetainedRoom = data;
+            setTimeout(() => {
+              if (
+                this._pendingRetainedRoom === data &&
+                !this.isLeader &&
+                this.peers.has(data.leaderId)
+              ) {
+                this._maybeAdoptLeader(data.leaderId, data.leaderEpoch);
+                this.isSearchingRoom = false;
+                if (data.state) this.onRemoteState(data.state);
+                if (data.transport) {
+                  this._applyRemoteTransport(data.transport, data.state, true);
+                }
+                this._emitStatus();
+              }
+            }, 350);
+          }
+        }
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    // 3. Direct messages for us: d/<selfId>
+    if (sub.startsWith('d/')) {
+      const targetId = sub.slice(2);
+      if (targetId !== this.selfId || !payload) return;
+      try {
+        const msg = JSON.parse(payload);
+        if (!msg || !msg.from || msg.from === this.selfId) return;
+        this._handleSyncMessage(msg, msg.from);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    // 4. Broadcast messages: m
+    if (sub === 'm' && payload) {
+      try {
+        const msg = JSON.parse(payload);
+        if (!msg || !msg.from || msg.from === this.selfId) return;
+        this._handleSyncMessage(msg, msg.from);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  _onLeaderLeft() {
+    this._stopNtpLoop();
+    this.bestRttMs = null;
+    this.clockJitterMs = null;
+    this.hasClockSync = false;
+    this.isSearchingRoom = false;
+    if (this.activeTransport?.isPlaying) {
+      this.activeTransport = null;
+      this.onRemoteStop();
+    }
+  }
+
+  _sendWelcomeTo(peerId) {
+    this._publishDirect(peerId, {
+      t: 'welcome',
+      name: this.displayName,
+      leaderId: this.leaderId,
+      leaderEpoch: this.leaderEpoch,
+      state: this.isLeader ? this.getLocalStateSnapshot() : null,
+      transport: this.isLeader ? this._snapshotActiveTransport() : null,
+    });
+  }
+
+  _snapshotActiveTransport() {
+    if (!this.activeTransport) return null;
+    return {
+      ...this.activeTransport,
+      sentMasterMs: performance.now(),
+    };
+  }
+
+  _maybeAdoptLeader(leaderId, leaderEpoch) {
+    if (!leaderId) return false;
+    const incomingEpoch = Number(leaderEpoch || 0);
+    const needLeader = !this.hasActiveLeader;
+    const higherEpoch = incomingEpoch > this.leaderEpoch;
+    const sameEpochNeedLeader =
+      incomingEpoch === this.leaderEpoch && needLeader && leaderId !== this.leaderId;
+
+    if (!higherEpoch && !sameEpochNeedLeader) return false;
+
+    const prevLeader = this.leaderId;
+    this.leaderId = leaderId;
+    this.leaderEpoch = Math.max(this.leaderEpoch, incomingEpoch);
+    this.isSearchingRoom = false;
+
+    if (this.isLeader) {
+      this._stopNtpLoop();
+      this.clockOffsetMs = 0;
+      this.hasClockSync = true;
+      this.bestRttMs = 0;
+      this.clockJitterMs = 0;
+      this._publishRetainedRoomState();
+      this._startLeaderHeartbeat();
+    } else {
+      this._stopLeaderHeartbeat();
+      if (prevLeader !== this.leaderId || !this.hasClockSync) {
+        this._resetNtp();
+        this._startNtpSync();
+      }
+    }
+    return true;
+  }
+
+  _handleSyncMessage(msg, peerId) {
+    if (msg.t === 'leave') {
+      if (this.peers.delete(peerId)) {
+        if (peerId === this.leaderId) {
+          this._onLeaderLeft();
+        }
+        this._emitStatus();
+      }
+      return;
+    }
+
+    if (!this.peers.has(peerId)) {
+      this.peers.set(peerId, {
+        id: peerId,
+        name: String(msg.name || 'Bandmate').slice(0, 20),
+        lastSeenWall: Date.now(),
+      });
+    } else {
+      const existing = this.peers.get(peerId);
+      existing.lastSeenWall = Date.now();
+      if (msg.name) existing.name = String(msg.name).slice(0, 20);
+    }
+
+    switch (msg.t) {
+      case 'hello': {
+        const adopted = this._maybeAdoptLeader(msg.leaderId, msg.leaderEpoch);
+        if (this.isLeader) {
+          this._sendWelcomeTo(peerId);
+        } else if (adopted) {
+          this._sendSinglePing();
+        }
+        this._emitStatus();
+        break;
+      }
+
+      case 'welcome': {
+        this._maybeAdoptLeader(msg.leaderId, msg.leaderEpoch);
+        if (!this.isLeader && peerId === this.leaderId) {
+          this.isSearchingRoom = false;
+          if (msg.state) this.onRemoteState(msg.state);
+          if (msg.transport) {
+            this._applyRemoteTransport(msg.transport, msg.state, true);
+          }
+        }
+        this._emitStatus();
+        break;
+      }
+
+      case 'leader': {
+        const incomingEpoch = Number(msg.leaderEpoch || 0);
+        if (!msg.leaderId || incomingEpoch < this.leaderEpoch) return;
+        if (incomingEpoch === this.leaderEpoch && msg.leaderId === this.leaderId) return;
+        this.leaderId = msg.leaderId;
+        this.leaderEpoch = incomingEpoch;
+        this.isSearchingRoom = false;
+        this.activeTransport = null;
+        if (this.isLeader) {
+          this._stopNtpLoop();
+          this.clockOffsetMs = 0;
+          this.hasClockSync = true;
+          this.bestRttMs = 0;
+          this.clockJitterMs = 0;
+          this._publishRetainedRoomState();
+          this._startLeaderHeartbeat();
+        } else {
+          this._stopLeaderHeartbeat();
+          this._resetNtp();
+          this._startNtpSync();
+        }
+        this._emitStatus();
+        break;
+      }
+
+      case 'ping': {
+        const t1 = performance.now();
+        if (typeof msg.t0 !== 'number') return;
+        const t2 = performance.now();
+        this._publishDirect(peerId, { t: 'pong', t0: msg.t0, t1, t2 });
+        break;
+      }
+
+      case 'pong': {
+        if (peerId !== this.leaderId) return;
+        const t3 = performance.now();
+        const { t0, t1, t2 } = msg;
+        if (typeof t0 !== 'number' || typeof t1 !== 'number' || typeof t2 !== 'number') {
+          return;
+        }
+        const rtt = Math.max(0, t3 - t0 - (t2 - t1));
+        const offset = (t1 - t0 + (t2 - t3)) / 2;
+
+        this.ntpSamples.push({ rtt, offset });
+        if (this.ntpSamples.length > 12) {
+          this.ntpSamples.shift();
+        }
+
+        // Reject RTT spikes: only average up to 3 samples within 25ms of the lowest RTT
+        const sorted = [...this.ntpSamples].sort((a, b) => a.rtt - b.rtt);
+        const minRtt = sorted[0].rtt;
+        const clean = sorted.filter((s) => s.rtt <= minRtt + 25).slice(0, 3);
+        const avgOffset = clean.reduce((acc, s) => acc + s.offset, 0) / clean.length;
+        const spread =
+          clean.length > 1
+            ? Math.round((clean[clean.length - 1].rtt - clean[0].rtt) / 2)
+            : 1;
+
+        this.clockOffsetMs = avgOffset;
+        this.hasClockSync = true;
+        this.bestRttMs = Math.round(minRtt / 2);
+        this.clockJitterMs = spread;
+
+        if (!this.isLeader && this.activeTransport?.isPlaying) {
+          this._emitPhaseSync(null);
+        }
+        this._emitStatus();
+        break;
+      }
+
+      case 'transport': {
+        this._maybeAdoptLeader(msg.leaderId, msg.leaderEpoch);
+        if (peerId !== this.leaderId || this.isLeader) return;
+        if (msg.state) this.onRemoteState(msg.state);
+        if (msg.transport) {
+          this._applyRemoteTransport(msg.transport, msg.state, false);
+        }
+        this._emitStatus();
+        break;
+      }
+
+      case 'state': {
+        this._maybeAdoptLeader(msg.leaderId, msg.leaderEpoch);
+        if (peerId !== this.leaderId || this.isLeader) return;
+        if (msg.state) this.onRemoteState(msg.state);
+        if (msg.transport) {
+          this._applyRemoteTransport(msg.transport, msg.state, false);
+        }
+        break;
+      }
+
+      case 'heartbeat': {
+        const adopted = this._maybeAdoptLeader(msg.leaderId, msg.leaderEpoch);
+        if (peerId !== this.leaderId || this.isLeader) return;
+        if (msg.state) this.onRemoteState(msg.state);
+        if (msg.transport) {
+          this._applyRemoteTransport(msg.transport, msg.state, true);
+        }
+        if (adopted) this._emitStatus();
+        break;
+      }
+
+      case 'setlist': {
+        if (!msg.setlist) return;
+        const fromName = this.peers.get(peerId)?.name || 'Band Leader';
+        this.onRemoteSetlist({ setlist: msg.setlist, fromName });
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  _applyRemoteTransport(transport, remoteState, isHeartbeatOrWelcome) {
+    if (!transport || typeof transport !== 'object') return;
+    const wasPlaying = this.isLeaderPlaying;
+    const prevId = this.activeTransport?.id ?? -1;
+
+    if (!transport.isPlaying) {
+      this.activeTransport = { ...transport, isPlaying: false };
+      if (wasPlaying) {
+        this.onRemoteStop();
+      }
+      return;
+    }
+
+    this.activeTransport = { ...transport, isPlaying: true };
+    const anchor = this.transportToLocalAnchor(this.activeTransport);
+    if (!anchor) return;
+
+    if (!wasPlaying) {
+      this.onRemoteStart({
+        localPerfStart: anchor.localPerfMs,
+        anchorBeat: anchor.anchorBeat,
+        calibrated: anchor.calibrated,
+        state: remoteState,
+        lateJoin: isHeartbeatOrWelcome,
+      });
+      if (!this.hasClockSync) {
+        this._startNtpSync();
+      }
+    } else if (transport.id !== prevId || isHeartbeatOrWelcome) {
+      this.onPhaseSync({
+        localPerfMs: anchor.localPerfMs,
+        anchorBeat: anchor.anchorBeat,
+        calibrated: anchor.calibrated,
+        state: remoteState,
+      });
+    }
+  }
+
+  _emitPhaseSync(remoteState) {
+    if (!this.activeTransport?.isPlaying) return;
+    const anchor = this.transportToLocalAnchor(this.activeTransport);
+    if (!anchor) return;
+    this.onPhaseSync({
+      localPerfMs: anchor.localPerfMs,
+      anchorBeat: anchor.anchorBeat,
+      calibrated: anchor.calibrated,
+      state: remoteState,
+    });
+  }
+
+  transportToLocalAnchor(transport) {
+    if (!transport || !transport.isPlaying || typeof transport.anchorMasterMs !== 'number') {
+      return null;
+    }
+    const anchorBeat = Number(transport.anchorBeat || 0);
+    if (this.hasClockSync) {
+      return {
+        localPerfMs: transport.anchorMasterMs - this.clockOffsetMs + this.latencyOffsetMs,
+        anchorBeat,
+        calibrated: true,
+      };
+    }
+    // Pre-NTP fallback: preserve relative lead time so Follower starts promptly
+    const relMs =
+      typeof transport.sentMasterMs === 'number'
+        ? transport.anchorMasterMs - transport.sentMasterMs
+        : 0;
+    const estimatedOneWayMs = 90;
+    return {
+      localPerfMs: performance.now() + relMs - estimatedOneWayMs + this.latencyOffsetMs,
+      anchorBeat,
+      calibrated: false,
+    };
+  }
+
+  leaveRoom(silent = false) {
+    clearTimeout(this._searchTimerId);
+    clearTimeout(this._reconnectTimerId);
+    this._stopNtpLoop();
+    this._stopLeaderHeartbeat();
+    this._stopPresenceRefresh();
+
+    if (this.mqtt && this.mqtt.connected && this.topicPrefix) {
+      // Clear retained presence + announce leave cleanly before closing
+      this.mqtt.publish(`${this.topicPrefix}/p/${this.selfId}`, '', true);
+      if (this.isLeader) {
+        this.mqtt.publish(`${this.topicPrefix}/r`, '', true);
+      }
+      this._publishBroadcast({ t: 'leave' });
+    }
+    if (this.mqtt) {
+      this.mqtt.close(true);
+      this.mqtt = null;
+    }
+
+    this.roomCode = null;
+    this.topicPrefix = null;
+    this.brokerLabel = '';
+    this.leaderId = null;
+    this.leaderEpoch = 0;
+    this.isSearchingRoom = false;
+    this.peers.clear();
+    this.activeTransport = null;
+    this._pendingRetainedRoom = null;
+    this._resetNtp();
+    this.status = 'disconnected';
+    this.errorMessage = '';
+    if (!silent) this._emitStatus();
+  }
+
+  transferLeadership(targetPeerId) {
+    if (!this.isLeader || !this.peers.has(targetPeerId)) return;
+    this._stopLeaderHeartbeat();
+    this.leaderEpoch += 1;
+    this.leaderId = targetPeerId;
+    this.activeTransport = null;
+    this._publishBroadcast({
+      t: 'leader',
+      leaderId: targetPeerId,
+      leaderEpoch: this.leaderEpoch,
+    });
+    this._resetNtp();
+    this._startNtpSync();
+    this._emitStatus();
+  }
+
+  claimLeadership() {
+    if (!this.isConnected) return;
+    this.leaderEpoch += 1;
+    this.leaderId = this.selfId;
+    this.isSearchingRoom = false;
+    this._stopNtpLoop();
+    this._resetNtp();
+    this.clockOffsetMs = 0;
+    this.hasClockSync = true;
+    this.bestRttMs = 0;
+    this.clockJitterMs = 0;
+    this._publishBroadcast({
+      t: 'leader',
+      leaderId: this.selfId,
+      leaderEpoch: this.leaderEpoch,
+    });
+    this._publishRetainedRoomState();
+    this._startLeaderHeartbeat();
+    this.broadcastState(this.getLocalStateSnapshot());
+    this._emitStatus();
+  }
+
+  // Leader schedules synchronized start 600ms ahead to cover Wi-Fi + 4G/5G cloud relay latency
+  broadcastStart(stateSnapshot, leadTimeMs = 600) {
+    const now = performance.now();
+    if (!this.isLeader) {
+      return now + 35;
+    }
+    const anchorMasterMs = now + leadTimeMs;
+    this.activeTransport = {
+      id: ++this.transportSeq,
+      isPlaying: true,
+      anchorMasterMs,
+      anchorBeat: 0,
+      sentMasterMs: now,
+    };
+    this._publishBroadcast({
+      t: 'transport',
+      leaderId: this.leaderId,
+      leaderEpoch: this.leaderEpoch,
+      state: stateSnapshot,
+      transport: this.activeTransport,
+    });
+    this._publishRetainedRoomState();
+    this._emitStatus();
+    return anchorMasterMs + this.latencyOffsetMs;
+  }
+
+  broadcastReanchor(stateSnapshot, anchorMasterMs, anchorBeat) {
+    if (!this.isLeader) return;
+    const now = performance.now();
+    this.activeTransport = {
+      id: ++this.transportSeq,
+      isPlaying: true,
+      anchorMasterMs,
+      anchorBeat: Math.round(anchorBeat || 0),
+      sentMasterMs: now,
+    };
+    this._publishBroadcast({
+      t: 'transport',
+      leaderId: this.leaderId,
+      leaderEpoch: this.leaderEpoch,
+      state: stateSnapshot,
+      transport: this.activeTransport,
+    });
+    this._publishRetainedRoomState();
+  }
+
+  broadcastStop() {
+    if (!this.isLeader) return;
+    const now = performance.now();
+    this.activeTransport = {
+      id: ++this.transportSeq,
+      isPlaying: false,
+      anchorMasterMs: null,
+      anchorBeat: 0,
+      sentMasterMs: now,
+    };
+    this._publishBroadcast({
+      t: 'transport',
+      leaderId: this.leaderId,
+      leaderEpoch: this.leaderEpoch,
+      state: this.getLocalStateSnapshot(),
+      transport: this.activeTransport,
+    });
+    this._publishRetainedRoomState();
+    this._emitStatus();
+  }
+
+  broadcastState(stateSnapshot, transportOverride = null) {
+    if (!this.isLeader) return;
+    this._publishBroadcast({
+      t: 'state',
+      leaderId: this.leaderId,
+      leaderEpoch: this.leaderEpoch,
+      state: stateSnapshot,
+      transport: transportOverride || this._snapshotActiveTransport(),
+    });
+    this._publishRetainedRoomState();
+  }
+
+  pushSetlistToRoom(setlist) {
+    if (!this.isConnected) return;
+    this._publishBroadcast({ t: 'setlist', setlist });
+  }
+
+  _resetNtp() {
+    this.ntpSamples = [];
+    this.clockOffsetMs = 0;
+    this.hasClockSync = false;
+    this.bestRttMs = null;
+    this.clockJitterMs = null;
+    this.lastPhaseErrorMs = null;
+  }
+
+  _stopNtpLoop() {
+    this.ntpBurstTimers.forEach((id) => clearTimeout(id));
+    this.ntpBurstTimers = [];
+    if (this.ntpIntervalId !== null) {
+      clearInterval(this.ntpIntervalId);
+      this.ntpIntervalId = null;
+    }
+  }
+
+  _sendSinglePing() {
+    if (!this.isConnected || this.isLeader || !this.leaderId) return;
+    this._publishDirect(this.leaderId, { t: 'ping', t0: performance.now() });
+  }
+
+  _startNtpSync() {
+    this._stopNtpLoop();
+    // Initial burst of 8 pings for fast convergence (~1.3s)
+    for (let i = 0; i < 8; i++) {
+      const id = setTimeout(() => this._sendSinglePing(), i * 180);
+      this.ntpBurstTimers.push(id);
+    }
+    // Ongoing drift compensation every 3s
+    this.ntpIntervalId = setInterval(() => this._sendSinglePing(), 3000);
+  }
+
+  _stopLeaderHeartbeat() {
+    if (this.heartbeatIntervalId !== null) {
+      clearInterval(this.heartbeatIntervalId);
+      this.heartbeatIntervalId = null;
+    }
+  }
+
+  _startLeaderHeartbeat() {
+    this._stopLeaderHeartbeat();
+    this.heartbeatIntervalId = setInterval(() => {
+      if (!this.isLeader || !this.isConnected || this.peers.size === 0) return;
+      this._publishBroadcast({
+        t: 'heartbeat',
+        leaderId: this.leaderId,
+        leaderEpoch: this.leaderEpoch,
+        state: this.getLocalStateSnapshot(),
+        transport: this._snapshotActiveTransport(),
+      });
+    }, 2500);
+  }
+
+  _stopPresenceRefresh() {
+    if (this._presenceIntervalId !== null) {
+      clearInterval(this._presenceIntervalId);
+      this._presenceIntervalId = null;
+    }
+  }
+
+  _startPresenceRefresh() {
+    this._stopPresenceRefresh();
+    this._presenceIntervalId = setInterval(() => {
+      if (!this.isConnected) return;
+      this._publishPresence();
+      if (this.isLeader) this._publishRetainedRoomState();
+    }, 45000);
+  }
+}

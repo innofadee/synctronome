@@ -210,7 +210,6 @@ export class MetronomeEngine {
     this.silentAudioEl = null;
     this.silentAudioUrl = null;
     this.keepAliveInRoom = false;
-    this._smoothedOutputLatencySec = null;
   }
 
   ensureAudioContext() {
@@ -218,9 +217,6 @@ export class MetronomeEngine {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.audioCtx = new AudioCtx({ latencyHint: 'interactive' });
       this.audioCtx.addEventListener('statechange', () => {
-        if (this.audioCtx && this.audioCtx.state !== 'running') {
-          this._smoothedOutputLatencySec = null;
-        }
         this.onAudioStateChange(this.audioCtx ? this.audioCtx.state : 'closed');
       });
 
@@ -263,57 +259,12 @@ export class MetronomeEngine {
     return ctx.currentTime;
   }
 
-  // Maps speaker output audio time <-> performance.now()
+  // Maps AudioContext render clock <-> performance.now() deterministically (no HAL warmup jumps)
   _getClockAnchor() {
     const ctx = this.ensureAudioContext();
-    const perfNow = performance.now();
-    const ctxNow = ctx.currentTime;
-
-    if (typeof ctx.getOutputTimestamp === 'function') {
-      try {
-        const ts = ctx.getOutputTimestamp();
-        if (
-          ts &&
-          typeof ts.contextTime === 'number' &&
-          typeof ts.performanceTime === 'number' &&
-          ts.contextTime > 0 &&
-          ts.performanceTime > 0 &&
-          Math.abs(perfNow - ts.performanceTime) < 500 &&
-          ts.contextTime <= ctxNow + 0.05 &&
-          ctxNow - ts.contextTime < 0.5
-        ) {
-          const sampleLatency = Math.max(
-            0,
-            Math.min(0.35, ctxNow - ts.contextTime + (ts.performanceTime - perfNow) / 1000)
-          );
-          if (
-            this._smoothedOutputLatencySec === null ||
-            Math.abs(sampleLatency - this._smoothedOutputLatencySec) > 0.08
-          ) {
-            this._smoothedOutputLatencySec = sampleLatency;
-          } else {
-            this._smoothedOutputLatencySec =
-              this._smoothedOutputLatencySec * 0.8 + sampleLatency * 0.2;
-          }
-          return {
-            audioTime: ctxNow - this._smoothedOutputLatencySec,
-            perfTime: perfNow,
-          };
-        }
-      } catch {
-        // fall through to latency estimate
-      }
-    }
-
-    const rawLatency = (ctx.baseLatency || 0) + (ctx.outputLatency || 0);
-    const fallbackLatency = Number.isFinite(rawLatency)
-      ? Math.max(0, Math.min(0.25, rawLatency))
-      : 0;
-    const latencySec =
-      this._smoothedOutputLatencySec !== null ? this._smoothedOutputLatencySec : fallbackLatency;
     return {
-      audioTime: ctxNow - latencySec,
-      perfTime: perfNow,
+      audioTime: ctx.currentTime,
+      perfTime: performance.now(),
     };
   }
 
@@ -630,6 +581,108 @@ export class MetronomeEngine {
     this.unlockAudio();
     const t = ctx.currentTime + 0.02;
     this._triggerSound('strong', 1.0, t);
+  }
+
+  // Schedule a crisp high-frequency calibration pulse at an exact performance.now() timestamp
+  scheduleCalibrationChirp(targetPerfMs) {
+    const ctx = this.ensureAudioContext();
+    const audioTime = Math.max(ctx.currentTime + 0.015, this.perfToAudioTime(targetPerfMs));
+
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(2400, audioTime);
+    osc.frequency.exponentialRampToValueAtTime(1600, audioTime + 0.018);
+
+    env.gain.setValueAtTime(0.0001, audioTime);
+    env.gain.linearRampToValueAtTime(0.65, audioTime + 0.0015);
+    env.gain.exponentialRampToValueAtTime(0.0001, audioTime + 0.022);
+
+    osc.connect(env);
+    env.connect(ctx.destination);
+    osc.start(audioTime);
+    osc.stop(audioTime + 0.026);
+  }
+
+  // Start capturing high-pass-filtered microphone audio with jitter-smoothed perf timestamps
+  async startMicCapture() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('Microphone capture is not supported in this browser.');
+    }
+    const ctx = this.ensureAudioContext();
+    await this.ensureRunning(300);
+
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+    } catch {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+
+    const source = ctx.createMediaStreamSource(stream);
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 1100;
+
+    const bufferSize = 512;
+    const processor = ctx.createScriptProcessor(bufferSize, 1, 1);
+    const zeroGain = ctx.createGain();
+    zeroGain.gain.value = 0;
+
+    const sampleRate = ctx.sampleRate || 48000;
+    const blockDurMs = (bufferSize / sampleRate) * 1000;
+    const chunks = [];
+    let timelineEndMs = null;
+
+    processor.onaudioprocess = (ev) => {
+      const nowPerf = performance.now();
+      if (timelineEndMs === null) {
+        timelineEndMs = nowPerf;
+      } else {
+        timelineEndMs += blockDurMs;
+        // Gently track real hardware sample clock while rejecting JS event-loop jitter
+        timelineEndMs += (nowPerf - timelineEndMs) * 0.15;
+      }
+      const input = ev.inputBuffer.getChannelData(0);
+      chunks.push({
+        endPerfMs: timelineEndMs,
+        samples: new Float32Array(input),
+      });
+    };
+
+    source.connect(hp);
+    hp.connect(processor);
+    processor.connect(zeroGain);
+    zeroGain.connect(ctx.destination);
+
+    return {
+      sampleRate,
+      getChunks: () => chunks,
+      stop: () => {
+        try {
+          processor.onaudioprocess = null;
+          source.disconnect();
+          hp.disconnect();
+          processor.disconnect();
+          zeroGain.disconnect();
+        } catch {
+          // ignore
+        }
+        stream.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // ignore
+          }
+        });
+      },
+    };
   }
 
   _scheduler() {

@@ -18,7 +18,7 @@ const RTC_CONFIG = {
 const TOPIC_ROOT = 'synctronome-innofadee/v3';
 const NAME_STORAGE_KEY = 'synctronome:syncName';
 const OFFSET_STORAGE_KEY = 'synctronome:syncOffsetMs';
-const MAX_OFFSET_MS = 200;
+const MAX_OFFSET_MS = 300;
 const PRESENCE_STALE_MS = 2 * 60 * 60 * 1000; // Ignore stale retained messages > 2h old
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -405,6 +405,7 @@ export class BandSyncClient {
     onPhaseSync,
     onOffsetChange,
     onRemoteSetlist,
+    onCalibrationRequest,
     getLocalStateSnapshot,
     getLiveTransportAnchor,
   } = {}) {
@@ -415,6 +416,7 @@ export class BandSyncClient {
     this.onPhaseSync = onPhaseSync || (() => {});
     this.onOffsetChange = onOffsetChange || (() => {});
     this.onRemoteSetlist = onRemoteSetlist || (() => {});
+    this.onCalibrationRequest = onCalibrationRequest || (() => {});
     this.getLocalStateSnapshot = getLocalStateSnapshot || (() => ({}));
     this.getLiveTransportAnchor = getLiveTransportAnchor || null;
 
@@ -1200,6 +1202,12 @@ export class BandSyncClient {
         break;
       }
 
+      case 'cal-chirps': {
+        if (!this.isLeader || !Array.isArray(msg.masterTimes)) return;
+        this.onCalibrationRequest({ masterTimes: msg.masterTimes, fromPeerId: peerId });
+        break;
+      }
+
       default:
         break;
     }
@@ -1450,6 +1458,12 @@ export class BandSyncClient {
   pushSetlistToRoom(setlist) {
     if (!this.isConnected) return;
     this._publishBroadcast({ t: 'setlist', setlist });
+  }
+
+  sendCalibrationChirps(masterTimes) {
+    if (!this.isConnected || this.isLeader || !this.leaderId) return false;
+    this._publishDirect(this.leaderId, { t: 'cal-chirps', masterTimes });
+    return true;
   }
 
   _resetNtp() {

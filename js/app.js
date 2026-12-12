@@ -231,6 +231,10 @@ const pushSetlistRoomBtn = document.getElementById('pushSetlistRoomBtn');
 const syncOffsetSlider = document.getElementById('syncOffsetSlider');
 const syncOffsetValue = document.getElementById('syncOffsetValue');
 const resetOffsetBtn = document.getElementById('resetOffsetBtn');
+const offsetNudgeButtons = document.querySelectorAll('#offsetNudgeRow [data-offset-delta]');
+const autoCalCard = document.getElementById('autoCalCard');
+const autoCalibrateBtn = document.getElementById('autoCalibrateBtn');
+const autoCalibrateStatus = document.getElementById('autoCalibrateStatus');
 
 // Import Modal & Toast
 const importModalBackdrop = document.getElementById('importModalBackdrop');
@@ -249,6 +253,7 @@ let activeSongIndex = -1;
 let syncedSongTitle = '';
 let isStageLocked = false;
 let isStageMode = false;
+let isCalibrating = false;
 let pendingImportSetlist = null;
 
 let beatBarEls = [];
@@ -527,6 +532,14 @@ const bandSync = new BandSyncClient({
       `Setlist from ${fromName}`,
       `"${clean.name}" (${clean.songs.length} song${clean.songs.length === 1 ? '' : 's'})`
     );
+  },
+  onCalibrationRequest: async ({ masterTimes }) => {
+    engine.unlockAudio();
+    await engine.ensureRunning(150);
+    masterTimes.forEach((t) => {
+      if (typeof t === 'number') engine.scheduleCalibrationChirp(t);
+    });
+    showToast('Playing calibration clicks...', 2500);
   },
 });
 
@@ -1611,6 +1624,23 @@ function renderSyncUI(snap) {
   syncOffsetValue.textContent = `${snap.latencyOffsetMs > 0 ? '+' : ''}${snap.latencyOffsetMs} ms`;
   updateSliderFill(syncOffsetSlider);
 
+  if (autoCalCard && autoCalibrateBtn) {
+    if (!connected || snap.isLeader) {
+      autoCalibrateBtn.hidden = true;
+      if (autoCalibrateStatus && !isCalibrating) {
+        autoCalibrateStatus.textContent =
+          'Open SYNC on each Follower phone side-by-side (speakers on) and tap Auto Calibrate.';
+      }
+    } else {
+      autoCalibrateBtn.hidden = false;
+      autoCalibrateBtn.disabled = isCalibrating || !snap.hasActiveLeader || !snap.hasClockSync;
+      if (autoCalibrateStatus && !isCalibrating && autoCalibrateStatus.dataset.calibrated !== '1') {
+        autoCalibrateStatus.textContent =
+          'Put both phones side-by-side (speakers on, metronome stopped), then tap Auto Calibrate.';
+      }
+    }
+  }
+
   renderPlayState();
   renderSongBar();
   if (isStageMode) renderStageModeMeta();
@@ -2078,6 +2108,167 @@ syncOffsetSlider.addEventListener('input', (e) => {
 resetOffsetBtn.addEventListener('click', () => {
   bandSync.setLatencyOffsetMs(0);
 });
+
+offsetNudgeButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const delta = Number(btn.dataset.offsetDelta || 0);
+    bandSync.setLatencyOffsetMs(bandSync.latencyOffsetMs + delta);
+  });
+});
+
+function findPeakInRange(chunks, sampleRate, startMs, endMs) {
+  let maxAmp = 0;
+  let peakMs = null;
+  for (const chunk of chunks) {
+    const n = chunk.samples.length;
+    const chunkStartMs = chunk.endPerfMs - ((n - 1) / sampleRate) * 1000;
+    if (chunk.endPerfMs < startMs || chunkStartMs > endMs) continue;
+    for (let i = 0; i < n; i++) {
+      const tMs = chunk.endPerfMs - ((n - 1 - i) / sampleRate) * 1000;
+      if (tMs >= startMs && tMs <= endMs) {
+        const a = Math.abs(chunk.samples[i]);
+        if (a > maxAmp) {
+          maxAmp = a;
+          peakMs = tMs;
+        }
+      }
+    }
+  }
+  return { maxAmp, peakMs };
+}
+
+function detectChirpOnsetMs(chunks, sampleRate, startMs, endMs, noiseFloorPeak) {
+  const { maxAmp, peakMs } = findPeakInRange(chunks, sampleRate, startMs, endMs);
+
+  const thresholdFloor = Math.max(0.02, noiseFloorPeak * 2.5);
+  if (peakMs === null || maxAmp < thresholdFloor) return null;
+
+  const onsetThreshold = maxAmp * 0.35;
+  const searchStart = Math.max(startMs, peakMs - 25);
+  for (const chunk of chunks) {
+    const n = chunk.samples.length;
+    const chunkStartMs = chunk.endPerfMs - ((n - 1) / sampleRate) * 1000;
+    if (chunk.endPerfMs < searchStart || chunkStartMs > peakMs) continue;
+    for (let i = 0; i < n; i++) {
+      const tMs = chunk.endPerfMs - ((n - 1 - i) / sampleRate) * 1000;
+      if (tMs >= searchStart && tMs <= peakMs && Math.abs(chunk.samples[i]) >= onsetThreshold) {
+        return tMs;
+      }
+    }
+  }
+  return peakMs;
+}
+
+async function runAcousticCalibration() {
+  if (isCalibrating) return;
+  if (!bandSync.isConnected || bandSync.isLeader) {
+    showToast('Run Auto Calibrate on the Follower phone');
+    return;
+  }
+  if (!bandSync.hasClockSync) {
+    showToast('Waiting for clock sync...');
+    return;
+  }
+  if (engine.isPlaying || bandSync.isLeaderPlaying) {
+    showToast('Stop the metronome first to auto-calibrate');
+    return;
+  }
+
+  isCalibrating = true;
+  autoCalibrateBtn.disabled = true;
+  autoCalibrateStatus.dataset.calibrated = '0';
+  autoCalibrateStatus.textContent = 'Requesting microphone & listening to room...';
+  engine.unlockAudio();
+
+  let recorder = null;
+  try {
+    recorder = await engine.startMicCapture();
+    const ambientStart = performance.now();
+    await new Promise((r) => setTimeout(r, 340));
+    const ambientEnd = performance.now();
+
+    const baseLocalMs = performance.now() + 500;
+    const leaderLocalTimes = [baseLocalMs, baseLocalMs + 1100, baseLocalMs + 2200];
+    const followerLocalTimes = [baseLocalMs + 550, baseLocalMs + 1650, baseLocalMs + 2750];
+
+    const masterTimes = leaderLocalTimes.map((t) => t + bandSync.clockOffsetMs);
+    bandSync.sendCalibrationChirps(masterTimes);
+    followerLocalTimes.forEach((t) => engine.scheduleCalibrationChirp(t));
+
+    autoCalibrateStatus.textContent =
+      'Listening to 6 alternating clicks (~3s)... Keep phones side-by-side.';
+
+    const waitMs = Math.max(400, followerLocalTimes[2] + 460 - performance.now());
+    await new Promise((r) => setTimeout(r, waitMs));
+
+    const chunks = recorder.getChunks();
+    const sampleRate = recorder.sampleRate;
+    recorder.stop();
+    recorder = null;
+
+    const { maxAmp: noisePeak } = findPeakInRange(
+      chunks,
+      sampleRate,
+      ambientStart + 40,
+      ambientEnd
+    );
+    const pairOffsets = [];
+
+    for (let k = 0; k < 3; k++) {
+      const heardL = detectChirpOnsetMs(
+        chunks,
+        sampleRate,
+        leaderLocalTimes[k] - 80,
+        leaderLocalTimes[k] + 420,
+        noisePeak
+      );
+      const heardF = detectChirpOnsetMs(
+        chunks,
+        sampleRate,
+        followerLocalTimes[k] - 80,
+        followerLocalTimes[k] + 420,
+        noisePeak
+      );
+      if (heardL !== null && heardF !== null) {
+        const delayL = heardL - leaderLocalTimes[k];
+        const delayF = heardF - followerLocalTimes[k];
+        pairOffsets.push(delayL - delayF);
+      }
+    }
+
+    if (pairOffsets.length < 2) {
+      autoCalibrateStatus.textContent =
+        'Could not hear enough clicks. Turn up both speakers, place phones side-by-side, and try again.';
+      showToast('Calibration failed — clicks too quiet');
+      return;
+    }
+
+    const sorted = [...pairOffsets].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    const medianMs =
+      sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    const spreadMs = Math.round(sorted[sorted.length - 1] - sorted[0]);
+    const finalOffset = Math.max(-300, Math.min(300, Math.round(medianMs)));
+
+    bandSync.setLatencyOffsetMs(finalOffset);
+    autoCalibrateStatus.dataset.calibrated = '1';
+    const sign = finalOffset > 0 ? '+' : '';
+    autoCalibrateStatus.textContent = `Calibrated: ${sign}${finalOffset} ms (${pairOffsets.length}/3 pairs · spread ${spreadMs}ms)`;
+    showToast(`Auto-calibrated: ${sign}${finalOffset} ms`);
+  } catch (err) {
+    autoCalibrateStatus.textContent =
+      err?.name === 'NotAllowedError'
+        ? 'Microphone permission denied. Enable mic access or use the -20/+20 nudge buttons above.'
+        : `Calibration error: ${err?.message || 'Mic unavailable'}`;
+    showToast('Microphone unavailable for calibration');
+  } finally {
+    if (recorder) recorder.stop();
+    isCalibrating = false;
+    renderSyncUI(bandSync.getSnapshot());
+  }
+}
+
+autoCalibrateBtn.addEventListener('click', runAcousticCalibration);
 
 // Auto-arm mobile Web Audio on any tap while in a Band Sync room
 document.addEventListener(

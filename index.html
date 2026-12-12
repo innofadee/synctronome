@@ -222,15 +222,10 @@
 
       <div class="stage-beat-row">
         <div class="stage-beat-grid" id="stageBeatGrid" aria-label="Stage Beat Indicator"></div>
-        <button class="stage-play-diamond" id="stagePlayBtn" type="button" aria-label="Start or Stop Metronome" aria-pressed="false">
-          <span class="stage-diamond-bg" aria-hidden="true"></span>
-          <span class="stage-diamond-content">
-            <svg class="stage-play-icon" id="stagePlayIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M8 5.14v14l11-7-11-7z" />
-            </svg>
-            <span class="stage-beat-num" id="stageBeatNum" hidden>1</span>
-          </span>
-        </button>
+        <div class="stage-beat-readout" id="stageBeatReadout" aria-live="off">
+          <span class="stage-beat-readout-label">BEAT</span>
+          <span class="stage-beat-num" id="stageBeatNum">—</span>
+        </div>
       </div>
     </header>
 
@@ -342,6 +337,22 @@
             <button class="theme-swatch" type="button" data-theme="light">
               <span class="swatch-dot swatch-dot--light" style="background: #f8fafc"></span>
               <span>Light</span>
+            </button>
+            <button class="theme-swatch" type="button" data-theme="catppuccin-latte">
+              <span class="swatch-dot swatch-dot--light" style="background: linear-gradient(135deg, #eff1f5 45%, #8839ef 55%)"></span>
+              <span>Latte</span>
+            </button>
+            <button class="theme-swatch" type="button" data-theme="catppuccin-frappe">
+              <span class="swatch-dot" style="background: linear-gradient(135deg, #303446 45%, #ef9f76 55%)"></span>
+              <span>Frappé</span>
+            </button>
+            <button class="theme-swatch" type="button" data-theme="catppuccin-macchiato">
+              <span class="swatch-dot" style="background: linear-gradient(135deg, #24273a 45%, #8aadf4 55%)"></span>
+              <span>Macchiato</span>
+            </button>
+            <button class="theme-swatch" type="button" data-theme="catppuccin-mocha">
+              <span class="swatch-dot" style="background: linear-gradient(135deg, #1e1e2e 45%, #cba6f7 55%)"></span>
+              <span>Mocha</span>
             </button>
           </div>
         </div>

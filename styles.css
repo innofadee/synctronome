@@ -115,6 +115,106 @@
   --success: #16a34a;
 }
 
+[data-theme="catppuccin-latte"] {
+  --bg: #e6e9ef;
+  --surface: #eff1f5;
+  --surface-elevated: #ccd0da;
+  --surface-hover: #bcc0cc;
+  --border: rgba(76, 79, 105, 0.12);
+  --border-strong: rgba(76, 79, 105, 0.22);
+
+  --text: #4c4f69;
+  --text-muted: #6c6f85;
+  --text-dim: #8c8fa1;
+
+  --accent: #8839ef;
+  --accent-2: #7287fd;
+  --accent-bright: #9d5cff;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgba(136, 57, 239, 0.3);
+  --accent-soft: rgba(136, 57, 239, 0.14);
+  --flash-rgb: 136, 57, 239;
+
+  --danger: #d20f39;
+  --danger-glow: rgba(210, 15, 57, 0.28);
+  --success: #40a02b;
+}
+
+[data-theme="catppuccin-frappe"] {
+  --bg: #292c3c;
+  --surface: #303446;
+  --surface-elevated: #414559;
+  --surface-hover: #51576d;
+  --border: rgba(198, 208, 245, 0.1);
+  --border-strong: rgba(198, 208, 245, 0.18);
+
+  --text: #c6d0f5;
+  --text-muted: #a5adce;
+  --text-dim: #737994;
+
+  --accent: #ef9f76;
+  --accent-2: #e78284;
+  --accent-bright: #f2b494;
+  --accent-contrast: #232634;
+  --accent-glow: rgba(239, 159, 118, 0.38);
+  --accent-soft: rgba(239, 159, 118, 0.17);
+  --flash-rgb: 239, 159, 118;
+
+  --danger: #e78284;
+  --danger-glow: rgba(231, 130, 132, 0.36);
+  --success: #a6d189;
+}
+
+[data-theme="catppuccin-macchiato"] {
+  --bg: #1e2030;
+  --surface: #24273a;
+  --surface-elevated: #363a4f;
+  --surface-hover: #494d64;
+  --border: rgba(202, 211, 245, 0.1);
+  --border-strong: rgba(202, 211, 245, 0.18);
+
+  --text: #cad3f5;
+  --text-muted: #a5adcb;
+  --text-dim: #6e738d;
+
+  --accent: #8aadf4;
+  --accent-2: #7dc4e4;
+  --accent-bright: #a3c0f8;
+  --accent-contrast: #181926;
+  --accent-glow: rgba(138, 173, 244, 0.38);
+  --accent-soft: rgba(138, 173, 244, 0.17);
+  --flash-rgb: 138, 173, 244;
+
+  --danger: #ed8796;
+  --danger-glow: rgba(237, 135, 150, 0.36);
+  --success: #a6da95;
+}
+
+[data-theme="catppuccin-mocha"] {
+  --bg: #181825;
+  --surface: #1e1e2e;
+  --surface-elevated: #313244;
+  --surface-hover: #45475a;
+  --border: rgba(205, 214, 244, 0.09);
+  --border-strong: rgba(205, 214, 244, 0.17);
+
+  --text: #cdd6f4;
+  --text-muted: #a6adc8;
+  --text-dim: #6c7086;
+
+  --accent: #cba6f7;
+  --accent-2: #b4befe;
+  --accent-bright: #dec4ff;
+  --accent-contrast: #11111b;
+  --accent-glow: rgba(203, 166, 247, 0.38);
+  --accent-soft: rgba(203, 166, 247, 0.17);
+  --flash-rgb: 203, 166, 247;
+
+  --danger: #f38ba8;
+  --danger-glow: rgba(243, 139, 168, 0.36);
+  --success: #a6e3a1;
+}
+
 :root {
   --radius-sm: 10px;
   --radius-md: 14px;
@@ -1138,8 +1238,8 @@ button:active:not(:disabled) {
 /* Theme Swatches */
 .theme-row {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
 }
 
 .theme-swatch {
@@ -2182,61 +2282,57 @@ button:active:not(:disabled) {
   border-color: var(--accent);
 }
 
-/* Rotated Squircle/Diamond Play & Beat Counter */
-.stage-play-diamond {
-  position: relative;
-  width: 72px;
-  height: 72px;
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-}
-
-.stage-diamond-bg {
-  position: absolute;
-  width: 52px;
-  height: 52px;
-  border-radius: 14px;
-  transform: rotate(45deg);
+/* Stage Beat Readout Badge (non-clickable indicator) */
+.stage-beat-readout {
+  min-width: 58px;
+  height: 54px;
+  padding: 4px 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-elevated);
-  border: 2px solid var(--accent);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
-  transition: background-color 110ms ease, box-shadow 110ms ease, border-color 110ms ease;
+  border: 1.5px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 1px;
+  transition: background-color 80ms ease, border-color 80ms ease, box-shadow 80ms ease;
 }
 
-.stage-play-diamond.is-playing .stage-diamond-bg {
+.stage-beat-readout.is-playing {
+  border-color: var(--accent);
   background: var(--accent-soft);
-  border-color: var(--accent-bright);
-  box-shadow: 0 0 20px var(--accent-glow);
 }
 
-.stage-play-diamond.is-pulse .stage-diamond-bg {
+.stage-beat-readout.is-pulse {
   background: var(--accent);
+  border-color: var(--accent-bright);
+  box-shadow: 0 0 16px var(--accent-glow);
 }
 
-.stage-diamond-content {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  color: var(--accent-bright);
+.stage-beat-readout-label {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--text-dim);
+  line-height: 1;
 }
 
-.stage-play-diamond.is-pulse .stage-diamond-content {
+.stage-beat-readout.is-pulse .stage-beat-readout-label {
   color: var(--accent-contrast);
-}
-
-.stage-play-icon {
-  width: 24px;
-  height: 24px;
-  margin-left: 2px;
+  opacity: 0.85;
 }
 
 .stage-beat-num {
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 900;
-  line-height: 1;
+  line-height: 1.05;
+  color: var(--accent-bright);
   font-variant-numeric: tabular-nums;
+}
+
+.stage-beat-readout.is-pulse .stage-beat-num {
+  color: var(--accent-contrast);
 }
 
 /* Stage Bar (Exit + Setlist Title) */
@@ -2368,10 +2464,16 @@ button:active:not(:disabled) {
 }
 
 .stage-pad.is-current {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: 0 0 14px var(--accent-glow);
+}
+
+.stage-pad.is-playing {
   background: linear-gradient(155deg, var(--accent-bright) 0%, var(--accent) 55%, var(--accent-2) 100%);
   border-color: var(--accent-bright);
   color: var(--accent-contrast);
-  box-shadow: 0 0 24px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: 0 0 26px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
 .stage-pad-top {
@@ -2392,7 +2494,7 @@ button:active:not(:disabled) {
   font-variant-numeric: tabular-nums;
 }
 
-.stage-pad.is-current .stage-pad-num {
+.stage-pad.is-playing .stage-pad-num {
   background: rgba(0, 0, 0, 0.16);
   color: var(--accent-contrast);
 }
@@ -2404,9 +2506,9 @@ button:active:not(:disabled) {
   font-variant-numeric: tabular-nums;
 }
 
-.stage-pad.is-current .stage-pad-meter {
+.stage-pad.is-playing .stage-pad-meter {
   color: var(--accent-contrast);
-  opacity: 0.88;
+  opacity: 0.92;
 }
 
 .stage-pad-bpm {

@@ -24,6 +24,10 @@ const THEME_META_COLORS = {
   crimson: '#060608',
   mint: '#0b0f0e',
   light: '#f4f5f7',
+  'catppuccin-latte': '#e6e9ef',
+  'catppuccin-frappe': '#292c3c',
+  'catppuccin-macchiato': '#1e2030',
+  'catppuccin-mocha': '#181825',
 };
 
 const THEME_FLASH_RGB = {
@@ -32,6 +36,10 @@ const THEME_FLASH_RGB = {
   crimson: '239, 68, 68',
   mint: '52, 211, 153',
   light: '234, 88, 12',
+  'catppuccin-latte': '136, 57, 239',
+  'catppuccin-frappe': '239, 159, 118',
+  'catppuccin-macchiato': '138, 173, 244',
+  'catppuccin-mocha': '203, 166, 247',
 };
 
 const TEMPO_MARKINGS = [
@@ -150,8 +158,7 @@ const stageTempoMarking = document.getElementById('stageTempoMarking');
 const stageTsValue = document.getElementById('stageTsValue');
 const stageSubValue = document.getElementById('stageSubValue');
 const stageBeatGrid = document.getElementById('stageBeatGrid');
-const stagePlayBtn = document.getElementById('stagePlayBtn');
-const stagePlayIcon = document.getElementById('stagePlayIcon');
+const stageBeatReadout = document.getElementById('stageBeatReadout');
 const stageBeatNum = document.getElementById('stageBeatNum');
 const stageExitBtn = document.getElementById('stageExitBtn');
 const stageSetlistName = document.getElementById('stageSetlistName');
@@ -363,14 +370,14 @@ function handleBeatVisual({ beatIndex, isMainBeat, accentLevel }) {
   if (isMainBeat && accentLevel > 0) {
     brandDot.classList.add('is-pulse');
     bpmValue.classList.add('is-tick');
-    stagePlayBtn.classList.add('is-pulse');
+    stageBeatReadout.classList.add('is-pulse');
     triggerScreenFlash(accentLevel);
 
     clearTimeout(pulseTimerId);
     pulseTimerId = setTimeout(() => {
       brandDot.classList.remove('is-pulse');
       bpmValue.classList.remove('is-tick');
-      stagePlayBtn.classList.remove('is-pulse');
+      stageBeatReadout.classList.remove('is-pulse');
     }, 80);
   }
 }
@@ -759,11 +766,8 @@ function renderPlayState() {
   }
 
   brandDot.classList.toggle('is-playing', playing);
-  if (stagePlayBtn) {
-    stagePlayBtn.classList.toggle('is-playing', playing);
-    stagePlayBtn.setAttribute('aria-pressed', String(playing));
-    setElHidden(stagePlayIcon, playing);
-    setElHidden(stageBeatNum, !playing);
+  if (stageBeatReadout) {
+    stageBeatReadout.classList.toggle('is-playing', playing);
   }
 
   if (!playing) {
@@ -772,8 +776,11 @@ function renderPlayState() {
     flashOverlay.classList.remove('is-flash-strong', 'is-flash-beat');
     beatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
     stageBeatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
-    if (stagePlayBtn) stagePlayBtn.classList.remove('is-pulse');
-    if (stageBeatNum) stageBeatNum.textContent = '1';
+    if (stageBeatReadout) stageBeatReadout.classList.remove('is-pulse');
+    if (stageBeatNum) stageBeatNum.textContent = '—';
+  }
+  if (isStageMode) {
+    updateStageActivePad({ scroll: false });
   }
 }
 
@@ -993,7 +1000,7 @@ function loadSongAtIndex(index, { restartIfPlaying = false, broadcast = true } =
   renderSongBar();
   renderSetlistUI();
   if (isStageMode) {
-    updateStageActivePad();
+    updateStageActivePad({ scroll: true });
   }
 
   if (restartIfPlaying && engine.isPlaying) {
@@ -1370,8 +1377,20 @@ function renderStageModePages() {
         <div class="stage-pad-title">${escapeHtml(song.title)}</div>
       `;
 
-      pad.addEventListener('click', () => {
-        loadSongAtIndex(globalIdx, { restartIfPlaying: true });
+      pad.addEventListener('click', async () => {
+        if (isFollowerLocked()) {
+          await togglePlay();
+          return;
+        }
+        if (globalIdx === activeSongIndex && engine.isPlaying) {
+          engine.stop();
+          if (bandSync.isLeader) bandSync.broadcastStop();
+          releaseWakeLock();
+          renderPlayState();
+          return;
+        }
+        loadSongAtIndex(globalIdx, { broadcast: false });
+        await restartFromBeatOne();
       });
 
       page.appendChild(pad);
@@ -1396,17 +1415,20 @@ function renderStageModePages() {
     }
   }
 
-  updateStageActivePad();
+  updateStageActivePad({ scroll: false });
   updateStagePageDotsFromScroll();
 }
 
-function updateStageActivePad() {
+function updateStageActivePad({ scroll = true } = {}) {
   if (!stagePagesViewport) return;
   const sl = getActiveSetlist();
   const total = sl ? sl.songs.length : 0;
+  const playing = engine.isPlaying;
 
   stagePagesViewport.querySelectorAll('.stage-pad').forEach((pad) => {
-    pad.classList.toggle('is-current', Number(pad.dataset.index) === activeSongIndex);
+    const isCurrent = Number(pad.dataset.index) === activeSongIndex;
+    pad.classList.toggle('is-current', isCurrent);
+    pad.classList.toggle('is-playing', isCurrent && playing);
   });
 
   stagePrevSongBtn.disabled = total <= 1;
@@ -1417,7 +1439,9 @@ function updateStageActivePad() {
       : `— / ${total}`;
 
   renderStageModeMeta();
-  scrollStageToActiveSong(true);
+  if (scroll) {
+    scrollStageToActiveSong(true);
+  }
 }
 
 function scrollStageToActiveSong(smooth = true) {
@@ -1657,7 +1681,6 @@ stageLockBtn.addEventListener('click', () => {
 });
 
 stageExitBtn.addEventListener('click', exitStageMode);
-stagePlayBtn.addEventListener('click', togglePlay);
 
 stageBpmTrigger.addEventListener('click', () => {
   restartFromBeatOne(stageBpmTrigger);

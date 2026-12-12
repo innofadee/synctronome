@@ -18,6 +18,7 @@ const RTC_CONFIG = {
 const TOPIC_ROOT = 'synctronome-innofadee/v3';
 const NAME_STORAGE_KEY = 'synctronome:syncName';
 const OFFSET_STORAGE_KEY = 'synctronome:syncOffsetMs';
+const OFFSET_PROFILES_KEY = 'synctronome:syncOffsetProfiles';
 const MAX_OFFSET_MS = 300;
 const PRESENCE_STALE_MS = 2 * 60 * 60 * 1000; // Ignore stale retained messages > 2h old
 
@@ -85,6 +86,37 @@ export function saveOffsetMs(ms) {
       OFFSET_STORAGE_KEY,
       String(Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, Math.round(ms))))
     );
+  } catch {
+    // ignore
+  }
+}
+
+function clampOffset(ms) {
+  const n = Number(ms);
+  if (Number.isNaN(n)) return 0;
+  return Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, Math.round(n)));
+}
+
+export function loadOffsetProfiles() {
+  const legacyOffset = loadSavedOffsetMs();
+  const fallback = { active: 'speaker', speaker: legacyOffset, bluetooth: -160 };
+  try {
+    const raw = localStorage.getItem(OFFSET_PROFILES_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return {
+      active: parsed?.active === 'bluetooth' ? 'bluetooth' : 'speaker',
+      speaker: clampOffset(parsed?.speaker ?? legacyOffset),
+      bluetooth: clampOffset(parsed?.bluetooth ?? -160),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveOffsetProfiles(profiles) {
+  try {
+    localStorage.setItem(OFFSET_PROFILES_KEY, JSON.stringify(profiles));
   } catch {
     // ignore
   }
@@ -426,7 +458,8 @@ export class BandSyncClient {
     this.topicPrefix = null;
     this.selfId = generatePeerId();
     this.displayName = loadSavedDisplayName();
-    this.latencyOffsetMs = loadSavedOffsetMs();
+    this.offsetProfiles = loadOffsetProfiles();
+    this.latencyOffsetMs = this.offsetProfiles[this.offsetProfiles.active];
 
     this.status = 'disconnected'; // 'disconnected' | 'connecting' | 'connected' | 'error'
     this.errorMessage = '';
@@ -519,9 +552,26 @@ export class BandSyncClient {
     this._emitStatus();
   }
 
-  setLatencyOffsetMs(ms) {
-    this.latencyOffsetMs = Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, Math.round(ms)));
+  setOffsetProfile(profile) {
+    const next = profile === 'bluetooth' ? 'bluetooth' : 'speaker';
+    if (this.offsetProfiles.active === next) return;
+    this.offsetProfiles.active = next;
+    saveOffsetProfiles(this.offsetProfiles);
+    this.latencyOffsetMs = this.offsetProfiles[next];
     saveOffsetMs(this.latencyOffsetMs);
+    this.onOffsetChange(this.latencyOffsetMs);
+    if (!this.isLeader && this.activeTransport?.isPlaying) {
+      this._emitPhaseSync(null);
+    }
+    this._emitStatus();
+  }
+
+  setLatencyOffsetMs(ms) {
+    const clamped = clampOffset(ms);
+    this.latencyOffsetMs = clamped;
+    this.offsetProfiles[this.offsetProfiles.active] = clamped;
+    saveOffsetProfiles(this.offsetProfiles);
+    saveOffsetMs(clamped);
     this.onOffsetChange(this.latencyOffsetMs);
     if (!this.isLeader && this.activeTransport?.isPlaying) {
       this._emitPhaseSync(null);
@@ -559,6 +609,7 @@ export class BandSyncClient {
       jitterMs: this.clockJitterMs,
       phaseErrorMs: this.lastPhaseErrorMs,
       latencyOffsetMs: this.latencyOffsetMs,
+      offsetProfile: this.offsetProfiles.active,
     };
   }
 
@@ -1464,6 +1515,16 @@ export class BandSyncClient {
     if (!this.isConnected || this.isLeader || !this.leaderId) return false;
     this._publishDirect(this.leaderId, { t: 'cal-chirps', masterTimes });
     return true;
+  }
+
+  resyncNow() {
+    if (!this.isConnected || this.isLeader || !this.leaderId) return;
+    if (!this.isP2pActive) {
+      this._initiateRtcToLeader(this.leaderId);
+    }
+    this._resetNtp();
+    this._startNtpSync(10, 110);
+    this._emitStatus();
   }
 
   _resetNtp() {

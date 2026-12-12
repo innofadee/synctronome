@@ -1695,6 +1695,13 @@ button:active:not(:disabled) {
   font-weight: 700;
 }
 
+.role-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .peer-list {
   display: flex;
   flex-direction: column;
@@ -2345,18 +2352,32 @@ button:active:not(:disabled) {
   flex-shrink: 0;
 }
 
-.stage-exit-btn {
+.stage-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.stage-exit-btn,
+.stage-flash-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   height: 36px;
-  padding: 0 13px;
+  padding: 0 12px;
   border-radius: var(--radius-pill);
   background: var(--surface-elevated);
   border: 1.5px solid var(--border-strong);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--text);
+}
+
+.stage-flash-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-bright);
 }
 
 .stage-setlist-meta {
@@ -2467,6 +2488,12 @@ button:active:not(:disabled) {
   background: var(--accent-soft);
   border-color: var(--accent);
   box-shadow: 0 0 14px var(--accent-glow);
+}
+
+.stage-pad.is-countin {
+  border-color: var(--accent-bright);
+  box-shadow: 0 0 22px var(--accent-glow);
+  animation: pulseAttention 0.45s ease-in-out infinite alternate;
 }
 
 .stage-pad.is-playing {

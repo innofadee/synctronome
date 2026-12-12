@@ -161,6 +161,8 @@ const stageBeatGrid = document.getElementById('stageBeatGrid');
 const stageBeatReadout = document.getElementById('stageBeatReadout');
 const stageBeatNum = document.getElementById('stageBeatNum');
 const stageExitBtn = document.getElementById('stageExitBtn');
+const stageFlashBtn = document.getElementById('stageFlashBtn');
+const stageFlashLabel = document.getElementById('stageFlashLabel');
 const stageSetlistName = document.getElementById('stageSetlistName');
 const stageSyncPill = document.getElementById('stageSyncPill');
 const stagePagesViewport = document.getElementById('stagePagesViewport');
@@ -231,10 +233,12 @@ const roomCodeDisplay = document.getElementById('roomCodeDisplay');
 const copyRoomLinkBtn = document.getElementById('copyRoomLinkBtn');
 const leaveRoomBtn = document.getElementById('leaveRoomBtn');
 const roleBannerText = document.getElementById('roleBannerText');
+const resyncNowBtn = document.getElementById('resyncNowBtn');
 const claimLeaderBtn = document.getElementById('claimLeaderBtn');
 const syncRttLabel = document.getElementById('syncRttLabel');
 const peerListEl = document.getElementById('peerList');
 const pushSetlistRoomBtn = document.getElementById('pushSetlistRoomBtn');
+const offsetProfileButtons = document.querySelectorAll('#offsetProfileGroup [data-offset-profile]');
 const syncOffsetSlider = document.getElementById('syncOffsetSlider');
 const syncOffsetValue = document.getElementById('syncOffsetValue');
 const resetOffsetBtn = document.getElementById('resetOffsetBtn');
@@ -266,6 +270,9 @@ let pendingImportSetlist = null;
 let beatBarEls = [];
 let stageBeatBarEls = [];
 let stagePageScrollRaf = null;
+let countInTimerId = null;
+let countInToken = 0;
+let countInPadIdx = -1;
 let pulseTimerId = null;
 let flashTimerId = null;
 let toastTimerId = null;
@@ -734,6 +741,15 @@ function renderFlashMode() {
   flashModeButtons.forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.flash === state.flashMode);
   });
+  if (stageFlashBtn && stageFlashLabel) {
+    stageFlashBtn.classList.toggle('is-active', state.flashMode !== 'off');
+    stageFlashLabel.textContent =
+      state.flashMode === 'all'
+        ? 'Flash: All'
+        : state.flashMode === 'accent'
+        ? 'Flash: Accent'
+        : 'Flash: Off';
+  }
 }
 
 function renderPlayState() {
@@ -1281,9 +1297,93 @@ function enterStageMode() {
 }
 
 function exitStageMode() {
+  cancelCountIn();
   isStageMode = false;
   stageModeEl.hidden = true;
   renderStageLock();
+}
+
+function cancelCountIn() {
+  countInToken += 1;
+  if (countInTimerId !== null) {
+    clearTimeout(countInTimerId);
+    countInTimerId = null;
+  }
+  countInPadIdx = -1;
+  if (stagePagesViewport) {
+    stagePagesViewport.querySelectorAll('.stage-pad.is-countin').forEach((el) => {
+      el.classList.remove('is-countin');
+    });
+  }
+  if (!engine.isPlaying) {
+    beatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
+    stageBeatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
+    if (stageBeatReadout) stageBeatReadout.classList.remove('is-pulse', 'is-playing');
+    if (stageBeatNum) stageBeatNum.textContent = '—';
+  }
+}
+
+function triggerCountInFlash(strong) {
+  flashOverlay.classList.remove('is-flash-strong', 'is-flash-beat');
+  void flashOverlay.offsetWidth;
+  flashOverlay.classList.add(strong ? 'is-flash-strong' : 'is-flash-beat');
+  clearTimeout(flashTimerId);
+  flashTimerId = setTimeout(() => {
+    flashOverlay.classList.remove('is-flash-strong', 'is-flash-beat');
+  }, 75);
+}
+
+function startWithCountIn(songIdx) {
+  if (guardFollowerControl() || isStartingPlay) return;
+  cancelCountIn();
+
+  if (engine.isPlaying) {
+    engine.stop();
+    if (bandSync.isLeader) bandSync.broadcastStop();
+    releaseWakeLock();
+    renderPlayState();
+  }
+
+  engine.unlockAudio();
+  loadSongAtIndex(songIdx, { broadcast: true });
+  countInPadIdx = songIdx;
+  updateStageActivePad({ scroll: true });
+
+  const myToken = countInToken;
+  const totalBeats = state.beatsPerBar;
+  const beatMs = 60000 / state.bpm;
+  const startPerf = performance.now();
+
+  const stepCountIn = (beatIdx) => {
+    if (countInToken !== myToken || !isStageMode) return;
+
+    if (beatIdx >= totalBeats) {
+      cancelCountIn();
+      startFromBeatOne();
+      return;
+    }
+
+    beatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
+    stageBeatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
+    if (beatBarEls[beatIdx]) beatBarEls[beatIdx].classList.add('is-active');
+    if (stageBeatBarEls[beatIdx]) stageBeatBarEls[beatIdx].classList.add('is-active');
+
+    if (stageBeatNum) stageBeatNum.textContent = `-${totalBeats - beatIdx}`;
+    if (stageBeatReadout) {
+      stageBeatReadout.classList.add('is-playing', 'is-pulse');
+      clearTimeout(pulseTimerId);
+      pulseTimerId = setTimeout(() => {
+        if (stageBeatReadout) stageBeatReadout.classList.remove('is-pulse');
+      }, 90);
+    }
+
+    triggerCountInFlash(beatIdx === 0);
+
+    const nextAt = startPerf + (beatIdx + 1) * beatMs;
+    countInTimerId = setTimeout(() => stepCountIn(beatIdx + 1), Math.max(10, nextAt - performance.now()));
+  };
+
+  stepCountIn(0);
 }
 
 function renderStageModeMeta() {
@@ -1377,7 +1477,49 @@ function renderStageModePages() {
         <div class="stage-pad-title">${escapeHtml(song.title)}</div>
       `;
 
+      let holdTimer = null;
+      let startX = 0;
+      let startY = 0;
+      let moved = false;
+      let longPressed = false;
+
+      pad.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        startX = e.clientX;
+        startY = e.clientY;
+        moved = false;
+        longPressed = false;
+        engine.unlockAudio();
+
+        if (!isFollowerLocked()) {
+          holdTimer = setTimeout(() => {
+            if (!moved) {
+              longPressed = true;
+              if (navigator.vibrate) navigator.vibrate(25);
+              startWithCountIn(globalIdx);
+            }
+          }, 450);
+        }
+      });
+
+      pad.addEventListener('pointermove', (e) => {
+        if (moved) return;
+        if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
+          moved = true;
+          clearTimeout(holdTimer);
+        }
+      });
+
+      const clearHold = () => clearTimeout(holdTimer);
+      pad.addEventListener('pointerup', clearHold);
+      pad.addEventListener('pointercancel', clearHold);
+
       pad.addEventListener('click', async () => {
+        if (longPressed) {
+          longPressed = false;
+          return;
+        }
+        cancelCountIn();
         if (isFollowerLocked()) {
           await togglePlay();
           return;
@@ -1426,9 +1568,11 @@ function updateStageActivePad({ scroll = true } = {}) {
   const playing = engine.isPlaying;
 
   stagePagesViewport.querySelectorAll('.stage-pad').forEach((pad) => {
-    const isCurrent = Number(pad.dataset.index) === activeSongIndex;
+    const idx = Number(pad.dataset.index);
+    const isCurrent = idx === activeSongIndex;
     pad.classList.toggle('is-current', isCurrent);
     pad.classList.toggle('is-playing', isCurrent && playing);
+    pad.classList.toggle('is-countin', idx === countInPadIdx);
   });
 
   stagePrevSongBtn.disabled = total <= 1;
@@ -1580,16 +1724,20 @@ function renderSyncUI(snap) {
 
     if (snap.isLeader) {
       roleBannerText.textContent = 'You are the Band Leader';
+      resyncNowBtn.hidden = true;
       claimLeaderBtn.hidden = true;
     } else if (snap.isSearchingRoom) {
       roleBannerText.textContent = `Searching for Band Leader in ${snap.roomCode}...`;
+      resyncNowBtn.hidden = true;
       claimLeaderBtn.hidden = true;
     } else if (!snap.hasActiveLeader) {
       roleBannerText.textContent = 'No active leader in room — check code or take control';
+      resyncNowBtn.hidden = true;
       claimLeaderBtn.hidden = false;
       claimLeaderBtn.textContent = 'Claim Leader';
     } else {
       roleBannerText.textContent = 'Following Band Leader';
+      resyncNowBtn.hidden = false;
       claimLeaderBtn.hidden = false;
       claimLeaderBtn.textContent = 'Take Leader';
     }
@@ -1647,6 +1795,9 @@ function renderSyncUI(snap) {
   syncOffsetSlider.value = String(snap.latencyOffsetMs);
   syncOffsetValue.textContent = `${snap.latencyOffsetMs > 0 ? '+' : ''}${snap.latencyOffsetMs} ms`;
   updateSliderFill(syncOffsetSlider);
+  offsetProfileButtons.forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.offsetProfile === snap.offsetProfile);
+  });
 
   if (autoCalCard && autoCalibrateBtn) {
     if (!connected || snap.isLeader) {
@@ -1681,6 +1832,14 @@ stageLockBtn.addEventListener('click', () => {
 });
 
 stageExitBtn.addEventListener('click', exitStageMode);
+
+stageFlashBtn.addEventListener('click', () => {
+  const order = ['off', 'accent', 'all'];
+  const idx = order.indexOf(state.flashMode);
+  state.flashMode = order[(idx + 1) % order.length];
+  renderFlashMode();
+  savePreferences(state);
+});
 
 stageBpmTrigger.addEventListener('click', () => {
   restartFromBeatOne(stageBpmTrigger);
@@ -2122,6 +2281,17 @@ pushSetlistRoomBtn.addEventListener('click', () => {
   }
   bandSync.pushSetlistToRoom(sl);
   showToast(`Sent "${sl.name}" to band`);
+});
+
+resyncNowBtn.addEventListener('click', () => {
+  bandSync.resyncNow();
+  showToast('Re-syncing clock & phase...');
+});
+
+offsetProfileButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    bandSync.setOffsetProfile(btn.dataset.offsetProfile);
+  });
 });
 
 syncOffsetSlider.addEventListener('input', (e) => {

@@ -230,14 +230,23 @@
     </header>
 
     <div class="stage-bar">
-      <button class="stage-exit-btn" id="stageExitBtn" type="button" aria-label="Exit Stage Mode">
-        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-          <polyline points="16 17 21 12 16 7"></polyline>
-          <line x1="21" y1="12" x2="9" y2="12"></line>
-        </svg>
-        <span>Exit</span>
-      </button>
+      <div class="stage-bar-left">
+        <button class="stage-exit-btn" id="stageExitBtn" type="button" aria-label="Exit Stage Mode">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+            <polyline points="16 17 21 12 16 7"></polyline>
+            <line x1="21" y1="12" x2="9" y2="12"></line>
+          </svg>
+          <span>Exit</span>
+        </button>
+
+        <button class="stage-flash-btn" id="stageFlashBtn" type="button" aria-label="Cycle Screen Flash Mode" title="Tap to toggle Screen Flash">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+          </svg>
+          <span id="stageFlashLabel">Flash: Off</span>
+        </button>
+      </div>
 
       <div class="stage-setlist-meta">
         <span class="stage-setlist-name" id="stageSetlistName">My Setlist</span>
@@ -522,7 +531,10 @@
 
           <div class="role-banner" id="roleBanner">
             <span id="roleBannerText">You are the Band Leader</span>
-            <button class="small-action-btn" id="claimLeaderBtn" type="button" hidden>Take Leader</button>
+            <div class="role-banner-actions">
+              <button class="small-action-btn" id="resyncNowBtn" type="button" hidden>Re-Sync</button>
+              <button class="small-action-btn" id="claimLeaderBtn" type="button" hidden>Take Leader</button>
+            </div>
           </div>
 
           <!-- Connected Bandmates -->
@@ -547,6 +559,10 @@
                 <span class="sheet-value" id="syncOffsetValue">0 ms</span>
                 <button class="tiny-reset-btn" id="resetOffsetBtn" type="button">Reset</button>
               </div>
+            </div>
+            <div class="segment-group" id="offsetProfileGroup" role="group" aria-label="Output Device Profile">
+              <button class="segment-btn is-active" type="button" data-offset-profile="speaker">Speaker / Wired</button>
+              <button class="segment-btn" type="button" data-offset-profile="bluetooth">Bluetooth</button>
             </div>
             <input type="range" id="syncOffsetSlider" class="bpm-slider" min="-300" max="300" step="1" value="0" />
             <div class="slider-scale" aria-hidden="true">

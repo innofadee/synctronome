@@ -8,6 +8,13 @@ const MQTT_BROKERS = [
   { url: 'wss://broker.hivemq.com:8884/mqtt', protocol: null, label: 'HiveMQ' },
 ];
 
+const RTC_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ],
+};
+
 const TOPIC_ROOT = 'synctronome-innofadee/v3';
 const NAME_STORAGE_KEY = 'synctronome:syncName';
 const OFFSET_STORAGE_KEY = 'synctronome:syncOffsetMs';
@@ -399,6 +406,7 @@ export class BandSyncClient {
     onOffsetChange,
     onRemoteSetlist,
     getLocalStateSnapshot,
+    getLiveTransportAnchor,
   } = {}) {
     this.onStatusChange = onStatusChange || (() => {});
     this.onRemoteStart = onRemoteStart || (() => {});
@@ -408,6 +416,7 @@ export class BandSyncClient {
     this.onOffsetChange = onOffsetChange || (() => {});
     this.onRemoteSetlist = onRemoteSetlist || (() => {});
     this.getLocalStateSnapshot = getLocalStateSnapshot || (() => ({}));
+    this.getLiveTransportAnchor = getLiveTransportAnchor || null;
 
     this.mqtt = null;
     this.brokerLabel = '';
@@ -429,6 +438,7 @@ export class BandSyncClient {
     this.leaderId = null;
     this.leaderEpoch = 0;
     this.peers = new Map(); // peerId -> { id, name, lastSeenWall }
+    this.rtcPeers = new Map(); // peerId -> { pc, ctrlChannel, clockChannel, connId, pendingIce, retryTimer }
 
     // NTP clock offset estimation: masterPerfNow = localPerfNow + clockOffsetMs
     this.clockOffsetMs = 0;
@@ -436,16 +446,20 @@ export class BandSyncClient {
     this.bestRttMs = null;
     this.clockJitterMs = null;
     this.lastPhaseErrorMs = null;
+    this._lastSyncedOffsetMs = null;
     this.ntpSamples = [];
     this.ntpBurstTimers = [];
     this.ntpIntervalId = null;
 
-    // Leader periodic heartbeat timer
+    // Leader periodic heartbeat timer & dedup counters
     this.heartbeatIntervalId = null;
+    this._msgSeq = 0;
+    this._lastAppliedTransportKey = '';
+    this._lastAppliedHeartbeatKey = '';
 
     // Leader's active transport timeline anchor (or last received on follower)
     this.transportSeq = 0;
-    this.activeTransport = null; // { id, isPlaying, anchorMasterMs, anchorBeat, sentMasterMs }
+    this.activeTransport = null; // { id, isPlaying, anchorMasterMs, anchorBeat, sentMasterMs, resetPhase }
   }
 
   get isConnected() {
@@ -463,6 +477,28 @@ export class BandSyncClient {
 
   get isLeaderPlaying() {
     return Boolean(this.activeTransport && this.activeTransport.isPlaying);
+  }
+
+  get isP2pActive() {
+    if (!this.isConnected) return false;
+    if (this.isLeader) {
+      for (const entry of this.rtcPeers.values()) {
+        if (
+          entry.clockChannel?.readyState === 'open' ||
+          entry.ctrlChannel?.readyState === 'open'
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (!this.leaderId) return false;
+    const entry = this.rtcPeers.get(this.leaderId);
+    return Boolean(
+      entry &&
+        (entry.clockChannel?.readyState === 'open' ||
+          entry.ctrlChannel?.readyState === 'open')
+    );
   }
 
   setDisplayName(name) {
@@ -514,6 +550,7 @@ export class BandSyncClient {
       hasActiveLeader: this.hasActiveLeader,
       isLeaderPlaying: this.isLeaderPlaying,
       hasClockSync: this.isLeader || this.hasClockSync,
+      transportMode: this.isP2pActive ? 'p2p' : 'relay',
       peers: peerList,
       peerCount: peerList.length,
       rttMs: this.bestRttMs,
@@ -528,15 +565,51 @@ export class BandSyncClient {
   }
 
   _publishBroadcast(msg) {
-    if (!this.mqtt || !this.mqtt.connected || !this.topicPrefix) return;
     const envelope = { ...msg, from: this.selfId };
-    this.mqtt.publish(`${this.topicPrefix}/m`, JSON.stringify(envelope), false);
+    const raw = JSON.stringify(envelope);
+    if (this.isLeader) {
+      for (const entry of this.rtcPeers.values()) {
+        if (entry.ctrlChannel?.readyState === 'open') {
+          try {
+            entry.ctrlChannel.send(raw);
+          } catch {
+            // fallback handled by MQTT publish below
+          }
+        }
+      }
+    }
+    if (!this.mqtt || !this.mqtt.connected || !this.topicPrefix) return;
+    this.mqtt.publish(`${this.topicPrefix}/m`, raw, false);
   }
 
-  _publishDirect(targetPeerId, msg) {
-    if (!this.mqtt || !this.mqtt.connected || !this.topicPrefix || !targetPeerId) return;
+  _publishDirect(targetPeerId, msg, preferClock = false) {
+    if (!targetPeerId) return;
     const envelope = { ...msg, from: this.selfId };
-    this.mqtt.publish(`${this.topicPrefix}/d/${targetPeerId}`, JSON.stringify(envelope), false);
+    const raw = JSON.stringify(envelope);
+
+    const rtcEntry = this.rtcPeers.get(targetPeerId);
+    if (rtcEntry) {
+      const ch = preferClock
+        ? rtcEntry.clockChannel?.readyState === 'open'
+          ? rtcEntry.clockChannel
+          : rtcEntry.ctrlChannel?.readyState === 'open'
+          ? rtcEntry.ctrlChannel
+          : null
+        : rtcEntry.ctrlChannel?.readyState === 'open'
+        ? rtcEntry.ctrlChannel
+        : null;
+      if (ch) {
+        try {
+          ch.send(raw);
+          return;
+        } catch {
+          // fall through to MQTT
+        }
+      }
+    }
+
+    if (!this.mqtt || !this.mqtt.connected || !this.topicPrefix) return;
+    this.mqtt.publish(`${this.topicPrefix}/d/${targetPeerId}`, raw, false);
   }
 
   _publishPresence() {
@@ -693,6 +766,7 @@ export class BandSyncClient {
     this._stopNtpLoop();
     this._stopLeaderHeartbeat();
     this._stopPresenceRefresh();
+    this._closeAllRtc();
     this.mqtt = null;
     this.status = 'connecting';
     this.errorMessage = 'Reconnecting to Band Sync...';
@@ -719,6 +793,7 @@ export class BandSyncClient {
 
       if (!payload) {
         // Presence cleared (peer left or LWT fired)
+        this._closeRtcPeer(peerId);
         if (this.peers.delete(peerId)) {
           if (peerId === this.leaderId) {
             this._onLeaderLeft();
@@ -826,6 +901,7 @@ export class BandSyncClient {
 
   _onLeaderLeft() {
     this._stopNtpLoop();
+    this._closeAllRtc();
     this.bestRttMs = null;
     this.clockJitterMs = null;
     this.hasClockSync = false;
@@ -849,10 +925,19 @@ export class BandSyncClient {
 
   _snapshotActiveTransport() {
     if (!this.activeTransport) return null;
-    return {
+    const snap = {
       ...this.activeTransport,
+      resetPhase: false,
       sentMasterMs: performance.now(),
     };
+    if (this.isLeader && snap.isPlaying && this.getLiveTransportAnchor) {
+      const live = this.getLiveTransportAnchor();
+      if (live && typeof live.anchorMasterMs === 'number') {
+        snap.anchorMasterMs = live.anchorMasterMs;
+        snap.anchorBeat = Math.round(live.anchorBeat || 0);
+      }
+    }
+    return snap;
   }
 
   _maybeAdoptLeader(leaderId, leaderEpoch) {
@@ -869,9 +954,12 @@ export class BandSyncClient {
     this.leaderId = leaderId;
     this.leaderEpoch = Math.max(this.leaderEpoch, incomingEpoch);
     this.isSearchingRoom = false;
+    this._lastAppliedTransportKey = '';
+    this._lastAppliedHeartbeatKey = '';
 
     if (this.isLeader) {
       this._stopNtpLoop();
+      this._closeAllRtc();
       this.clockOffsetMs = 0;
       this.hasClockSync = true;
       this.bestRttMs = 0;
@@ -881,15 +969,18 @@ export class BandSyncClient {
     } else {
       this._stopLeaderHeartbeat();
       if (prevLeader !== this.leaderId || !this.hasClockSync) {
+        this._closeAllRtc();
         this._resetNtp();
         this._startNtpSync();
+        this._initiateRtcToLeader(this.leaderId);
       }
     }
     return true;
   }
 
-  _handleSyncMessage(msg, peerId) {
+  _handleSyncMessage(msg, peerId, viaP2p = false) {
     if (msg.t === 'leave') {
+      this._closeRtcPeer(peerId);
       if (this.peers.delete(peerId)) {
         if (peerId === this.leaderId) {
           this._onLeaderLeft();
@@ -927,6 +1018,9 @@ export class BandSyncClient {
         this._maybeAdoptLeader(msg.leaderId, msg.leaderEpoch);
         if (!this.isLeader && peerId === this.leaderId) {
           this.isSearchingRoom = false;
+          if (!this.rtcPeers.has(this.leaderId)) {
+            this._initiateRtcToLeader(this.leaderId);
+          }
           if (msg.state) this.onRemoteState(msg.state);
           if (msg.transport) {
             this._applyRemoteTransport(msg.transport, msg.state, true);
@@ -944,6 +1038,9 @@ export class BandSyncClient {
         this.leaderEpoch = incomingEpoch;
         this.isSearchingRoom = false;
         this.activeTransport = null;
+        this._lastAppliedTransportKey = '';
+        this._lastAppliedHeartbeatKey = '';
+        this._closeAllRtc();
         if (this.isLeader) {
           this._stopNtpLoop();
           this.clockOffsetMs = 0;
@@ -956,8 +1053,24 @@ export class BandSyncClient {
           this._stopLeaderHeartbeat();
           this._resetNtp();
           this._startNtpSync();
+          this._initiateRtcToLeader(this.leaderId);
         }
         this._emitStatus();
+        break;
+      }
+
+      case 'rtc-offer': {
+        this._handleRtcOffer(peerId, msg);
+        break;
+      }
+
+      case 'rtc-answer': {
+        this._handleRtcAnswer(peerId, msg);
+        break;
+      }
+
+      case 'rtc-ice': {
+        this._handleRtcIce(peerId, msg);
         break;
       }
 
@@ -965,7 +1078,11 @@ export class BandSyncClient {
         const t1 = performance.now();
         if (typeof msg.t0 !== 'number') return;
         const t2 = performance.now();
-        this._publishDirect(peerId, { t: 'pong', t0: msg.t0, t1, t2 });
+        this._publishDirect(
+          peerId,
+          { t: 'pong', t0: msg.t0, t1, t2, mode: viaP2p ? 'p2p' : 'relay' },
+          true
+        );
         break;
       }
 
@@ -976,30 +1093,60 @@ export class BandSyncClient {
         if (typeof t0 !== 'number' || typeof t1 !== 'number' || typeof t2 !== 'number') {
           return;
         }
+        // Once P2P direct clock channel is open, ignore stale/slower MQTT relay pongs
+        if (this.isP2pActive && !viaP2p && msg.mode !== 'p2p') {
+          return;
+        }
         const rtt = Math.max(0, t3 - t0 - (t2 - t1));
         const offset = (t1 - t0 + (t2 - t3)) / 2;
+        const now = performance.now();
 
-        this.ntpSamples.push({ rtt, offset });
-        if (this.ntpSamples.length > 12) {
-          this.ntpSamples.shift();
+        this.ntpSamples.push({ rtt, offset, ts: now });
+        // Drop samples older than 90s once we have enough recent history
+        if (this.ntpSamples.length > 8) {
+          const fresh = this.ntpSamples.filter((s) => now - s.ts <= 90000);
+          if (fresh.length >= 6) {
+            this.ntpSamples = fresh;
+          }
+        }
+        // Keep max 24 samples by evicting the highest-RTT outlier (preserving cleanest low-RTT samples)
+        if (this.ntpSamples.length > 24) {
+          let worstIdx = 0;
+          for (let i = 1; i < this.ntpSamples.length - 1; i++) {
+            if (this.ntpSamples[i].rtt > this.ntpSamples[worstIdx].rtt) {
+              worstIdx = i;
+            }
+          }
+          this.ntpSamples.splice(worstIdx, 1);
         }
 
-        // Reject RTT spikes: only average up to 3 samples within 25ms of the lowest RTT
+        // Wait for a second sample if the very first sample is a high-latency spike
+        if (this.ntpSamples.length < 2 && rtt > 180 && !this.activeTransport?.isPlaying) {
+          return;
+        }
+
         const sorted = [...this.ntpSamples].sort((a, b) => a.rtt - b.rtt);
         const minRtt = sorted[0].rtt;
-        const clean = sorted.filter((s) => s.rtt <= minRtt + 25).slice(0, 3);
+        const tolerance = this.isP2pActive ? 6 : 22;
+        const clean = sorted.filter((s) => s.rtt <= minRtt + tolerance).slice(0, 5);
         const avgOffset = clean.reduce((acc, s) => acc + s.offset, 0) / clean.length;
         const spread =
           clean.length > 1
             ? Math.round((clean[clean.length - 1].rtt - clean[0].rtt) / 2)
-            : 1;
+            : Math.max(1, Math.round(minRtt * 0.1));
 
+        const wasClockSynced = this.hasClockSync;
         this.clockOffsetMs = avgOffset;
         this.hasClockSync = true;
         this.bestRttMs = Math.round(minRtt / 2);
         this.clockJitterMs = spread;
 
-        if (!this.isLeader && this.activeTransport?.isPlaying) {
+        const offsetShift =
+          this._lastSyncedOffsetMs === null
+            ? Infinity
+            : Math.abs(this.clockOffsetMs - this._lastSyncedOffsetMs);
+        if (!this.isLeader && this.activeTransport?.isPlaying && (!wasClockSynced || offsetShift > 10)) {
+          this._lastSyncedOffsetMs = this.clockOffsetMs;
           this._emitPhaseSync(null);
         }
         this._emitStatus();
@@ -1009,6 +1156,9 @@ export class BandSyncClient {
       case 'transport': {
         this._maybeAdoptLeader(msg.leaderId, msg.leaderEpoch);
         if (peerId !== this.leaderId || this.isLeader) return;
+        const key = `${msg.leaderEpoch || 0}:${msg.transport?.id ?? 'x'}`;
+        if (key === this._lastAppliedTransportKey) return;
+        this._lastAppliedTransportKey = key;
         if (msg.state) this.onRemoteState(msg.state);
         if (msg.transport) {
           this._applyRemoteTransport(msg.transport, msg.state, false);
@@ -1030,6 +1180,11 @@ export class BandSyncClient {
       case 'heartbeat': {
         const adopted = this._maybeAdoptLeader(msg.leaderId, msg.leaderEpoch);
         if (peerId !== this.leaderId || this.isLeader) return;
+        if (typeof msg.seq === 'number') {
+          const hbKey = `${msg.leaderEpoch || 0}:${msg.seq}`;
+          if (hbKey === this._lastAppliedHeartbeatKey) return;
+          this._lastAppliedHeartbeatKey = hbKey;
+        }
         if (msg.state) this.onRemoteState(msg.state);
         if (msg.transport) {
           this._applyRemoteTransport(msg.transport, msg.state, true);
@@ -1067,7 +1222,12 @@ export class BandSyncClient {
     const anchor = this.transportToLocalAnchor(this.activeTransport);
     if (!anchor) return;
 
-    if (!wasPlaying) {
+    const shouldHardStart =
+      !wasPlaying ||
+      Boolean(transport.resetPhase && !isHeartbeatOrWelcome && transport.id !== prevId);
+
+    if (shouldHardStart) {
+      this._lastSyncedOffsetMs = this.hasClockSync ? this.clockOffsetMs : null;
       this.onRemoteStart({
         localPerfStart: anchor.localPerfMs,
         anchorBeat: anchor.anchorBeat,
@@ -1079,6 +1239,7 @@ export class BandSyncClient {
         this._startNtpSync();
       }
     } else if (transport.id !== prevId || isHeartbeatOrWelcome) {
+      this._lastSyncedOffsetMs = this.hasClockSync ? this.clockOffsetMs : null;
       this.onPhaseSync({
         localPerfMs: anchor.localPerfMs,
         anchorBeat: anchor.anchorBeat,
@@ -1131,6 +1292,7 @@ export class BandSyncClient {
     this._stopNtpLoop();
     this._stopLeaderHeartbeat();
     this._stopPresenceRefresh();
+    this._closeAllRtc();
 
     if (this.mqtt && this.mqtt.connected && this.topicPrefix) {
       // Clear retained presence + announce leave cleanly before closing
@@ -1163,9 +1325,12 @@ export class BandSyncClient {
   transferLeadership(targetPeerId) {
     if (!this.isLeader || !this.peers.has(targetPeerId)) return;
     this._stopLeaderHeartbeat();
+    this._closeAllRtc();
     this.leaderEpoch += 1;
     this.leaderId = targetPeerId;
     this.activeTransport = null;
+    this._lastAppliedTransportKey = '';
+    this._lastAppliedHeartbeatKey = '';
     this._publishBroadcast({
       t: 'leader',
       leaderId: targetPeerId,
@@ -1173,14 +1338,18 @@ export class BandSyncClient {
     });
     this._resetNtp();
     this._startNtpSync();
+    this._initiateRtcToLeader(targetPeerId);
     this._emitStatus();
   }
 
   claimLeadership() {
     if (!this.isConnected) return;
+    this._closeAllRtc();
     this.leaderEpoch += 1;
     this.leaderId = this.selfId;
     this.isSearchingRoom = false;
+    this._lastAppliedTransportKey = '';
+    this._lastAppliedHeartbeatKey = '';
     this._stopNtpLoop();
     this._resetNtp();
     this.clockOffsetMs = 0;
@@ -1198,7 +1367,7 @@ export class BandSyncClient {
     this._emitStatus();
   }
 
-  // Leader schedules synchronized start 600ms ahead to cover Wi-Fi + 4G/5G cloud relay latency
+  // Leader schedules synchronized start 600ms ahead (or 250ms if pure P2P)
   broadcastStart(stateSnapshot, leadTimeMs = 600) {
     const now = performance.now();
     if (!this.isLeader) {
@@ -1211,6 +1380,7 @@ export class BandSyncClient {
       anchorMasterMs,
       anchorBeat: 0,
       sentMasterMs: now,
+      resetPhase: true,
     };
     this._publishBroadcast({
       t: 'transport',
@@ -1289,6 +1459,7 @@ export class BandSyncClient {
     this.bestRttMs = null;
     this.clockJitterMs = null;
     this.lastPhaseErrorMs = null;
+    this._lastSyncedOffsetMs = null;
   }
 
   _stopNtpLoop() {
@@ -1302,18 +1473,17 @@ export class BandSyncClient {
 
   _sendSinglePing() {
     if (!this.isConnected || this.isLeader || !this.leaderId) return;
-    this._publishDirect(this.leaderId, { t: 'ping', t0: performance.now() });
+    this._publishDirect(this.leaderId, { t: 'ping', t0: performance.now() }, true);
   }
 
-  _startNtpSync() {
+  _startNtpSync(burstCount = 10, burstStepMs = 130) {
     this._stopNtpLoop();
-    // Initial burst of 8 pings for fast convergence (~1.3s)
-    for (let i = 0; i < 8; i++) {
-      const id = setTimeout(() => this._sendSinglePing(), i * 180);
+    for (let i = 0; i < burstCount; i++) {
+      const id = setTimeout(() => this._sendSinglePing(), i * burstStepMs);
       this.ntpBurstTimers.push(id);
     }
-    // Ongoing drift compensation every 3s
-    this.ntpIntervalId = setInterval(() => this._sendSinglePing(), 3000);
+    // Ongoing drift compensation every 2.5s
+    this.ntpIntervalId = setInterval(() => this._sendSinglePing(), 2500);
   }
 
   _stopLeaderHeartbeat() {
@@ -1329,12 +1499,215 @@ export class BandSyncClient {
       if (!this.isLeader || !this.isConnected || this.peers.size === 0) return;
       this._publishBroadcast({
         t: 'heartbeat',
+        seq: ++this._msgSeq,
         leaderId: this.leaderId,
         leaderEpoch: this.leaderEpoch,
         state: this.getLocalStateSnapshot(),
         transport: this._snapshotActiveTransport(),
       });
-    }, 2500);
+    }, 2200);
+  }
+
+  // ==========================================================================
+  // WebRTC P2P Direct Link Upgrade (Signaled via Existing MQTT Channel)
+  // ==========================================================================
+  _bindRtcChannel(peerId, channel, kind) {
+    const entry = this.rtcPeers.get(peerId);
+    if (!entry) return;
+    if (kind === 'clock') entry.clockChannel = channel;
+    else entry.ctrlChannel = channel;
+
+    channel.onopen = () => {
+      if (!this.isLeader && peerId === this.leaderId) {
+        // Discard noisy cloud-relay samples and lock onto ~2-8ms P2P clock immediately
+        this._resetNtp();
+        this._startNtpSync(12, 95);
+      }
+      this._emitStatus();
+    };
+
+    channel.onclose = () => {
+      this._emitStatus();
+    };
+
+    channel.onmessage = (ev) => {
+      if (typeof ev.data !== 'string') return;
+      try {
+        const msg = JSON.parse(ev.data);
+        if (!msg || msg.from === this.selfId) return;
+        this._handleSyncMessage(msg, msg.from || peerId, true);
+      } catch {
+        // ignore malformed P2P packet
+      }
+    };
+  }
+
+  _closeRtcPeer(peerId) {
+    const entry = this.rtcPeers.get(peerId);
+    if (!entry) return;
+    clearTimeout(entry.retryTimer);
+    try {
+      entry.clockChannel?.close();
+      entry.ctrlChannel?.close();
+      entry.pc?.close();
+    } catch {
+      // ignore
+    }
+    this.rtcPeers.delete(peerId);
+  }
+
+  _closeAllRtc() {
+    for (const peerId of Array.from(this.rtcPeers.keys())) {
+      this._closeRtcPeer(peerId);
+    }
+  }
+
+  async _initiateRtcToLeader(leaderId) {
+    if (
+      !leaderId ||
+      this.isLeader ||
+      !this.isConnected ||
+      typeof RTCPeerConnection === 'undefined'
+    ) {
+      return;
+    }
+    this._closeRtcPeer(leaderId);
+
+    const connId = generatePeerId().slice(0, 6);
+    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const entry = {
+      pc,
+      ctrlChannel: null,
+      clockChannel: null,
+      connId,
+      pendingIce: [],
+      retryTimer: null,
+    };
+    this.rtcPeers.set(leaderId, entry);
+
+    const ctrl = pc.createDataChannel('ctrl', { ordered: true });
+    const clock = pc.createDataChannel('clock', { ordered: false, maxRetransmits: 0 });
+    this._bindRtcChannel(leaderId, ctrl, 'ctrl');
+    this._bindRtcChannel(leaderId, clock, 'clock');
+
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate && this.rtcPeers.get(leaderId)?.connId === connId) {
+        this._publishDirectViaMqtt(leaderId, {
+          t: 'rtc-ice',
+          connId,
+          candidate: ev.candidate,
+        });
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (this.rtcPeers.get(leaderId)?.connId !== connId) return;
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        this._closeRtcPeer(leaderId);
+        this._emitStatus();
+      }
+    };
+
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      if (this.rtcPeers.get(leaderId)?.connId !== connId) return;
+      this._publishDirectViaMqtt(leaderId, {
+        t: 'rtc-offer',
+        connId,
+        sdp: pc.localDescription,
+      });
+    } catch {
+      this._closeRtcPeer(leaderId);
+    }
+  }
+
+  async _handleRtcOffer(peerId, msg) {
+    if (!this.isLeader || typeof RTCPeerConnection === 'undefined' || !msg.sdp) return;
+    this._closeRtcPeer(peerId);
+
+    const connId = msg.connId || generatePeerId().slice(0, 6);
+    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const entry = {
+      pc,
+      ctrlChannel: null,
+      clockChannel: null,
+      connId,
+      pendingIce: [],
+      retryTimer: null,
+    };
+    this.rtcPeers.set(peerId, entry);
+
+    pc.ondatachannel = (ev) => {
+      const ch = ev.channel;
+      this._bindRtcChannel(peerId, ch, ch.label === 'clock' ? 'clock' : 'ctrl');
+    };
+
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate && this.rtcPeers.get(peerId)?.connId === connId) {
+        this._publishDirectViaMqtt(peerId, {
+          t: 'rtc-ice',
+          connId,
+          candidate: ev.candidate,
+        });
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (this.rtcPeers.get(peerId)?.connId !== connId) return;
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        this._closeRtcPeer(peerId);
+        this._emitStatus();
+      }
+    };
+
+    try {
+      await pc.setRemoteDescription(msg.sdp);
+      for (const cand of entry.pendingIce) {
+        await pc.addIceCandidate(cand).catch(() => {});
+      }
+      entry.pendingIce = [];
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      if (this.rtcPeers.get(peerId)?.connId !== connId) return;
+      this._publishDirectViaMqtt(peerId, {
+        t: 'rtc-answer',
+        connId,
+        sdp: pc.localDescription,
+      });
+    } catch {
+      this._closeRtcPeer(peerId);
+    }
+  }
+
+  async _handleRtcAnswer(peerId, msg) {
+    const entry = this.rtcPeers.get(peerId);
+    if (!entry || entry.connId !== msg.connId || !msg.sdp) return;
+    try {
+      await entry.pc.setRemoteDescription(msg.sdp);
+      for (const cand of entry.pendingIce) {
+        await entry.pc.addIceCandidate(cand).catch(() => {});
+      }
+      entry.pendingIce = [];
+    } catch {
+      this._closeRtcPeer(peerId);
+    }
+  }
+
+  async _handleRtcIce(peerId, msg) {
+    const entry = this.rtcPeers.get(peerId);
+    if (!entry || (msg.connId && entry.connId !== msg.connId) || !msg.candidate) return;
+    if (entry.pc.remoteDescription) {
+      await entry.pc.addIceCandidate(msg.candidate).catch(() => {});
+    } else {
+      entry.pendingIce.push(msg.candidate);
+    }
+  }
+
+  _publishDirectViaMqtt(targetPeerId, msg) {
+    if (!this.mqtt || !this.mqtt.connected || !this.topicPrefix || !targetPeerId) return;
+    const envelope = { ...msg, from: this.selfId };
+    this.mqtt.publish(`${this.topicPrefix}/d/${targetPeerId}`, JSON.stringify(envelope), false);
   }
 
   _stopPresenceRefresh() {

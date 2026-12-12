@@ -466,10 +466,19 @@ function applyRemoteSyncState(remote) {
   if (beatsChanged) renderBeatsCount();
   if (patternChanged) renderPattern();
   if (songChanged) renderSongBar();
+  return bpmChanged || beatsChanged;
 }
 
 const bandSync = new BandSyncClient({
   getLocalStateSnapshot: getCurrentSyncStateSnapshot,
+  getLiveTransportAnchor: () => {
+    if (!engine.isPlaying) return null;
+    const anchor = engine.getNextBeatAnchor();
+    return {
+      anchorMasterMs: anchor.perfMs - bandSync.latencyOffsetMs,
+      anchorBeat: anchor.absoluteBeat,
+    };
+  },
   onStatusChange: (snap) => {
     engine.setRoomKeepAlive(snap.status === 'connected' && !snap.isLeader);
     renderSyncUI(snap);
@@ -485,10 +494,10 @@ const bandSync = new BandSyncClient({
     renderSyncUI(bandSync.getSnapshot());
   },
   onPhaseSync: ({ localPerfMs, anchorBeat, state: remoteState }) => {
-    if (remoteState) applyRemoteSyncState(remoteState);
+    const timingChanged = remoteState ? applyRemoteSyncState(remoteState) : false;
     syncEngineWithState();
     const targetAudioTime = engine.perfToAudioTime(localPerfMs);
-    if (!engine.isPlaying) {
+    if (!engine.isPlaying || timingChanged) {
       engine.startAt(targetAudioTime, anchorBeat || 0, anchorBeat || 0);
       requestWakeLock();
       renderPlayState();
@@ -860,6 +869,28 @@ function setBeatsPerBar(next, customAccents = null) {
   broadcastStateIfLeader(true);
 }
 
+async function startFromBeatOne() {
+  syncEngineWithState();
+  engine.unlockAudio();
+  isStartingPlay = true;
+  try {
+    // Ensure AudioContext clock is actually running before computing synced start timestamp
+    await engine.ensureRunning(260);
+    if (bandSync.isLeader) {
+      const leadMs = bandSync.peers.size > 0 ? (bandSync.isP2pActive ? 280 : 600) : 45;
+      const localPerfStart = bandSync.broadcastStart(getCurrentSyncStateSnapshot(), leadMs);
+      const targetAudioTime = engine.perfToAudioTime(localPerfStart);
+      engine.startAt(targetAudioTime, 0, 0);
+    } else {
+      engine.start();
+    }
+    requestWakeLock();
+  } finally {
+    isStartingPlay = false;
+  }
+  renderPlayState();
+}
+
 async function togglePlay() {
   if (isFollowerLocked()) {
     // Synchronously unlock Web Audio on iOS/Android inside the tap gesture
@@ -895,25 +926,7 @@ async function togglePlay() {
     return;
   }
 
-  syncEngineWithState();
-  engine.unlockAudio();
-  isStartingPlay = true;
-  try {
-    // Ensure AudioContext clock is actually running before computing synced start timestamp
-    await engine.ensureRunning(260);
-    if (bandSync.isLeader) {
-      const leadMs = bandSync.peers.size > 0 ? 600 : 45;
-      const localPerfStart = bandSync.broadcastStart(getCurrentSyncStateSnapshot(), leadMs);
-      const targetAudioTime = engine.perfToAudioTime(localPerfStart);
-      engine.startAt(targetAudioTime, 0, 0);
-    } else {
-      engine.start();
-    }
-    requestWakeLock();
-  } finally {
-    isStartingPlay = false;
-  }
-  renderPlayState();
+  await startFromBeatOne();
 }
 
 async function restartFromBeatOne(pulseEl = null) {
@@ -929,24 +942,7 @@ async function restartFromBeatOne(pulseEl = null) {
     engine.stop();
   }
 
-  syncEngineWithState();
-  engine.unlockAudio();
-  isStartingPlay = true;
-  try {
-    await engine.ensureRunning(260);
-    if (bandSync.isLeader) {
-      const leadMs = bandSync.peers.size > 0 ? 600 : 45;
-      const localPerfStart = bandSync.broadcastStart(getCurrentSyncStateSnapshot(), leadMs);
-      const targetAudioTime = engine.perfToAudioTime(localPerfStart);
-      engine.startAt(targetAudioTime, 0, 0);
-    } else {
-      engine.start();
-    }
-    requestWakeLock();
-  } finally {
-    isStartingPlay = false;
-  }
-  renderPlayState();
+  await startFromBeatOne();
 }
 
 // ============================================================================
@@ -1508,7 +1504,8 @@ function renderSyncUI(snap) {
     );
 
     if (snap.isLeader) {
-      syncStatusBadge.textContent = `LEADER · ${snap.roomCode} (${snap.peerCount + 1})`;
+      const modeTag = snap.peerCount > 0 ? (snap.transportMode === 'p2p' ? ' · P2P' : ' · RELAY') : '';
+      syncStatusBadge.textContent = `LEADER · ${snap.roomCode} (${snap.peerCount + 1})${modeTag}`;
     } else if (snap.isSearchingRoom) {
       syncStatusBadge.textContent = `JOINING ${snap.roomCode}...`;
     } else if (!snap.hasActiveLeader) {
@@ -1518,9 +1515,10 @@ function renderSyncUI(snap) {
     } else if (!snap.hasClockSync) {
       syncStatusBadge.textContent = 'CALIBRATING...';
     } else {
+      const modeLabel = snap.transportMode === 'p2p' ? 'P2P' : 'RELAY';
       const jitterText =
         snap.jitterMs !== null ? ` ±${Math.max(1, snap.jitterMs)}ms` : '';
-      syncStatusBadge.textContent = `FOLLOWING${jitterText}`;
+      syncStatusBadge.textContent = `${modeLabel}${jitterText}`;
     }
   } else {
     syncStatusBadge.hidden = true;
@@ -1560,13 +1558,17 @@ function renderSyncUI(snap) {
     }
 
     syncRttLabel.textContent = snap.isLeader
-      ? `${snap.peerCount + 1} in room · ${snap.brokerLabel || 'Cloud'}`
+      ? `${snap.peerCount + 1} in room · ${
+          snap.transportMode === 'p2p' ? 'P2P Direct' : snap.brokerLabel || 'Cloud Relay'
+        }`
       : snap.isSearchingRoom
       ? 'Finding bandmates...'
       : !engine.isAudioRunning()
       ? 'Tap main bar to arm audio'
       : snap.hasClockSync && snap.rttMs !== null
-      ? `Synced · ${snap.rttMs}ms relay${snap.jitterMs !== null ? ` (±${Math.max(1, snap.jitterMs)}ms)` : ''}`
+      ? `${snap.transportMode === 'p2p' ? 'P2P Direct' : 'Cloud Relay'} · ${snap.rttMs}ms${
+          snap.jitterMs !== null ? ` (±${Math.max(1, snap.jitterMs)}ms)` : ''
+        }`
       : 'Calibrating clock...';
 
     // Peer List (include self at top)

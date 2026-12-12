@@ -210,6 +210,7 @@ export class MetronomeEngine {
     this.silentAudioEl = null;
     this.silentAudioUrl = null;
     this.keepAliveInRoom = false;
+    this._smoothedOutputLatencySec = null;
   }
 
   ensureAudioContext() {
@@ -217,6 +218,9 @@ export class MetronomeEngine {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.audioCtx = new AudioCtx({ latencyHint: 'interactive' });
       this.audioCtx.addEventListener('statechange', () => {
+        if (this.audioCtx && this.audioCtx.state !== 'running') {
+          this._smoothedOutputLatencySec = null;
+        }
         this.onAudioStateChange(this.audioCtx ? this.audioCtx.state : 'closed');
       });
 
@@ -278,9 +282,22 @@ export class MetronomeEngine {
           ts.contextTime <= ctxNow + 0.05 &&
           ctxNow - ts.contextTime < 0.5
         ) {
+          const sampleLatency = Math.max(
+            0,
+            Math.min(0.35, ctxNow - ts.contextTime + (ts.performanceTime - perfNow) / 1000)
+          );
+          if (
+            this._smoothedOutputLatencySec === null ||
+            Math.abs(sampleLatency - this._smoothedOutputLatencySec) > 0.08
+          ) {
+            this._smoothedOutputLatencySec = sampleLatency;
+          } else {
+            this._smoothedOutputLatencySec =
+              this._smoothedOutputLatencySec * 0.8 + sampleLatency * 0.2;
+          }
           return {
-            audioTime: ts.contextTime,
-            perfTime: ts.performanceTime,
+            audioTime: ctxNow - this._smoothedOutputLatencySec,
+            perfTime: perfNow,
           };
         }
       } catch {
@@ -289,9 +306,11 @@ export class MetronomeEngine {
     }
 
     const rawLatency = (ctx.baseLatency || 0) + (ctx.outputLatency || 0);
-    const latencySec = Number.isFinite(rawLatency)
+    const fallbackLatency = Number.isFinite(rawLatency)
       ? Math.max(0, Math.min(0.25, rawLatency))
       : 0;
+    const latencySec =
+      this._smoothedOutputLatencySec !== null ? this._smoothedOutputLatencySec : fallbackLatency;
     return {
       audioTime: ctxNow - latencySec,
       perfTime: perfNow,
@@ -514,7 +533,7 @@ export class MetronomeEngine {
     const errSec = expectedTime - this.nextBeatTime;
     const wrongBeat = this.currentBeat !== expectedBeatInBar;
 
-    if (wrongBeat || Math.abs(errSec) > 0.035) {
+    if (wrongBeat || Math.abs(errSec) > 0.045) {
       const minSafeTime = Math.max(now + 0.035, this.lastScheduledBeatTime + beatDur * 0.45);
       const kFuture = Math.ceil((minSafeTime - anchorAudioTime) / beatDur);
       const snappedTime = anchorAudioTime + kFuture * beatDur;
@@ -527,9 +546,10 @@ export class MetronomeEngine {
       return Math.round(errSec * 1000);
     }
 
-    if (Math.abs(errSec) > 0.002) {
-      const maxStep = Math.min(0.012, beatDur * 0.05);
-      const correction = Math.max(-maxStep, Math.min(maxStep, errSec * 0.5));
+    // 8ms deadband prevents chasing harmless network/timer jitter
+    if (Math.abs(errSec) > 0.008) {
+      const maxStep = Math.min(0.01, beatDur * 0.04);
+      const correction = Math.max(-maxStep, Math.min(maxStep, errSec * 0.35));
       const adjusted = this.nextBeatTime + correction;
       if (adjusted > now + 0.015) {
         this.nextBeatTime = adjusted;

@@ -770,36 +770,43 @@
         </section>
 
         <!-- Collapsible Advanced, Manual Calibration & Diagnostics -->
-        <details class="secondary-cal-details" id="secondaryCalDetails">
-          <summary class="secondary-cal-summary">Advanced &amp; Manual Calibration</summary>
-          <div class="secondary-cal-body">
+        <div class="secondary-cal-details" id="secondaryCalDetails">
+          <button
+            class="secondary-cal-summary"
+            id="secondaryCalToggleBtn"
+            type="button"
+            aria-expanded="false"
+            aria-controls="secondaryCalBody"
+          >
+            Advanced &amp; Manual Calibration
+          </button>
+          <div class="secondary-cal-body" id="secondaryCalBody" hidden>
             <!-- Tap-to-Beat Manual Calibration (for solo BT use) -->
             <div class="auto-cal-card" id="tapCalCard">
-              <div class="tap-cal-legend" aria-hidden="true">
-                <span class="tap-cal-tag is-ready">2 READY</span>
-                <span class="tap-cal-tag is-tap">6 TAP · LOOP</span>
+              <div class="tap-cal-head">
+                <span class="sheet-label">TAP-TO-BEAT (MANUAL / SOLO)</span>
+                <span class="tap-cal-live-est" id="tapCalLiveEst" hidden>—</span>
               </div>
-              <div class="tap-cal-step-wrap" id="tapCalStepWrap" aria-label="Calibration 8-Beat Visual Cue (2 Ready + 6 Tap)">
-                <div class="step-meter" id="tapCalStepMeter" role="presentation"></div>
-              </div>
+              <p class="sync-note" id="tapCalResult">
+                Listen to the clicks (ignore screen flashes) and tap 6 times in time with the sound you hear.
+              </p>
               <button class="secondary-pill-btn secondary-pill-btn--full" id="tapCalBtn" type="button">
-                Tap-to-Beat Calibrate (Manual)
+                Start Tap Calibration
               </button>
               <div class="tap-cal-panel" id="tapCalPanel" hidden>
                 <p class="sync-note tap-cal-status" id="tapCalStatus">
-                  2 Ready beats, then tap on beats 1–6 (loops automatically).
+                  Count-in 1/4 — listen to the beat...
                 </p>
-                <div class="tap-cal-dots" id="tapCalDots" aria-hidden="true"></div>
-                <button class="tap-cal-pad" id="tapCalPad" type="button">
-                  TAP ON BEAT
+                <div class="tap-cal-progress-row">
+                  <div class="tap-cal-dots" id="tapCalDots" aria-hidden="true"></div>
+                </div>
+                <button class="tap-cal-pad is-countin" id="tapCalPad" type="button">
+                  LISTEN...
                 </button>
                 <button class="secondary-pill-btn secondary-pill-btn--full" id="tapCalCancelBtn" type="button">
                   Cancel
                 </button>
               </div>
-              <p class="sync-note" id="tapCalResult">
-                Useful when practicing solo without a Band Leader (2 ready + 6 tap loop).
-              </p>
             </div>
 
             <!-- Ear-Match Loop -->
@@ -860,7 +867,7 @@
               </div>
             </div>
           </div>
-        </details>
+        </div>
       </div>
     </div>
   </div>

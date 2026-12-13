@@ -485,6 +485,8 @@ const syncStepSetlist = document.getElementById('syncStepSetlist');
 const syncOpenSetlistBtn = document.getElementById('syncOpenSetlistBtn');
 const syncGoStageBtn = document.getElementById('syncGoStageBtn');
 const secondaryCalDetails = document.getElementById('secondaryCalDetails');
+const secondaryCalToggleBtn = document.getElementById('secondaryCalToggleBtn');
+const secondaryCalBody = document.getElementById('secondaryCalBody');
 const syncQualityCard = document.getElementById('syncQualityCard');
 const syncNameInput = document.getElementById('syncNameInput');
 const syncDisconnectedPanel = document.getElementById('syncDisconnectedPanel');
@@ -527,11 +529,11 @@ const syncOffsetSlider = document.getElementById('syncOffsetSlider');
 const syncOffsetValue = document.getElementById('syncOffsetValue');
 const resetOffsetBtn = document.getElementById('resetOffsetBtn');
 const offsetNudgeButtons = document.querySelectorAll('#offsetNudgeRow [data-offset-delta]');
-const tapCalStepMeterEl = document.getElementById('tapCalStepMeter');
 const tapCalBtn = document.getElementById('tapCalBtn');
 const tapCalPanel = document.getElementById('tapCalPanel');
 const tapCalStatus = document.getElementById('tapCalStatus');
 const tapCalDots = document.getElementById('tapCalDots');
+const tapCalLiveEst = document.getElementById('tapCalLiveEst');
 const tapCalPad = document.getElementById('tapCalPad');
 const tapCalCancelBtn = document.getElementById('tapCalCancelBtn');
 const tapCalResult = document.getElementById('tapCalResult');
@@ -573,7 +575,8 @@ const tapCalState = {
   active: false,
   timerId: null,
   rafId: null,
-  lastVisualStep: -1,
+  lastCountInBeat: -1,
+  countInDone: false,
   startPerfMs: 0,
   scheduledCount: 0,
   beatPerfTimes: [],
@@ -589,7 +592,6 @@ let customHsv = rgbToHsv(initRgb.r, initRgb.g, initRgb.b);
 let beatBarEls = [];
 let stepCellEls = [];
 let stageStepCellEls = [];
-let tapCalStepCellEls = [];
 let isQrVisible = false;
 let lastQrRoomCode = '';
 let stageBeatBarEls = [];
@@ -762,19 +764,15 @@ function handleBeatVisual({ beatIndex, isMainBeat, accentLevel, bpm }) {
   }
 }
 
-function clearStepMeterCells({ includeCal = true } = {}) {
+function clearStepMeterCells() {
   stepCellEls.forEach((el) => el.classList.remove('is-current', 'is-passed'));
   stageStepCellEls.forEach((el) => el.classList.remove('is-current', 'is-passed'));
-  if (includeCal) {
-    tapCalStepCellEls.forEach((el) => el.classList.remove('is-current', 'is-passed'));
-  }
 }
 
 function handleStepVisual({ totalSteps, globalStep }) {
   const needsRebuild =
-    (state.showStepMeter &&
-      (stepCellEls.length !== totalSteps || stageStepCellEls.length !== totalSteps)) ||
-    (!tapCalState.active && tapCalStepMeterEl && tapCalStepCellEls.length !== totalSteps);
+    state.showStepMeter &&
+    (stepCellEls.length !== totalSteps || stageStepCellEls.length !== totalSteps);
   if (needsRebuild) {
     renderStepMeter();
   }
@@ -786,12 +784,6 @@ function handleStepVisual({ totalSteps, globalStep }) {
     for (let i = 0; i < stageStepCellEls.length; i++) {
       stageStepCellEls[i].classList.toggle('is-current', i === globalStep);
       stageStepCellEls[i].classList.toggle('is-passed', i < globalStep);
-    }
-  }
-  if (!tapCalState.active) {
-    for (let i = 0; i < tapCalStepCellEls.length; i++) {
-      tapCalStepCellEls[i].classList.toggle('is-current', i === globalStep);
-      tapCalStepCellEls[i].classList.toggle('is-passed', i < globalStep);
     }
   }
 }
@@ -1360,22 +1352,6 @@ function buildStepMeterInto(
   return cells;
 }
 
-function renderTapCalStepMeter() {
-  tapCalStepCellEls = buildStepMeterInto(
-    tapCalStepMeterEl,
-    2,
-    new Set([0]),
-    TAP_CAL_CYCLE_BEATS,
-    [1, 1, 3, 1, 1, 1, 1, 1]
-  );
-  if (tapCalStepMeterEl) {
-    const groups = tapCalStepMeterEl.querySelectorAll('.step-beat-group');
-    groups.forEach((group, idx) => {
-      group.classList.toggle('is-ready-beat', idx < TAP_CAL_READY_BEATS);
-    });
-  }
-}
-
 function renderStepMeter() {
   const subPerBeat = getPatternGridSubdivisions(state.patternId, state.beatsPerBar);
   const pat = RHYTHM_PATTERNS[state.patternId] || RHYTHM_PATTERNS.quarter;
@@ -1389,7 +1365,6 @@ function renderStepMeter() {
 
   stepCellEls = buildStepMeterInto(stepMeterEl, subPerBeat, hitSubs);
   stageStepCellEls = buildStepMeterInto(stageStepMeterEl, subPerBeat, hitSubs);
-  renderTapCalStepMeter();
 }
 
 function renderStepMeterVisibility() {
@@ -2812,9 +2787,6 @@ function renderSyncUI(snap) {
   openSyncBtn.classList.toggle('is-sync-warning', isWarning);
 
   // Primary Band Sync Quick Bar title + subtitle
-  if (syncQualityCard) syncQualityCard.hidden = !connected;
-  if (syncStepSetlist) syncStepSetlist.hidden = !(connected && snap.isLeader);
-
   if (connected) {
     if (snap.isLeader) {
       syncNavLabel.textContent = `LEADER · ${snap.roomCode}`;
@@ -2860,9 +2832,6 @@ function renderSyncUI(snap) {
     syncCalPillLabel.textContent = `${shortName ? `${shortName.trim()} ` : ''}${sign}${snap.latencyOffsetMs}ms`;
     openSyncCalBtn.classList.toggle('has-offset', snap.latencyOffsetMs !== 0 || activeProf?.id !== 'speaker');
   }
-
-  if (syncQualityCard) syncQualityCard.hidden = !connected;
-  if (syncStepSetlist) syncStepSetlist.hidden = !(connected && snap.isLeader);
 
   if (connected) {
     syncStatusBadge.hidden = false;
@@ -3110,10 +3079,7 @@ function renderSyncUI(snap) {
 
   if (earMatchCard && earMatchBtn) {
     earMatchCard.hidden = !connected;
-    if (syncQualityCard) syncQualityCard.hidden = !connected;
-  if (syncStepSetlist) syncStepSetlist.hidden = !(connected && snap.isLeader);
-
-  if (connected) {
+    if (connected) {
       earMatchBtn.hidden = !snap.isLeader;
       earMatchBtn.disabled = engine.isPlaying || tapCalState.active || isCalibrating;
       if (earMatchStatus) {
@@ -3785,12 +3751,11 @@ resyncNowBtn.addEventListener('click', () => {
   showToast('Re-syncing clock & phase...');
 });
 
-const TAP_CAL_INTERVAL_MS = 750; // 80 BPM: ±360ms window safely accommodates Bluetooth latency
-const TAP_CAL_READY_BEATS = 2;
+const TAP_CAL_INTERVAL_MS = 800; // 75 BPM: comfortable pulse & wide window for Bluetooth latency
+const TAP_CAL_COUNTIN_BEATS = 4; // 1 bar 4/4 count-in before tapping begins
 const TAP_CAL_TARGET_TAPS = 6;
-const TAP_CAL_CYCLE_BEATS = TAP_CAL_READY_BEATS + TAP_CAL_TARGET_TAPS; // 8 beats per loop (2 ready + 6 tap)
-const TAP_CAL_MAX_CYCLES = 4;
-const TAP_CAL_MAX_BEATS = TAP_CAL_CYCLE_BEATS * TAP_CAL_MAX_CYCLES;
+const TAP_CAL_MAX_TAP_BEATS = 24;
+const TAP_CAL_MAX_BEATS = TAP_CAL_COUNTIN_BEATS + TAP_CAL_MAX_TAP_BEATS;
 
 function renderOffsetProfilesUI(snap) {
   if (!offsetProfileGroup) return;
@@ -3958,17 +3923,25 @@ function stopTapCalibration({ cancelled = false } = {}) {
     tapCalState.rafId = null;
   }
   tapCalState.active = false;
-  tapCalState.lastVisualStep = -1;
+  tapCalState.lastCountInBeat = -1;
+  tapCalState.countInDone = false;
   tapCalState.matchedBeatIndices.clear();
-  tapCalStepCellEls.forEach((el) => el.classList.remove('is-current', 'is-passed'));
-  renderStepMeter();
   if (tapCalPanel) tapCalPanel.hidden = true;
+  if (tapCalLiveEst) {
+    tapCalLiveEst.hidden = true;
+    tapCalLiveEst.textContent = '—';
+  }
+  if (tapCalPad) {
+    tapCalPad.classList.add('is-countin');
+    tapCalPad.classList.remove('is-pressed');
+    tapCalPad.textContent = 'LISTEN...';
+  }
   if (tapCalBtn) {
     tapCalBtn.hidden = false;
     tapCalBtn.disabled = isCalibrating;
   }
   if (cancelled && tapCalStatus) {
-    tapCalStatus.textContent = '2 Ready beats, then tap on beats 1–6 (loops automatically).';
+    tapCalStatus.textContent = 'Count-in 1/4 — listen to the beat...';
   }
 }
 
@@ -4007,9 +3980,10 @@ async function startTapCalibration() {
   engine.unlockAudio();
   await engine.ensureRunning(150);
 
-  const startPerfMs = performance.now() + 280;
+  const startPerfMs = performance.now() + 450;
   tapCalState.active = true;
-  tapCalState.lastVisualStep = -1;
+  tapCalState.lastCountInBeat = -1;
+  tapCalState.countInDone = false;
   tapCalState.startPerfMs = startPerfMs;
   tapCalState.scheduledCount = 0;
   tapCalState.beatPerfTimes = Array.from(
@@ -4019,46 +3993,59 @@ async function startTapCalibration() {
   tapCalState.tapErrorsMs = [];
   tapCalState.matchedBeatIndices = new Set();
 
-  renderTapCalStepMeter();
   renderTapCalDots(0);
+  if (tapCalLiveEst) {
+    tapCalLiveEst.hidden = true;
+    tapCalLiveEst.textContent = '—';
+  }
   if (tapCalBtn) tapCalBtn.hidden = true;
   if (tapCalPanel) tapCalPanel.hidden = false;
-  if (tapCalStatus) {
-    tapCalStatus.textContent = 'Ready (1/2)... Listen, then tap on beats 1–6';
+  if (tapCalPad) {
+    tapCalPad.classList.add('is-countin');
+    tapCalPad.textContent = 'LISTEN (4)';
   }
-  if (tapCalCard || tapCalPanel) {
+  if (tapCalStatus) {
+    tapCalStatus.textContent = 'Count-in 1/4 — listen to the beat...';
+  }
+  if (tapCalPanel || tapCalCard) {
     requestAnimationFrame(() => {
-      (tapCalCard || tapCalPanel).scrollIntoView({ behavior: 'smooth', block: 'center' });
+      (tapCalPanel || tapCalCard).scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
   }
 
-  const totalCycleSteps = TAP_CAL_CYCLE_BEATS * 2;
-  const updateTapCalVisual = () => {
-    if (!tapCalState.active) return;
-    const now = performance.now();
-    const elapsedMs = now - tapCalState.startPerfMs;
+  const countInDurationMs = TAP_CAL_COUNTIN_BEATS * TAP_CAL_INTERVAL_MS;
+  const updateTapCalCountIn = () => {
+    if (!tapCalState.active || tapCalState.countInDone) return;
+    const elapsedMs = performance.now() - tapCalState.startPerfMs;
+    if (elapsedMs >= countInDurationMs) {
+      tapCalState.countInDone = true;
+      tapCalState.rafId = null;
+      if (tapCalPad) {
+        tapCalPad.classList.remove('is-countin');
+        tapCalPad.textContent = 'TAP WITH SOUND';
+      }
+      if (tapCalStatus) {
+        tapCalStatus.textContent = `Tap in time with the sound (${tapCalState.tapErrorsMs.length}/${TAP_CAL_TARGET_TAPS})`;
+      }
+      return;
+    }
     if (elapsedMs >= 0) {
-      const subStep = Math.floor((elapsedMs / TAP_CAL_INTERVAL_MS) * 2);
-      const globalStep = subStep % totalCycleSteps;
-      if (globalStep !== tapCalState.lastVisualStep) {
-        tapCalState.lastVisualStep = globalStep;
-        for (let i = 0; i < tapCalStepCellEls.length; i++) {
-          tapCalStepCellEls[i].classList.toggle('is-current', i === globalStep);
-          tapCalStepCellEls[i].classList.toggle('is-passed', i < globalStep);
-        }
-        const cycleBeat = Math.floor(globalStep / 2);
+      const beatIdx = Math.min(
+        TAP_CAL_COUNTIN_BEATS - 1,
+        Math.floor(elapsedMs / TAP_CAL_INTERVAL_MS)
+      );
+      if (beatIdx !== tapCalState.lastCountInBeat) {
+        tapCalState.lastCountInBeat = beatIdx;
+        const remaining = TAP_CAL_COUNTIN_BEATS - beatIdx;
+        if (tapCalPad) tapCalPad.textContent = `LISTEN (${remaining})`;
         if (tapCalStatus) {
-          if (cycleBeat < TAP_CAL_READY_BEATS) {
-            tapCalStatus.textContent = `Ready (${cycleBeat + 1}/${TAP_CAL_READY_BEATS})... Get ready to tap (${tapCalState.tapErrorsMs.length}/${TAP_CAL_TARGET_TAPS})`;
-          } else {
-            tapCalStatus.textContent = `Tap beats 1–6 (${tapCalState.tapErrorsMs.length}/${TAP_CAL_TARGET_TAPS})`;
-          }
+          tapCalStatus.textContent = `Count-in ${beatIdx + 1}/${TAP_CAL_COUNTIN_BEATS} — listen to the beat...`;
         }
       }
     }
-    tapCalState.rafId = requestAnimationFrame(updateTapCalVisual);
+    tapCalState.rafId = requestAnimationFrame(updateTapCalCountIn);
   };
-  tapCalState.rafId = requestAnimationFrame(updateTapCalVisual);
+  tapCalState.rafId = requestAnimationFrame(updateTapCalCountIn);
 
   const scheduleDueBeats = () => {
     if (!tapCalState.active) return;
@@ -4069,17 +4056,16 @@ async function startTapCalibration() {
       tapCalState.beatPerfTimes[tapCalState.scheduledCount] <= now + 180
     ) {
       const idx = tapCalState.scheduledCount;
-      const cycleBeat = idx % TAP_CAL_CYCLE_BEATS;
-      const isStrongTapOne = cycleBeat === TAP_CAL_READY_BEATS;
-      engine.scheduleCalibrationBeat(tapCalState.beatPerfTimes[idx], isStrongTapOne);
+      const isAccent = idx % 4 === 0;
+      engine.scheduleCalibrationBeat(tapCalState.beatPerfTimes[idx], isAccent);
       tapCalState.scheduledCount += 1;
     }
 
     const lastBeatMs = tapCalState.beatPerfTimes[TAP_CAL_MAX_BEATS - 1];
-    if (now > lastBeatMs + 420) {
+    if (now > lastBeatMs + 480) {
       stopTapCalibration({ cancelled: true });
       if (tapCalResult) {
-        tapCalResult.textContent = 'Not enough taps recorded — try tapping steadily on beats 1–6.';
+        tapCalResult.textContent = 'Timed out before 6 taps — tap Start and follow the steady beat.';
       }
       showToast('Calibration timed out — try again');
     }
@@ -4089,38 +4075,30 @@ async function startTapCalibration() {
   tapCalState.timerId = setInterval(scheduleDueBeats, 60);
 }
 
-function handleTapCalPadDown(e) {
-  e.preventDefault();
-  const tapPerfMs = performance.now();
-  if (tapCalPad) tapCalPad.classList.add('is-pressed');
+function recordTapCalTap(tapPerfMs) {
   if (!tapCalState.active) return;
 
-  const matchWindowMs = TAP_CAL_INTERVAL_MS * 0.48;
-  let bestIdx = -1;
-  let bestAbsErr = Infinity;
-  let bestDiff = 0;
-
-  for (let i = 0; i < TAP_CAL_MAX_BEATS; i++) {
-    const diff = tapPerfMs - tapCalState.beatPerfTimes[i];
-    const absErr = Math.abs(diff);
-    if (absErr <= matchWindowMs && absErr < bestAbsErr) {
-      bestAbsErr = absErr;
-      bestIdx = i;
-      bestDiff = diff;
-    }
-  }
-
-  if (bestIdx === -1) return;
-
-  const cycleBeat = bestIdx % TAP_CAL_CYCLE_BEATS;
-  if (cycleBeat < TAP_CAL_READY_BEATS) {
+  const firstTapBeatMs = tapCalState.beatPerfTimes[TAP_CAL_COUNTIN_BEATS];
+  if (tapPerfMs < firstTapBeatMs - 160) {
     if (tapCalStatus) {
-      tapCalStatus.textContent = `Ready beat — wait and tap on beats 1–6 (${tapCalState.tapErrorsMs.length}/${TAP_CAL_TARGET_TAPS})`;
+      tapCalStatus.textContent = 'Count-in — start tapping after beat 4';
     }
     return;
   }
 
-  if (tapCalState.matchedBeatIndices.has(bestIdx)) {
+  // Asymmetric window [-160ms, +620ms] at 800ms interval prevents wraparound even on heavy Bluetooth latency
+  let bestIdx = -1;
+  let bestDiff = 0;
+  for (let i = TAP_CAL_COUNTIN_BEATS; i < TAP_CAL_MAX_BEATS; i++) {
+    const diff = tapPerfMs - tapCalState.beatPerfTimes[i];
+    if (diff >= -160 && diff <= 620) {
+      bestIdx = i;
+      bestDiff = diff;
+      break;
+    }
+  }
+
+  if (bestIdx === -1 || tapCalState.matchedBeatIndices.has(bestIdx)) {
     return;
   }
 
@@ -4129,8 +4107,15 @@ function handleTapCalPadDown(e) {
   const count = tapCalState.tapErrorsMs.length;
   renderTapCalDots(count);
 
+  if (count >= 2 && tapCalLiveEst) {
+    const { median } = computeFilteredMedianAndSpread(tapCalState.tapErrorsMs);
+    const est = Math.max(-450, Math.min(450, Math.round(-median)));
+    tapCalLiveEst.hidden = false;
+    tapCalLiveEst.textContent = `~ ${est > 0 ? '+' : ''}${est} ms`;
+  }
+
   if (tapCalStatus) {
-    tapCalStatus.textContent = `Tap beats 1–6 (${count}/${TAP_CAL_TARGET_TAPS})`;
+    tapCalStatus.textContent = `Tap in time with the sound (${count}/${TAP_CAL_TARGET_TAPS})`;
   }
 
   if (count >= TAP_CAL_TARGET_TAPS) {
@@ -4149,6 +4134,27 @@ function handleTapCalPadDown(e) {
     }
     showToast(`Calibrated "${activeName}": ${sign}${finalOffset} ms`);
   }
+}
+
+function handleTapCalPadDown(e) {
+  e.preventDefault();
+  const tapPerfMs = performance.now();
+  if (tapCalPad) tapCalPad.classList.add('is-pressed');
+  recordTapCalTap(tapPerfMs);
+}
+
+if (secondaryCalToggleBtn && secondaryCalDetails && secondaryCalBody) {
+  secondaryCalToggleBtn.addEventListener('click', () => {
+    const nextOpen = secondaryCalBody.hidden;
+    secondaryCalDetails.classList.toggle('is-open', nextOpen);
+    secondaryCalBody.hidden = !nextOpen;
+    secondaryCalToggleBtn.setAttribute('aria-expanded', String(nextOpen));
+    if (nextOpen) {
+      requestAnimationFrame(() => {
+        secondaryCalDetails.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    }
+  });
 }
 
 if (tapCalBtn) {
@@ -4618,7 +4624,14 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'Space') {
     e.preventDefault();
     if (tapCalState.active) {
-      stopTapCalibration({ cancelled: true });
+      if (!e.repeat) {
+        const tapPerfMs = performance.now();
+        if (tapCalPad) {
+          tapCalPad.classList.add('is-pressed');
+          setTimeout(() => tapCalPad.classList.remove('is-pressed'), 90);
+        }
+        recordTapCalTap(tapPerfMs);
+      }
       return;
     }
     togglePlay();

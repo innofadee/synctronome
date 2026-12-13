@@ -1383,6 +1383,13 @@ button:active:not(:disabled) {
   flex-shrink: 0;
 }
 
+.sheet-body::after {
+  content: '';
+  display: block;
+  height: max(12px, env(safe-area-inset-bottom));
+  flex-shrink: 0;
+}
+
 /* Band Sync Single-Page Rundown */
 .sync-rundown-section {
   display: flex;
@@ -2367,20 +2374,29 @@ button:active:not(:disabled) {
   border: 1px solid var(--border);
 }
 
-.tap-cal-step-wrap {
-  padding: 2px 0 4px;
+.tap-cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.tap-cal-step-wrap .step-cell {
-  height: 14px;
+.tap-cal-live-est {
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-bright);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(var(--flash-rgb), 0.4);
 }
 
-.tap-cal-step-wrap .step-cell:not(.is-pattern-hit):not(.is-passed):not(.is-current) {
-  background: var(--bg);
-}
-
-.tap-cal-step-wrap .step-cell.is-beat-head {
-  height: 18px;
+.tap-cal-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
 }
 
 .profile-chip-list {
@@ -2471,7 +2487,7 @@ button:active:not(:disabled) {
 
 .tap-cal-pad {
   width: 100%;
-  min-height: 92px;
+  min-height: 96px;
   border-radius: var(--radius-md);
   background: var(--accent-soft);
   border: 2px solid var(--accent);
@@ -2482,7 +2498,13 @@ button:active:not(:disabled) {
   touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
-  transition: transform 0.06s ease, background 0.08s ease;
+  transition: transform 0.06s ease, background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.tap-cal-pad.is-countin {
+  background: var(--surface-elevated);
+  border-color: var(--border-strong);
+  color: var(--text-muted);
 }
 
 .tap-cal-pad:active,
@@ -2490,6 +2512,12 @@ button:active:not(:disabled) {
   transform: scale(0.98);
   background: var(--accent);
   color: var(--accent-contrast);
+}
+
+.tap-cal-pad.is-countin:active,
+.tap-cal-pad.is-countin.is-pressed {
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
 .tap-cal-pad:disabled {
@@ -3661,66 +3689,30 @@ button:active:not(:disabled) {
   font-variant-numeric: tabular-nums;
 }
 
-.tap-cal-legend {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-}
-
-.tap-cal-tag {
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  padding: 2px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  color: var(--text-muted);
-  background: var(--surface);
-}
-
-.tap-cal-tag.is-tap {
-  color: var(--accent-bright);
-  border-color: rgba(var(--flash-rgb), 0.45);
-  background: rgba(var(--flash-rgb), 0.14);
-}
-
-.tap-cal-step-wrap .step-beat-group.is-ready-beat {
-  opacity: 0.58;
-}
-
-.tap-cal-step-wrap .step-beat-group.is-ready-beat .step-cell.is-current {
-  background: var(--text-muted);
-  border-color: var(--text);
-  box-shadow: none;
-}
-
 .secondary-cal-details {
   flex-shrink: 0;
   margin-top: 4px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--surface-elevated);
-  overflow: hidden;
 }
 
 .secondary-cal-summary {
-  min-height: 44px;
+  width: 100%;
+  min-height: 46px;
   padding: 12px 14px;
+  background: transparent;
+  border: none;
+  text-align: left;
   font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--text-muted);
   cursor: pointer;
-  list-style: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-}
-
-.secondary-cal-summary::-webkit-details-marker {
-  display: none;
 }
 
 .secondary-cal-summary::after {
@@ -3729,7 +3721,11 @@ button:active:not(:disabled) {
   transition: transform 0.15s ease;
 }
 
-.secondary-cal-details[open] .secondary-cal-summary::after {
+.secondary-cal-details.is-open .secondary-cal-summary {
+  color: var(--text);
+}
+
+.secondary-cal-details.is-open .secondary-cal-summary::after {
   transform: rotate(180deg);
 }
 
@@ -3738,6 +3734,13 @@ button:active:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.secondary-cal-body .auto-cal-card,
+.secondary-cal-body .hw-latency-row,
+.secondary-cal-body .sync-quality-card {
+  background: var(--surface);
+  margin-top: 0;
 }
 
 .stage-tempo-marking.is-ramping {

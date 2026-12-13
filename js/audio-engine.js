@@ -593,6 +593,13 @@ export class MetronomeEngine {
     this._triggerSound('strong', 1.0, t);
   }
 
+  // Schedule a crisp metronome click at an exact performance.now() timestamp for tap calibration
+  scheduleCalibrationBeat(targetPerfMs, isAccent = false) {
+    const ctx = this.ensureAudioContext();
+    const audioTime = Math.max(ctx.currentTime + 0.015, this.perfToAudioTime(targetPerfMs));
+    this._triggerSound(isAccent ? 'strong' : 'normal', isAccent ? 1.0 : 0.82, audioTime);
+  }
+
   // Schedule a crisp high-frequency calibration pulse at an exact performance.now() timestamp
   scheduleCalibrationChirp(targetPerfMs) {
     const ctx = this.ensureAudioContext();

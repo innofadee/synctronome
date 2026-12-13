@@ -1922,6 +1922,120 @@ button:active:not(:disabled) {
   border: 1px solid var(--border);
 }
 
+.profile-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.profile-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  border: 1.5px solid var(--border-strong);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.profile-chip-offset {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.profile-chip-link {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+}
+
+.profile-chip.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-bright);
+}
+
+.profile-chip.is-active .profile-chip-offset {
+  color: var(--accent-bright);
+  opacity: 0.9;
+}
+
+.profile-chip.is-active .profile-chip-link {
+  background: rgba(var(--flash-rgb), 0.25);
+  color: var(--accent-bright);
+}
+
+.profile-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tap-cal-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tap-cal-dots {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.tap-cal-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--surface-hover);
+  border: 1px solid var(--border-strong);
+  transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+
+.tap-cal-dot.is-filled {
+  background: var(--accent);
+  border-color: var(--accent-bright);
+  transform: scale(1.15);
+}
+
+.tap-cal-pad {
+  width: 100%;
+  min-height: 92px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 2px solid var(--accent);
+  color: var(--accent-bright);
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.06s ease, background 0.08s ease;
+}
+
+.tap-cal-pad:active,
+.tap-cal-pad.is-pressed {
+  transform: scale(0.98);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.tap-cal-pad:disabled {
+  opacity: 0.5;
+  transform: none;
+}
+
 /* Toggle Switch */
 .sheet-toggle-row {
   flex-direction: row;
@@ -2006,6 +2120,47 @@ button:active:not(:disabled) {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
+}
+
+.bt-modal-header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.bt-modal-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  color: var(--accent-bright);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bt-modal-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.bt-modal-checkbox-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
 }
 
 /* Toast */

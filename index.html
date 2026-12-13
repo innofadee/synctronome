@@ -570,44 +570,73 @@
           <button class="secondary-pill-btn secondary-pill-btn--full" id="pushSetlistRoomBtn" type="button">
             Send Current Setlist to Band
           </button>
+        </div>
 
-          <!-- Per-Device Latency Offset & Auto Calibration -->
-          <div class="sheet-group">
-            <div class="sheet-row">
-              <label class="sheet-label" for="syncOffsetSlider">DEVICE SYNC OFFSET</label>
-              <div class="offset-readout">
-                <span class="sheet-value" id="syncOffsetValue">0 ms</span>
-                <button class="tiny-reset-btn" id="resetOffsetBtn" type="button">Reset</button>
-              </div>
+        <!-- Per-Device Listener Profiles, Offset & Calibration (available standalone and in-room) -->
+        <div class="sheet-group" id="syncOffsetGroup">
+          <div class="sheet-row">
+            <label class="sheet-label" for="syncOffsetSlider">LISTENER PROFILE &amp; SYNC OFFSET</label>
+            <div class="offset-readout">
+              <span class="sheet-value" id="syncOffsetValue">0 ms</span>
+              <button class="tiny-reset-btn" id="resetOffsetBtn" type="button">Reset</button>
             </div>
-            <div class="segment-group" id="offsetProfileGroup" role="group" aria-label="Output Device Profile">
-              <button class="segment-btn is-active" type="button" data-offset-profile="speaker">Speaker / Wired</button>
-              <button class="segment-btn" type="button" data-offset-profile="bluetooth">Bluetooth</button>
-            </div>
-            <input type="range" id="syncOffsetSlider" class="bpm-slider" min="-300" max="300" step="1" value="0" />
-            <div class="slider-scale" aria-hidden="true">
-              <span>-300ms (Earlier)</span>
-              <span>0ms</span>
-              <span>+300ms (Later)</span>
-            </div>
+          </div>
 
-            <div class="offset-nudge-row" id="offsetNudgeRow" role="group" aria-label="Fine Offset Nudge">
-              <button class="offset-nudge-btn" type="button" data-offset-delta="-20">-20</button>
-              <button class="offset-nudge-btn" type="button" data-offset-delta="-5">-5</button>
-              <button class="offset-nudge-btn" type="button" data-offset-delta="-1">-1</button>
-              <button class="offset-nudge-btn" type="button" data-offset-delta="1">+1</button>
-              <button class="offset-nudge-btn" type="button" data-offset-delta="5">+5</button>
-              <button class="offset-nudge-btn" type="button" data-offset-delta="20">+20</button>
-            </div>
+          <div class="profile-chip-list" id="offsetProfileGroup" role="group" aria-label="Listener Output Profiles"></div>
 
-            <div class="auto-cal-card" id="autoCalCard">
-              <button class="primary-pill-btn primary-pill-btn--full" id="autoCalibrateBtn" type="button">
-                Auto Calibrate (Mic)
-              </button>
-              <p class="sync-note" id="autoCalibrateStatus">
-                Put both phones side-by-side (speakers on, metronome stopped), then tap Auto Calibrate on the Follower phone.
+          <div class="profile-actions-row">
+            <button class="small-action-btn" id="addOffsetProfileBtn" type="button">+ New Profile</button>
+            <button class="small-action-btn" id="renameOffsetProfileBtn" type="button" hidden>Rename</button>
+            <button class="small-action-btn small-action-btn--danger" id="deleteOffsetProfileBtn" type="button" hidden>Delete</button>
+            <button class="small-action-btn" id="linkOutputDeviceBtn" type="button" hidden>Link Output</button>
+          </div>
+          <p class="sync-note" id="outputDeviceDetectNote"></p>
+
+          <input type="range" id="syncOffsetSlider" class="bpm-slider" min="-300" max="300" step="1" value="0" />
+          <div class="slider-scale" aria-hidden="true">
+            <span>-300ms (Earlier)</span>
+            <span>0ms</span>
+            <span>+300ms (Later)</span>
+          </div>
+
+          <div class="offset-nudge-row" id="offsetNudgeRow" role="group" aria-label="Fine Offset Nudge">
+            <button class="offset-nudge-btn" type="button" data-offset-delta="-20">-20</button>
+            <button class="offset-nudge-btn" type="button" data-offset-delta="-5">-5</button>
+            <button class="offset-nudge-btn" type="button" data-offset-delta="-1">-1</button>
+            <button class="offset-nudge-btn" type="button" data-offset-delta="1">+1</button>
+            <button class="offset-nudge-btn" type="button" data-offset-delta="5">+5</button>
+            <button class="offset-nudge-btn" type="button" data-offset-delta="20">+20</button>
+          </div>
+
+          <!-- Tap-to-Beat Self Calibration (Bluetooth & Wired Headphones, no mic required) -->
+          <div class="auto-cal-card" id="tapCalCard">
+            <button class="primary-pill-btn primary-pill-btn--full" id="tapCalBtn" type="button">
+              Tap-to-Beat Calibrate (Headphones)
+            </button>
+            <div class="tap-cal-panel" id="tapCalPanel" hidden>
+              <p class="sync-note tap-cal-status" id="tapCalStatus">
+                Listen to the clicks (2 count-in beats), then tap the pad on each beat.
               </p>
+              <div class="tap-cal-dots" id="tapCalDots" aria-hidden="true"></div>
+              <button class="tap-cal-pad" id="tapCalPad" type="button">
+                TAP ON BEAT
+              </button>
+              <button class="secondary-pill-btn secondary-pill-btn--full" id="tapCalCancelBtn" type="button">
+                Cancel
+              </button>
             </div>
+            <p class="sync-note" id="tapCalResult">
+              Measures your own Bluetooth or wired earphone delay without using the mic — works for both Band Leader &amp; Followers.
+            </p>
+          </div>
+
+          <div class="auto-cal-card" id="autoCalCard">
+            <button class="primary-pill-btn primary-pill-btn--full" id="autoCalibrateBtn" type="button">
+              Auto Calibrate (Mic)
+            </button>
+            <p class="sync-note" id="autoCalibrateStatus">
+              Put both phones side-by-side (speakers on, metronome stopped), then tap Auto Calibrate on the Follower phone.
+            </p>
           </div>
         </div>
       </div>
@@ -622,6 +651,30 @@
       <div class="modal-actions">
         <button class="secondary-pill-btn" id="cancelImportBtn" type="button">Cancel</button>
         <button class="primary-pill-btn" id="confirmImportBtn" type="button">Import & Open</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- First-Time Bluetooth Device Sync Prompt Modal -->
+  <div class="sheet-backdrop" id="btSyncModalBackdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="btSyncModalTitle">
+      <div class="bt-modal-header">
+        <span class="bt-modal-badge" id="btSyncDeviceBadge">Bluetooth Audio</span>
+        <h3 class="sheet-title" id="btSyncModalTitle">Calibrate Bluetooth Delay?</h3>
+      </div>
+      <p class="modal-desc" id="btSyncModalDesc">
+        Bluetooth headphones typically add <strong>150–250 ms</strong> of wireless delay. Calibrating keeps your beat locked with bandmates on wired/speaker setups and aligned with the visual flash.
+      </p>
+      <p class="sync-note">
+        Using the metronome solo by ear without syncing with others? You can skip this anytime.
+      </p>
+      <label class="bt-modal-checkbox-row">
+        <input type="checkbox" id="btPromptDontAskAgain" />
+        <span>Don't ask again for Bluetooth devices</span>
+      </label>
+      <div class="modal-actions">
+        <button class="secondary-pill-btn" id="btSyncSkipBtn" type="button">Skip (Solo)</button>
+        <button class="primary-pill-btn" id="btSyncCalibrateBtn" type="button">Calibrate Now</button>
       </div>
     </div>
   </div>

@@ -450,11 +450,23 @@ const claimLeaderBtn = document.getElementById('claimLeaderBtn');
 const syncRttLabel = document.getElementById('syncRttLabel');
 const peerListEl = document.getElementById('peerList');
 const pushSetlistRoomBtn = document.getElementById('pushSetlistRoomBtn');
-const offsetProfileButtons = document.querySelectorAll('#offsetProfileGroup [data-offset-profile]');
+const offsetProfileGroup = document.getElementById('offsetProfileGroup');
+const addOffsetProfileBtn = document.getElementById('addOffsetProfileBtn');
+const renameOffsetProfileBtn = document.getElementById('renameOffsetProfileBtn');
+const deleteOffsetProfileBtn = document.getElementById('deleteOffsetProfileBtn');
+const linkOutputDeviceBtn = document.getElementById('linkOutputDeviceBtn');
+const outputDeviceDetectNote = document.getElementById('outputDeviceDetectNote');
 const syncOffsetSlider = document.getElementById('syncOffsetSlider');
 const syncOffsetValue = document.getElementById('syncOffsetValue');
 const resetOffsetBtn = document.getElementById('resetOffsetBtn');
 const offsetNudgeButtons = document.querySelectorAll('#offsetNudgeRow [data-offset-delta]');
+const tapCalBtn = document.getElementById('tapCalBtn');
+const tapCalPanel = document.getElementById('tapCalPanel');
+const tapCalStatus = document.getElementById('tapCalStatus');
+const tapCalDots = document.getElementById('tapCalDots');
+const tapCalPad = document.getElementById('tapCalPad');
+const tapCalCancelBtn = document.getElementById('tapCalCancelBtn');
+const tapCalResult = document.getElementById('tapCalResult');
 const autoCalCard = document.getElementById('autoCalCard');
 const autoCalibrateBtn = document.getElementById('autoCalibrateBtn');
 const autoCalibrateStatus = document.getElementById('autoCalibrateStatus');
@@ -465,6 +477,12 @@ const importModalTitle = document.getElementById('importModalTitle');
 const importModalDesc = document.getElementById('importModalDesc');
 const cancelImportBtn = document.getElementById('cancelImportBtn');
 const confirmImportBtn = document.getElementById('confirmImportBtn');
+const btSyncModalBackdrop = document.getElementById('btSyncModalBackdrop');
+const btSyncDeviceBadge = document.getElementById('btSyncDeviceBadge');
+const btPromptDontAskAgain = document.getElementById('btPromptDontAskAgain');
+const btSyncSkipBtn = document.getElementById('btSyncSkipBtn');
+const btSyncCalibrateBtn = document.getElementById('btSyncCalibrateBtn');
+const tapCalCard = document.getElementById('tapCalCard');
 const toastEl = document.getElementById('toast');
 
 // ============================================================================
@@ -476,6 +494,19 @@ let activeSongIndex = -1;
 let syncedSongTitle = '';
 let isStageMode = false;
 let isCalibrating = false;
+let detectedOutputLabel = '';
+let lastAutoMatchedOutputLabel = '';
+let pendingBtPromptDevice = '';
+const BT_PROMPT_STORAGE_KEY = 'synctronome:btSyncPrompt';
+const tapCalState = {
+  active: false,
+  timerId: null,
+  startPerfMs: 0,
+  scheduledCount: 0,
+  beatPerfTimes: [],
+  tapErrorsMs: [],
+  matchedBeatIndices: new Set(),
+};
 let pendingImportSetlist = null;
 const SHEET_BACKDROPS = [settingsBackdrop, rhythmBackdrop, setlistBackdrop, syncBackdrop];
 let uiHistoryStack = [];
@@ -550,6 +581,9 @@ function openSheet(backdropEl) {
 }
 
 function closeAllSheets({ fromHistory = false } = {}) {
+  if (tapCalState.active) {
+    stopTapCalibration({ cancelled: true });
+  }
   SHEET_BACKDROPS.forEach((el) => {
     el.hidden = true;
   });
@@ -749,6 +783,7 @@ const bandSync = new BandSyncClient({
   },
   onRemoteState: (remoteState) => applyRemoteSyncState(remoteState),
   onRemoteStart: ({ localPerfStart, anchorBeat, state: remoteState }) => {
+    if (tapCalState.active) stopTapCalibration({ cancelled: true });
     if (remoteState) applyRemoteSyncState(remoteState);
     syncEngineWithState();
     const targetAudioTime = engine.perfToAudioTime(localPerfStart);
@@ -762,6 +797,7 @@ const bandSync = new BandSyncClient({
     syncEngineWithState();
     const targetAudioTime = engine.perfToAudioTime(localPerfMs);
     if (!engine.isPlaying || timingChanged) {
+      if (tapCalState.active) stopTapCalibration({ cancelled: true });
       engine.startAt(targetAudioTime, anchorBeat || 0, anchorBeat || 0);
       requestWakeLock();
       renderPlayState();
@@ -795,8 +831,9 @@ const bandSync = new BandSyncClient({
   onCalibrationRequest: async ({ masterTimes }) => {
     engine.unlockAudio();
     await engine.ensureRunning(150);
+    const leaderOffsetMs = bandSync.latencyOffsetMs;
     masterTimes.forEach((t) => {
-      if (typeof t === 'number') engine.scheduleCalibrationChirp(t);
+      if (typeof t === 'number') engine.scheduleCalibrationChirp(t + leaderOffsetMs);
     });
     showToast('Playing calibration clicks...', 2500);
   },
@@ -2100,20 +2137,18 @@ function renderSyncUI(snap) {
   syncOffsetSlider.value = String(snap.latencyOffsetMs);
   syncOffsetValue.textContent = `${snap.latencyOffsetMs > 0 ? '+' : ''}${snap.latencyOffsetMs} ms`;
   updateSliderFill(syncOffsetSlider);
-  offsetProfileButtons.forEach((btn) => {
-    btn.classList.toggle('is-active', btn.dataset.offsetProfile === snap.offsetProfile);
-  });
+  renderOffsetProfilesUI(snap);
+
+  if (tapCalBtn) {
+    tapCalBtn.disabled = isCalibrating || tapCalState.active;
+  }
 
   if (autoCalCard && autoCalibrateBtn) {
-    if (!connected || snap.isLeader) {
-      autoCalibrateBtn.hidden = true;
-      if (autoCalibrateStatus && !isCalibrating) {
-        autoCalibrateStatus.textContent =
-          'Open SYNC on each Follower phone side-by-side (speakers on) and tap Auto Calibrate.';
-      }
-    } else {
+    const showMicCal = connected && !snap.isLeader;
+    autoCalCard.hidden = !showMicCal;
+    if (showMicCal) {
       autoCalibrateBtn.hidden = false;
-      autoCalibrateBtn.disabled = isCalibrating || !snap.hasActiveLeader || !snap.hasClockSync;
+      autoCalibrateBtn.disabled = isCalibrating || tapCalState.active || !snap.hasActiveLeader || !snap.hasClockSync;
       if (autoCalibrateStatus && !isCalibrating && autoCalibrateStatus.dataset.calibrated !== '1') {
         autoCalibrateStatus.textContent =
           'Put both phones side-by-side (speakers on, metronome stopped), then tap Auto Calibrate.';
@@ -2187,6 +2222,7 @@ stageNextSongBtn.addEventListener('click', () => {
 });
 
 const openSyncSheet = () => {
+  refreshAudioOutputDetection({ autoSwitch: true });
   renderSyncUI(bandSync.getSnapshot());
   openSheet(syncBackdrop);
 };
@@ -2662,11 +2698,446 @@ resyncNowBtn.addEventListener('click', () => {
   showToast('Re-syncing clock & phase...');
 });
 
-offsetProfileButtons.forEach((btn) => {
-  btn.addEventListener('click', () => {
-    bandSync.setOffsetProfile(btn.dataset.offsetProfile);
+const TAP_CAL_INTERVAL_MS = 750; // 80 BPM: ±375ms window safely accommodates Bluetooth latency
+const TAP_CAL_COUNT_IN_BEATS = 2;
+const TAP_CAL_TARGET_TAPS = 6;
+const TAP_CAL_MAX_BEATS = 16;
+
+function renderOffsetProfilesUI(snap) {
+  if (!offsetProfileGroup) return;
+  const profiles = snap.offsetProfiles || [];
+  const activeProfile = snap.activeOffsetProfile || profiles[0];
+
+  offsetProfileGroup.innerHTML = '';
+  profiles.forEach((profile) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `profile-chip${profile.id === snap.offsetProfile ? ' is-active' : ''}`;
+    btn.dataset.offsetProfile = profile.id;
+
+    const sign = profile.offsetMs > 0 ? '+' : '';
+    const linkBadge = profile.deviceHint ? '<span class="profile-chip-link">AUTO</span>' : '';
+    btn.innerHTML = `<span>${escapeHtml(profile.name)}</span><span class="profile-chip-offset">${sign}${profile.offsetMs}ms</span>${linkBadge}`;
+    btn.addEventListener('click', () => {
+      bandSync.setOffsetProfile(profile.id);
+    });
+    offsetProfileGroup.appendChild(btn);
   });
-});
+
+  const isCustom = Boolean(activeProfile && !activeProfile.builtIn);
+  if (renameOffsetProfileBtn) renameOffsetProfileBtn.hidden = !isCustom;
+  if (deleteOffsetProfileBtn) deleteOffsetProfileBtn.hidden = !isCustom;
+
+  if (linkOutputDeviceBtn && outputDeviceDetectNote) {
+    if (detectedOutputLabel) {
+      const normDetected = detectedOutputLabel.toLowerCase();
+      const isLinkedHere = Boolean(
+        activeProfile?.deviceHint && activeProfile.deviceHint === normDetected
+      );
+      linkOutputDeviceBtn.hidden = false;
+      linkOutputDeviceBtn.textContent = isLinkedHere ? 'Unlink Output' : 'Link Output';
+      outputDeviceDetectNote.textContent = isLinkedHere
+        ? `Detected "${detectedOutputLabel}" — linked to auto-select "${activeProfile.name}".`
+        : `Detected "${detectedOutputLabel}". Tap "Link Output" to auto-select "${activeProfile?.name || 'this profile'}" when connected.`;
+    } else {
+      linkOutputDeviceBtn.hidden = true;
+      outputDeviceDetectNote.textContent =
+        'Auto-detect unavailable on this browser (e.g. iOS Safari) — tap a profile above when switching headphones.';
+    }
+  }
+}
+
+function cleanAudioOutputLabel(rawLabel) {
+  return String(rawLabel || '')
+    .replace(/^(Default|Communications|預設)\s*-\s*/i, '')
+    .trim();
+}
+
+function loadBtPromptState() {
+  const fallback = { skippedAll: false, devices: {} };
+  try {
+    const raw = localStorage.getItem(BT_PROMPT_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return {
+      skippedAll: Boolean(parsed?.skippedAll),
+      devices: parsed?.devices && typeof parsed.devices === 'object' ? parsed.devices : {},
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveBtPromptState(nextState) {
+  try {
+    localStorage.setItem(BT_PROMPT_STORAGE_KEY, JSON.stringify(nextState));
+  } catch {
+    // ignore
+  }
+}
+
+function markBtDevicePromptHandled(deviceLabel, status, skipAll = false) {
+  const promptState = loadBtPromptState();
+  if (deviceLabel) {
+    promptState.devices[deviceLabel.trim().toLowerCase()] = status;
+  }
+  if (skipAll) {
+    promptState.skippedAll = true;
+  }
+  saveBtPromptState(promptState);
+}
+
+function isLikelyBluetoothLabel(label) {
+  return /\b(bluetooth|airpods|buds|earbuds|headset|hands-free|a2dp|wh-\d+|wf-\d+|freebuds|galaxy\s*buds|powerbeats|beats|qc\d+|bose|jbl|marshall|sennheiser|momentum|soundcore)\b/i.test(
+    String(label || '')
+  );
+}
+
+function openBtSyncModal(deviceLabel) {
+  if (!btSyncModalBackdrop || !btSyncModalBackdrop.hidden) return;
+  pendingBtPromptDevice = deviceLabel;
+  if (btSyncDeviceBadge) btSyncDeviceBadge.textContent = deviceLabel;
+  if (btPromptDontAskAgain) btPromptDontAskAgain.checked = false;
+  btSyncModalBackdrop.hidden = false;
+  pushUiHistory('btPrompt');
+}
+
+function closeBtSyncModal({ fromHistory = false } = {}) {
+  pendingBtPromptDevice = '';
+  if (btSyncModalBackdrop) btSyncModalBackdrop.hidden = true;
+  if (!fromHistory) {
+    popUiHistoryTo('btPrompt');
+  }
+}
+
+function maybePromptBluetoothSync(deviceLabel) {
+  if (!deviceLabel || !isLikelyBluetoothLabel(deviceLabel)) return;
+  if (bandSync.matchProfileForDevice(deviceLabel)) return;
+  const promptState = loadBtPromptState();
+  const norm = deviceLabel.trim().toLowerCase();
+  if (promptState.skippedAll || promptState.devices[norm]) return;
+  openBtSyncModal(deviceLabel);
+}
+
+if (btSyncSkipBtn) {
+  btSyncSkipBtn.addEventListener('click', () => {
+    const dev = pendingBtPromptDevice;
+    const skipAll = Boolean(btPromptDontAskAgain?.checked);
+    markBtDevicePromptHandled(dev, 'skipped', skipAll);
+    closeBtSyncModal();
+    showToast(skipAll ? 'Bluetooth sync prompts disabled' : 'Skipped — solo mode ready');
+  });
+}
+
+if (btSyncCalibrateBtn) {
+  btSyncCalibrateBtn.addEventListener('click', () => {
+    const dev = pendingBtPromptDevice;
+    markBtDevicePromptHandled(dev, 'calibrated', false);
+    if (dev) {
+      const existing = bandSync.matchProfileForDevice(dev);
+      if (existing) {
+        bandSync.setOffsetProfile(existing.id);
+      } else if (dev.trim().toLowerCase() === 'bluetooth') {
+        bandSync.setOffsetProfile('bluetooth');
+      } else {
+        bandSync.addOffsetProfile(dev, -160, dev);
+      }
+    }
+    closeBtSyncModal();
+
+    if (engine.isPlaying && !bandSync.isConnected) {
+      engine.stop();
+      releaseWakeLock();
+      renderPlayState();
+    }
+    openSyncSheet();
+    if (tapCalCard) {
+      requestAnimationFrame(() => {
+        tapCalCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    }
+    if (!engine.isPlaying && !bandSync.isLeaderPlaying) {
+      startTapCalibration();
+    }
+  });
+}
+
+if (btSyncModalBackdrop) {
+  btSyncModalBackdrop.addEventListener('click', (e) => {
+    if (e.target === btSyncModalBackdrop) {
+      if (pendingBtPromptDevice) {
+        markBtDevicePromptHandled(
+          pendingBtPromptDevice,
+          'skipped',
+          Boolean(btPromptDontAskAgain?.checked)
+        );
+      }
+      closeBtSyncModal();
+    }
+  });
+}
+
+async function refreshAudioOutputDetection({ autoSwitch = false, promptBluetooth = false } = {}) {
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
+    detectedOutputLabel = '';
+    renderOffsetProfilesUI(bandSync.getSnapshot());
+    return;
+  }
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const outputs = devices.filter((d) => d.kind === 'audiooutput' && d.label && d.label.trim());
+    const defaultOut = outputs.find((d) => d.deviceId === 'default') || outputs[0];
+    const nextLabel = defaultOut ? cleanAudioOutputLabel(defaultOut.label) : '';
+    detectedOutputLabel = nextLabel;
+
+    if (autoSwitch && nextLabel && nextLabel !== lastAutoMatchedOutputLabel) {
+      const matched = bandSync.matchProfileForDevice(nextLabel);
+      if (matched && matched.id !== bandSync.getSnapshot().offsetProfile) {
+        bandSync.setOffsetProfile(matched.id);
+        showToast(`Output detected: ${matched.name}`);
+      }
+      lastAutoMatchedOutputLabel = nextLabel;
+    } else if (!nextLabel) {
+      lastAutoMatchedOutputLabel = '';
+    }
+
+    if (promptBluetooth && nextLabel) {
+      maybePromptBluetoothSync(nextLabel);
+    }
+  } catch {
+    detectedOutputLabel = '';
+  }
+  renderOffsetProfilesUI(bandSync.getSnapshot());
+}
+
+if (navigator.mediaDevices?.addEventListener) {
+  navigator.mediaDevices.addEventListener('devicechange', () => {
+    refreshAudioOutputDetection({ autoSwitch: true, promptBluetooth: true });
+  });
+}
+
+if (addOffsetProfileBtn) {
+  addOffsetProfileBtn.addEventListener('click', () => {
+    const suggestion = detectedOutputLabel || 'AirPods / Buds';
+    const name = window.prompt('New listener profile name (e.g. AirPods Pro, Sony Buds):', suggestion);
+    if (!name || !name.trim()) return;
+    const created = bandSync.addOffsetProfile(name, bandSync.latencyOffsetMs, detectedOutputLabel);
+    if (!created) {
+      showToast('Maximum number of profiles reached');
+      return;
+    }
+    showToast(`Created profile "${created.name}"`);
+  });
+}
+
+if (renameOffsetProfileBtn) {
+  renameOffsetProfileBtn.addEventListener('click', () => {
+    const active = bandSync.getSnapshot().activeOffsetProfile;
+    if (!active || active.builtIn) return;
+    const next = window.prompt('Rename listener profile:', active.name);
+    if (!next || !next.trim()) return;
+    bandSync.renameOffsetProfile(active.id, next);
+    showToast(`Renamed to "${next.trim()}"`);
+  });
+}
+
+if (deleteOffsetProfileBtn) {
+  deleteOffsetProfileBtn.addEventListener('click', () => {
+    const active = bandSync.getSnapshot().activeOffsetProfile;
+    if (!active || active.builtIn) return;
+    if (!window.confirm(`Delete profile "${active.name}"?`)) return;
+    bandSync.deleteOffsetProfile(active.id);
+    showToast(`Deleted "${active.name}"`);
+  });
+}
+
+if (linkOutputDeviceBtn) {
+  linkOutputDeviceBtn.addEventListener('click', () => {
+    if (!detectedOutputLabel) return;
+    const active = bandSync.getSnapshot().activeOffsetProfile;
+    const normDetected = detectedOutputLabel.toLowerCase();
+    const isLinkedHere = Boolean(active?.deviceHint && active.deviceHint === normDetected);
+    bandSync.bindDeviceHintToActiveProfile(isLinkedHere ? '' : detectedOutputLabel);
+    showToast(
+      isLinkedHere
+        ? `Unlinked "${detectedOutputLabel}"`
+        : `Linked "${detectedOutputLabel}" to "${active?.name}"`
+    );
+  });
+}
+
+function renderTapCalDots(filledCount) {
+  if (!tapCalDots) return;
+  tapCalDots.innerHTML = '';
+  for (let i = 0; i < TAP_CAL_TARGET_TAPS; i++) {
+    const dot = document.createElement('span');
+    dot.className = `tap-cal-dot${i < filledCount ? ' is-filled' : ''}`;
+    tapCalDots.appendChild(dot);
+  }
+}
+
+function stopTapCalibration({ cancelled = false } = {}) {
+  if (tapCalState.timerId !== null) {
+    clearInterval(tapCalState.timerId);
+    tapCalState.timerId = null;
+  }
+  tapCalState.active = false;
+  tapCalState.matchedBeatIndices.clear();
+  if (tapCalPanel) tapCalPanel.hidden = true;
+  if (tapCalBtn) {
+    tapCalBtn.hidden = false;
+    tapCalBtn.disabled = isCalibrating;
+  }
+  if (cancelled && tapCalStatus) {
+    tapCalStatus.textContent = 'Listen to the clicks (2 count-in beats), then tap the pad on each beat.';
+  }
+}
+
+function computeMedianAndSpread(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median =
+    sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  const spread = Math.round(sorted[sorted.length - 1] - sorted[0]);
+  return { median, spread };
+}
+
+async function startTapCalibration() {
+  if (tapCalState.active || isCalibrating) return;
+  if (engine.isPlaying || bandSync.isLeaderPlaying) {
+    showToast('Stop the metronome first to calibrate');
+    return;
+  }
+
+  engine.unlockAudio();
+  await engine.ensureRunning(150);
+
+  const startPerfMs = performance.now() + 280;
+  tapCalState.active = true;
+  tapCalState.startPerfMs = startPerfMs;
+  tapCalState.scheduledCount = 0;
+  tapCalState.beatPerfTimes = Array.from(
+    { length: TAP_CAL_MAX_BEATS },
+    (_, i) => startPerfMs + i * TAP_CAL_INTERVAL_MS
+  );
+  tapCalState.tapErrorsMs = [];
+  tapCalState.matchedBeatIndices = new Set();
+
+  renderTapCalDots(0);
+  if (tapCalBtn) tapCalBtn.hidden = true;
+  if (tapCalPanel) tapCalPanel.hidden = false;
+  if (tapCalStatus) {
+    tapCalStatus.textContent = 'Count-in (listen for 2 beats)... Tap to what you hear, not any screen cue.';
+  }
+
+  const scheduleDueBeats = () => {
+    if (!tapCalState.active) return;
+    const now = performance.now();
+
+    while (
+      tapCalState.scheduledCount < TAP_CAL_MAX_BEATS &&
+      tapCalState.beatPerfTimes[tapCalState.scheduledCount] <= now + 180
+    ) {
+      const idx = tapCalState.scheduledCount;
+      engine.scheduleCalibrationBeat(tapCalState.beatPerfTimes[idx], idx % 4 === 0);
+      tapCalState.scheduledCount += 1;
+    }
+
+    if (
+      now >= tapCalState.beatPerfTimes[TAP_CAL_COUNT_IN_BEATS] - 260 &&
+      tapCalState.tapErrorsMs.length === 0 &&
+      tapCalStatus
+    ) {
+      tapCalStatus.textContent = `Tap the pad on each beat (0/${TAP_CAL_TARGET_TAPS})`;
+    }
+
+    const lastBeatMs = tapCalState.beatPerfTimes[TAP_CAL_MAX_BEATS - 1];
+    if (now > lastBeatMs + 420) {
+      stopTapCalibration({ cancelled: true });
+      if (tapCalResult) {
+        tapCalResult.textContent = 'Not enough taps recorded — try tapping steadily on each beat.';
+      }
+      showToast('Calibration timed out — try again');
+    }
+  };
+
+  scheduleDueBeats();
+  tapCalState.timerId = setInterval(scheduleDueBeats, 60);
+}
+
+function handleTapCalPadDown(e) {
+  e.preventDefault();
+  const tapPerfMs = performance.now();
+  if (tapCalPad) tapCalPad.classList.add('is-pressed');
+  if (!tapCalState.active) return;
+
+  const firstTapBeatMs = tapCalState.beatPerfTimes[TAP_CAL_COUNT_IN_BEATS];
+  const matchWindowMs = TAP_CAL_INTERVAL_MS * 0.48;
+  if (tapPerfMs < firstTapBeatMs - matchWindowMs) {
+    if (tapCalStatus) {
+      tapCalStatus.textContent = 'Wait for the 2 count-in beats, then tap on beat 3!';
+    }
+    return;
+  }
+
+  let bestIdx = -1;
+  let bestAbsErr = Infinity;
+  let bestDiff = 0;
+  for (let i = TAP_CAL_COUNT_IN_BEATS; i < TAP_CAL_MAX_BEATS; i++) {
+    const diff = tapPerfMs - tapCalState.beatPerfTimes[i];
+    const absErr = Math.abs(diff);
+    if (absErr <= matchWindowMs && absErr < bestAbsErr) {
+      bestAbsErr = absErr;
+      bestIdx = i;
+      bestDiff = diff;
+    }
+  }
+
+  if (bestIdx === -1 || tapCalState.matchedBeatIndices.has(bestIdx)) {
+    return;
+  }
+
+  tapCalState.matchedBeatIndices.add(bestIdx);
+  tapCalState.tapErrorsMs.push(bestDiff);
+  const count = tapCalState.tapErrorsMs.length;
+  renderTapCalDots(count);
+
+  if (tapCalStatus) {
+    tapCalStatus.textContent = `Tap the pad on each beat (${count}/${TAP_CAL_TARGET_TAPS})`;
+  }
+
+  if (count >= TAP_CAL_TARGET_TAPS) {
+    const { median, spread } = computeMedianAndSpread(tapCalState.tapErrorsMs);
+    const finalOffset = Math.max(-300, Math.min(300, Math.round(-median)));
+    const activeName = bandSync.getSnapshot().activeOffsetProfile?.name || 'Profile';
+
+    stopTapCalibration();
+    bandSync.setLatencyOffsetMs(finalOffset);
+    if (detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel)) {
+      markBtDevicePromptHandled(detectedOutputLabel, 'calibrated', false);
+    }
+
+    const sign = finalOffset > 0 ? '+' : '';
+    if (tapCalResult) {
+      tapCalResult.textContent = `Calibrated "${activeName}": ${sign}${finalOffset} ms (${TAP_CAL_TARGET_TAPS} taps · spread ${spread}ms)`;
+    }
+    showToast(`Calibrated "${activeName}": ${sign}${finalOffset} ms`);
+  }
+}
+
+if (tapCalBtn) {
+  tapCalBtn.addEventListener('click', startTapCalibration);
+}
+if (tapCalCancelBtn) {
+  tapCalCancelBtn.addEventListener('click', () => stopTapCalibration({ cancelled: true }));
+}
+if (tapCalPad) {
+  tapCalPad.addEventListener('pointerdown', handleTapCalPadDown);
+  const clearPressed = () => tapCalPad.classList.remove('is-pressed');
+  tapCalPad.addEventListener('pointerup', clearPressed);
+  tapCalPad.addEventListener('pointercancel', clearPressed);
+  tapCalPad.addEventListener('pointerleave', clearPressed);
+}
 
 syncOffsetSlider.addEventListener('input', (e) => {
   bandSync.setLatencyOffsetMs(Number(e.target.value));
@@ -2754,7 +3225,7 @@ async function runAcousticCalibration() {
     await new Promise((r) => setTimeout(r, 340));
     const ambientEnd = performance.now();
 
-    const baseLocalMs = performance.now() + 500;
+    const baseLocalMs = performance.now() + 650;
     const leaderLocalTimes = [baseLocalMs, baseLocalMs + 1100, baseLocalMs + 2200];
     const followerLocalTimes = [baseLocalMs + 550, baseLocalMs + 1650, baseLocalMs + 2750];
 
@@ -2810,11 +3281,7 @@ async function runAcousticCalibration() {
       return;
     }
 
-    const sorted = [...pairOffsets].sort((a, b) => a - b);
-    const mid = Math.floor(sorted.length / 2);
-    const medianMs =
-      sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-    const spreadMs = Math.round(sorted[sorted.length - 1] - sorted[0]);
+    const { median: medianMs, spread: spreadMs } = computeMedianAndSpread(pairOffsets);
     const finalOffset = Math.max(-300, Math.min(300, Math.round(medianMs)));
 
     bandSync.setLatencyOffsetMs(finalOffset);
@@ -2853,7 +3320,9 @@ window.addEventListener('popstate', (e) => {
   const targetDepth = e.state?.syncUiDepth ?? 0;
   while (uiHistoryStack.length > targetDepth) {
     const top = uiHistoryStack.pop();
-    if (top === 'import') {
+    if (top === 'btPrompt') {
+      closeBtSyncModal({ fromHistory: true });
+    } else if (top === 'import') {
       closeImportModal({ fromHistory: true });
     } else if (top === 'sheet') {
       closeAllSheets({ fromHistory: true });
@@ -2902,8 +3371,20 @@ document.addEventListener('keydown', (e) => {
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
   if (e.code === 'Space') {
     e.preventDefault();
+    if (tapCalState.active) {
+      stopTapCalibration({ cancelled: true });
+      return;
+    }
     togglePlay();
   } else if (e.key === 'Escape') {
+    if (pendingBtPromptDevice) {
+      markBtDevicePromptHandled(
+        pendingBtPromptDevice,
+        'skipped',
+        Boolean(btPromptDontAskAgain?.checked)
+      );
+    }
+    closeBtSyncModal();
     closeImportModal();
     closeAllSheets();
     if (isStageMode) exitStageMode();
@@ -2976,6 +3457,7 @@ renderStageLock();
 renderSetlistUI();
 renderSongBar();
 renderSyncUI(bandSync.getSnapshot());
+refreshAudioOutputDetection({ autoSwitch: true, promptBluetooth: true });
 renderPlayState();
 const hasIncomingHash = handleIncomingHash();
 if (!hasIncomingHash) {

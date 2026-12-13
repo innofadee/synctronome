@@ -116,7 +116,7 @@
           <span class="beat-hint">Tap beat: Strong · Accent · Normal · Mute</span>
           <div class="beat-footer-pills">
             <button class="step-toggle-pill is-active" id="toggleStepMeterBtn" type="button" aria-pressed="true" title="Toggle step breakdown meter">Steps</button>
-            <span class="sound-pill" id="currentSoundPill">Woodblock</span>
+            <button class="sound-pill" id="currentSoundPill" type="button" aria-label="Change Sound Voice" title="Tap to change sound voice">Woodblock</button>
           </div>
         </div>
       </section>
@@ -280,6 +280,7 @@
           <button class="stage-ramp-opt is-active" type="button" data-ramp-bars="0" aria-pressed="true" aria-label="0 bar transition (Instant)">0</button>
           <button class="stage-ramp-opt" type="button" data-ramp-bars="1" aria-pressed="false" aria-label="1 bar tempo ramp">1</button>
           <button class="stage-ramp-opt" type="button" data-ramp-bars="2" aria-pressed="false" aria-label="2 bar tempo ramp">2</button>
+          <span class="stage-ramp-unit" aria-hidden="true">bar</span>
         </div>
       </div>
     </div>
@@ -313,22 +314,16 @@
     </footer>
   </section>
 
-  <!-- 1. Sound, Stress & Visuals Sheet -->
+  <!-- 1. Tone & Visuals Sheet -->
   <div class="sheet-backdrop" id="settingsBackdrop" hidden>
     <div class="sheet sheet--full" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="sheet-header">
-        <h2 class="sheet-title" id="settingsTitle">Sound & Visuals</h2>
+        <h2 class="sheet-title" id="settingsTitle">Tone &amp; Visuals</h2>
         <button class="close-btn" data-close-sheet="settingsBackdrop" type="button" aria-label="Close">✕</button>
       </div>
 
       <div class="sheet-body">
-        <!-- Sound Selector -->
-        <div class="sheet-group">
-          <label class="sheet-label">SOUND VOICE</label>
-          <div class="sound-grid" id="soundGrid"></div>
-        </div>
-
         <!-- Volume -->
         <div class="sheet-group">
           <div class="sheet-row">
@@ -542,7 +537,7 @@
     </div>
   </div>
 
-  <!-- 4. Cross-Device Band Sync Sheet -->
+  <!-- 4. Cross-Device Band Sync Sheet (Single-Page 1 -> 2 -> 3 Rundown) -->
   <div class="sheet-backdrop" id="syncBackdrop" hidden>
     <div class="sheet sheet--full" role="dialog" aria-modal="true" aria-labelledby="syncTitle">
       <div class="sheet-handle" aria-hidden="true"></div>
@@ -551,20 +546,14 @@
         <button class="close-btn" data-close-sheet="syncBackdrop" type="button" aria-label="Close">✕</button>
       </div>
 
-      <!-- Segmented Sync Sheet Tabs -->
-      <div class="sync-tab-bar" id="syncTabBar" role="tablist" aria-label="Band Sync Sections">
-        <button class="sync-tab-btn is-active" id="syncTabRoomBtn" type="button" role="tab" aria-selected="true" data-sync-tab="room">
-          Room &amp; Band
-        </button>
-        <button class="sync-tab-btn" id="syncTabCalBtn" type="button" role="tab" aria-selected="false" data-sync-tab="calibrate">
-          Calibrate &amp; Audio
-        </button>
-      </div>
-
       <div class="sheet-body" id="syncSheetBody">
-        <!-- TAB 1: Room & Bandmates -->
-        <div class="sync-tab-panel" id="syncRoomTab" role="tabpanel">
-          <!-- Device Display Name -->
+        <!-- STEP 1: Room & QR -->
+        <section class="sync-rundown-section" id="syncStepRoom">
+          <div class="sync-section-head">
+            <span class="sync-step-num">1</span>
+            <span class="sync-section-title">Room &amp; Band</span>
+          </div>
+
           <div class="sheet-group">
             <label class="sheet-label" for="syncNameInput">YOUR NAME / INSTRUMENT</label>
             <input type="text" class="text-input" id="syncNameInput" maxlength="20" placeholder="e.g. Drums, Guitar" autocomplete="off" />
@@ -572,7 +561,6 @@
 
           <!-- Disconnected Controls -->
           <div class="sync-panel" id="syncDisconnectedPanel">
-            <!-- One-Tap Rejoin Recent Room -->
             <div class="rejoin-banner" id="rejoinRoomBanner" hidden>
               <div class="rejoin-banner-copy">
                 <span class="rejoin-label">RECENT ROOM</span>
@@ -587,12 +575,26 @@
 
             <div class="divider-label"><span>OR JOIN EXISTING ROOM</span></div>
 
+            <button class="secondary-pill-btn secondary-pill-btn--full scan-qr-btn" id="scanQrJoinBtn" type="button">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
+                <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+                <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
+                <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+                <rect x="7" y="7" width="4" height="4" rx="0.5"></rect>
+                <rect x="13" y="7" width="4" height="4" rx="0.5"></rect>
+                <rect x="7" y="13" width="4" height="4" rx="0.5"></rect>
+                <path d="M13 13h4v4h-2"></path>
+              </svg>
+              <span>Scan Leader QR Code</span>
+            </button>
+
             <form class="join-room-form" id="joinRoomForm">
               <input
                 type="text"
                 class="text-input text-input--code"
                 id="joinRoomInput"
-                placeholder="ROOM CODE"
+                placeholder="CODE"
                 maxlength="8"
                 autocomplete="off"
                 autocapitalize="characters"
@@ -601,7 +603,7 @@
             </form>
 
             <p class="sync-note">
-              Works across iOS &amp; Android via Cloud WSS Relay with automatic local Wi-Fi WebRTC P2P upgrade. Use wired earphones or speakers for tightest lock, or calibrate Bluetooth in the <strong>Calibrate &amp; Audio</strong> tab.
+              Bandmates can scan the Leader's QR code with their phone camera, or enter the room code manually as backup.
             </p>
           </div>
 
@@ -622,10 +624,10 @@
               </div>
             </div>
 
-            <!-- Collapsible Room QR Code -->
+            <!-- Room QR Code (auto-expanded on room creation) -->
             <div class="room-qr-card" id="roomQrCard" hidden>
               <div class="room-qr-svg" id="roomQrSvg"></div>
-              <p class="sync-note room-qr-hint">Scan with any phone camera to open &amp; join room <strong id="roomQrCodeText">ABCD</strong></p>
+              <p class="sync-note room-qr-hint">Bandmates: scan with your phone camera, or type code <strong id="roomQrCodeText">ABCD</strong></p>
             </div>
 
             <div class="role-banner" id="roleBanner">
@@ -636,41 +638,6 @@
               </div>
             </div>
 
-            <!-- Live Sync Quality Diagnostics -->
-            <div class="sync-quality-card" id="syncQualityCard">
-              <div class="sync-quality-top">
-                <span class="sheet-label">SYNC HEALTH</span>
-                <span class="sync-quality-badge" id="syncQualityBadge">READY</span>
-              </div>
-              <div class="sync-quality-metrics">
-                <div class="sync-metric">
-                  <span class="sync-metric-k">LINK</span>
-                  <span class="sync-metric-v" id="syncMetricLink">Cloud</span>
-                </div>
-                <div class="sync-metric">
-                  <span class="sync-metric-k">DELAY</span>
-                  <span class="sync-metric-v" id="syncMetricRtt">—</span>
-                </div>
-                <div class="sync-metric">
-                  <span class="sync-metric-k">JITTER</span>
-                  <span class="sync-metric-v" id="syncMetricJitter">—</span>
-                </div>
-                <div class="sync-metric">
-                  <span class="sync-metric-k">HW COMP</span>
-                  <span class="sync-metric-v" id="syncMetricHw">0ms</span>
-                </div>
-              </div>
-            </div>
-
-            <!-- 4-Beat Unison Sync Check (Leader triggers across all connected phones) -->
-            <div class="sync-check-row" id="syncCheckRow">
-              <button class="secondary-pill-btn sync-check-btn" id="syncCheckBtn" type="button">
-                4-Beat Sync Check
-              </button>
-              <button class="small-action-btn" id="jumpToCalBtn" type="button">Tune Offset</button>
-            </div>
-
-            <!-- Connected Bandmates -->
             <div class="sheet-group">
               <div class="sheet-row">
                 <label class="sheet-label">BANDMATES</label>
@@ -678,20 +645,79 @@
               </div>
               <div class="peer-list" id="peerList"></div>
             </div>
-
-            <!-- Push Setlist to Room -->
-            <button class="secondary-pill-btn secondary-pill-btn--full" id="pushSetlistRoomBtn" type="button">
-              Send Current Setlist to Band
-            </button>
           </div>
-        </div>
+        </section>
 
-        <!-- TAB 2: Bluetooth-First Listener Profiles & Calibration -->
-        <div class="sync-tab-panel" id="syncCalTab" role="tabpanel" hidden>
-          <!-- Per-Device Listener Profiles, Offset & Calibration (Bluetooth-First, available standalone and in-room) -->
+        <!-- STEP 2: Bluetooth Auto-Calibration & Fine Offset -->
+        <section class="sync-rundown-section" id="syncStepCalibrate">
+          <div class="sync-section-head">
+            <span class="sync-step-num">2</span>
+            <span class="sync-section-title">Bluetooth Latency</span>
+          </div>
+
+          <!-- Primary: Leader-Mic Bluetooth Earbud Auto-Calibration -->
+          <div class="auto-cal-card" id="btAutoCalCard" hidden>
+            <div class="bt-cal-guide" aria-label="Bluetooth calibration visual guide">
+              <svg class="bt-cal-svg" viewBox="0 0 280 94" role="img" aria-label="Hold Bluetooth earbuds 1 to 3 centimeters from Leader phone bottom microphone">
+                <rect x="20" y="10" width="48" height="74" rx="8" class="bt-svg-phone" />
+                <rect x="26" y="18" width="36" height="52" rx="3" class="bt-svg-screen" />
+                <text x="44" y="37" text-anchor="middle" class="bt-svg-title">LEADER</text>
+                <text x="44" y="49" text-anchor="middle" class="bt-svg-sub">BT OFF</text>
+                <text x="44" y="60" text-anchor="middle" class="bt-svg-sub">0 ms</text>
+                <circle cx="44" cy="77" r="4.5" class="bt-svg-mic" />
+                <circle cx="44" cy="77" r="9" class="bt-svg-mic-ring" />
+                <text x="44" y="91" text-anchor="middle" class="bt-svg-caption">MIC + SPK</text>
+
+                <path d="M 73 66 Q 82 77 73 86" class="bt-svg-wave bt-wave-leader" />
+                <path d="M 80 60 Q 92 77 80 91" class="bt-svg-wave bt-wave-leader bt-wave-delay" />
+
+                <line x1="68" y1="31" x2="146" y2="31" class="bt-svg-dist-line" />
+                <line x1="68" y1="27" x2="68" y2="35" class="bt-svg-dist-tick" />
+                <line x1="146" y1="27" x2="146" y2="35" class="bt-svg-dist-tick" />
+                <text x="107" y="25" text-anchor="middle" class="bt-svg-dist-text">1–3 cm</text>
+
+                <path d="M 140 66 Q 130 75 137 84" class="bt-svg-wave bt-wave-earbud" />
+                <path d="M 132 60 Q 119 74 129 88" class="bt-svg-wave bt-wave-earbud bt-wave-delay" />
+
+                <g class="bt-svg-bud bt-bud-1">
+                  <rect x="150" y="42" width="18" height="11" rx="5.5" />
+                  <rect x="164" y="45" width="18" height="5" rx="2.5" />
+                  <circle cx="149" cy="47.5" r="2.5" class="bt-svg-nozzle" />
+                </g>
+                <g class="bt-svg-bud bt-bud-2">
+                  <rect x="148" y="61" width="18" height="11" rx="5.5" />
+                  <rect x="162" y="64" width="18" height="5" rx="2.5" />
+                  <circle cx="147" cy="66.5" r="2.5" class="bt-svg-nozzle" />
+                </g>
+                <text x="225" y="54" text-anchor="middle" class="bt-svg-title">EARBUDS</text>
+                <text x="225" y="66" text-anchor="middle" class="bt-svg-sub">Out of ear</text>
+                <text x="225" y="77" text-anchor="middle" class="bt-svg-sub">Face mic</text>
+              </svg>
+              <div class="bt-cal-steps">
+                <span class="bt-cal-step-pill"><b>1</b> Leader BT OFF</span>
+                <span class="bt-cal-step-pill"><b>2</b> Members Arm</span>
+                <span class="bt-cal-step-pill"><b>3</b> Hold 1–3 cm</span>
+              </div>
+            </div>
+            <div class="bt-cal-peer-row" id="btCalPeerRow" hidden>
+              <label class="sheet-label" for="btCalPeerSelect">BANDMATE</label>
+              <select class="bt-cal-select" id="btCalPeerSelect"></select>
+            </div>
+            <button class="primary-pill-btn primary-pill-btn--full" id="btAutoCalBtn" type="button">
+              Auto Calibrate Bandmate BT (Leader Mic)
+            </button>
+            <button class="secondary-pill-btn secondary-pill-btn--full" id="btArmTestBtn" type="button" hidden>
+              Test &amp; Arm BT Sound
+            </button>
+            <p class="sync-note" id="btAutoCalStatus">
+              Leader: turn OFF Bluetooth (use Speaker 0 ms). Hold bandmate's Bluetooth earbud 1–2 cm from Leader's phone mic.
+            </p>
+          </div>
+
+          <!-- Listener Profile & Fine Offset Controls (Always accessible) -->
           <div class="sheet-group" id="syncOffsetGroup">
             <div class="sheet-row">
-              <label class="sheet-label" for="syncOffsetSlider">BLUETOOTH &amp; LISTENER OFFSET</label>
+              <label class="sheet-label" for="syncOffsetSlider">LISTENER PROFILE &amp; FINE OFFSET</label>
               <div class="offset-readout">
                 <span class="sheet-value" id="syncOffsetValue">0 ms</span>
                 <button class="tiny-reset-btn" id="resetOffsetBtn" type="button">Reset</button>
@@ -723,8 +749,31 @@
               <button class="offset-nudge-btn" type="button" data-offset-delta="5">+5</button>
               <button class="offset-nudge-btn" type="button" data-offset-delta="20">+20</button>
             </div>
+          </div>
+        </section>
 
-            <!-- Tap-to-Beat Self Calibration (Primary for Bluetooth & Wired Headphones) -->
+        <!-- STEP 3: Setlist & Go Live (Leader quick rundown step) -->
+        <section class="sync-rundown-section" id="syncStepSetlist" hidden>
+          <div class="sync-section-head">
+            <span class="sync-step-num">3</span>
+            <span class="sync-section-title">Setlist &amp; Stage</span>
+          </div>
+          <div class="sync-stage-actions">
+            <button class="primary-pill-btn primary-pill-btn--full" id="pushSetlistRoomBtn" type="button">
+              Send Setlist to Band
+            </button>
+            <div class="sync-stage-subactions">
+              <button class="secondary-pill-btn" id="syncOpenSetlistBtn" type="button">Edit Setlist</button>
+              <button class="secondary-pill-btn" id="syncGoStageBtn" type="button">Stage Mode</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Collapsible Advanced, Manual Calibration & Diagnostics -->
+        <details class="secondary-cal-details" id="secondaryCalDetails">
+          <summary class="secondary-cal-summary">Advanced &amp; Manual Calibration</summary>
+          <div class="secondary-cal-body">
+            <!-- Tap-to-Beat Manual Calibration (for solo BT use) -->
             <div class="auto-cal-card" id="tapCalCard">
               <div class="tap-cal-legend" aria-hidden="true">
                 <span class="tap-cal-tag is-ready">2 READY</span>
@@ -733,8 +782,8 @@
               <div class="tap-cal-step-wrap" id="tapCalStepWrap" aria-label="Calibration 8-Beat Visual Cue (2 Ready + 6 Tap)">
                 <div class="step-meter" id="tapCalStepMeter" role="presentation"></div>
               </div>
-              <button class="primary-pill-btn primary-pill-btn--full" id="tapCalBtn" type="button">
-                Tap-to-Beat Calibrate (Bluetooth / Headphones)
+              <button class="secondary-pill-btn secondary-pill-btn--full" id="tapCalBtn" type="button">
+                Tap-to-Beat Calibrate (Manual)
               </button>
               <div class="tap-cal-panel" id="tapCalPanel" hidden>
                 <p class="sync-note tap-cal-status" id="tapCalStatus">
@@ -749,65 +798,99 @@
                 </button>
               </div>
               <p class="sync-note" id="tapCalResult">
-                Primary calibration for Bluetooth earphones (2 ready + 6 tap loop). Includes human tap timing — use the nudge buttons above if you still hear a slight echo.
+                Useful when practicing solo without a Band Leader (2 ready + 6 tap loop).
               </p>
             </div>
 
-            <!-- Leader-Mic Bluetooth Earbud Auto-Calibration (No human tapping, avoids A2DP->HFP drop) -->
-            <div class="auto-cal-card" id="btAutoCalCard" hidden>
-              <div class="bt-cal-peer-row" id="btCalPeerRow" hidden>
-                <label class="sheet-label" for="btCalPeerSelect">BANDMATE</label>
-                <select class="bt-cal-select" id="btCalPeerSelect"></select>
-              </div>
-              <button class="primary-pill-btn primary-pill-btn--full" id="btAutoCalBtn" type="button">
-                Auto Calibrate Bandmate BT (Leader Mic)
-              </button>
-              <button class="secondary-pill-btn secondary-pill-btn--full" id="btArmTestBtn" type="button" hidden>
-                Test &amp; Arm BT Sound
-              </button>
-              <p class="sync-note" id="btAutoCalStatus">
-                Leader: turn OFF Bluetooth (use Speaker 0 ms). Hold bandmate's Bluetooth earbud 1–2 cm from Leader's phone mic.
-              </p>
-            </div>
-
-            <!-- Live Ear-Match Loop (Zero human-reaction bias when matching Leader speaker by ear) -->
+            <!-- Ear-Match Loop -->
             <div class="auto-cal-card" id="earMatchCard" hidden>
               <button class="secondary-pill-btn secondary-pill-btn--full" id="earMatchBtn" type="button">
                 Start Ear-Match Loop (16 Beats)
               </button>
               <p class="sync-note" id="earMatchStatus">
-                Plays repeating unison beats across Leader &amp; Band so Bluetooth users can nudge -20/-5/+5/+20 until any double-click disappears.
+                Plays 16 unison clicks so Bluetooth bandmates can nudge -20/-5/+5/+20 by ear.
               </p>
             </div>
-          </div>
 
-          <!-- Secondary / Advanced: Phone Speakers Mic Auto-Cal & Hardware Latency -->
-          <details class="secondary-cal-details" id="secondaryCalDetails">
-            <summary class="secondary-cal-summary">Phone Speaker &amp; Hardware Latency (Secondary)</summary>
-            <div class="secondary-cal-body">
-              <div class="sheet-group sheet-toggle-row hw-latency-row">
-                <div>
-                  <div class="sheet-label">AUTO HARDWARE LATENCY</div>
-                  <div class="sheet-desc" id="hwLatencyDesc">Compensates phone audio buffer automatically</div>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" id="autoHwLatencyToggle" checked />
-                  <span class="switch-track"></span>
-                </label>
+            <!-- Phone Speakers + Mic Calibration -->
+            <div class="auto-cal-card" id="autoCalCard" hidden>
+              <button class="secondary-pill-btn secondary-pill-btn--full" id="autoCalibrateBtn" type="button">
+                Auto Calibrate (Phone Speakers + Mic)
+              </button>
+              <p class="sync-note" id="autoCalibrateStatus">
+                For open phone speakers only (not headphones): put both phones side-by-side, metronome stopped, then tap Auto Calibrate on the Follower phone.
+              </p>
+            </div>
+
+            <!-- Auto Hardware Audio Output Latency Compensation -->
+            <div class="sheet-group sheet-toggle-row hw-latency-row">
+              <div>
+                <div class="sheet-label">AUTO HARDWARE LATENCY</div>
+                <div class="sheet-desc" id="hwLatencyDesc">Compensates phone audio buffer automatically</div>
               </div>
+              <label class="switch">
+                <input type="checkbox" id="autoHwLatencyToggle" checked />
+                <span class="switch-track"></span>
+              </label>
+            </div>
 
-              <div class="auto-cal-card" id="autoCalCard">
-                <button class="secondary-pill-btn secondary-pill-btn--full" id="autoCalibrateBtn" type="button">
-                  Auto Calibrate (Phone Speakers + Mic)
-                </button>
-                <p class="sync-note" id="autoCalibrateStatus">
-                  For open phone speakers only (not headphones): put both phones side-by-side, metronome stopped, then tap Auto Calibrate on the Follower phone.
-                </p>
+            <!-- Live Sync Quality Diagnostics -->
+            <div class="sync-quality-card" id="syncQualityCard" hidden>
+              <div class="sync-quality-top">
+                <span class="sheet-label">SYNC HEALTH</span>
+                <span class="sync-quality-badge" id="syncQualityBadge">READY</span>
+              </div>
+              <div class="sync-quality-metrics">
+                <div class="sync-metric">
+                  <span class="sync-metric-k">LINK</span>
+                  <span class="sync-metric-v" id="syncMetricLink">Cloud</span>
+                </div>
+                <div class="sync-metric">
+                  <span class="sync-metric-k">DELAY</span>
+                  <span class="sync-metric-v" id="syncMetricRtt">—</span>
+                </div>
+                <div class="sync-metric">
+                  <span class="sync-metric-k">JITTER</span>
+                  <span class="sync-metric-v" id="syncMetricJitter">—</span>
+                </div>
+                <div class="sync-metric">
+                  <span class="sync-metric-k">HW COMP</span>
+                  <span class="sync-metric-v" id="syncMetricHw">0ms</span>
+                </div>
               </div>
             </div>
-          </details>
-        </div>
+          </div>
+        </details>
       </div>
+    </div>
+  </div>
+
+  <!-- In-App QR Code Scanner Modal (BarcodeDetector + jsQR fallback) -->
+  <div class="sheet-backdrop" id="qrScannerBackdrop" hidden>
+    <div class="modal-card modal-card--scanner" role="dialog" aria-modal="true" aria-labelledby="qrScannerTitle">
+      <div class="sound-modal-head">
+        <h3 class="sheet-title" id="qrScannerTitle">Scan Room QR</h3>
+        <button class="close-btn" id="closeQrScannerBtn" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="qr-scanner-viewport">
+        <video class="qr-scanner-video" id="qrScannerVideo" playsinline muted autoplay></video>
+        <div class="qr-scanner-reticle" aria-hidden="true"></div>
+      </div>
+      <p class="sync-note qr-scanner-status" id="qrScannerStatus">Point camera at Band Leader's QR code...</p>
+      <button class="secondary-pill-btn secondary-pill-btn--full" id="cancelQrScannerBtn" type="button">
+        Cancel
+      </button>
+    </div>
+  </div>
+
+  <!-- Sound Voice Quick Picker Modal -->
+  <div class="sheet-backdrop" id="soundModalBackdrop" hidden>
+    <div class="modal-card modal-card--sound" role="dialog" aria-modal="true" aria-labelledby="soundModalTitle">
+      <div class="sound-modal-head">
+        <h3 class="sheet-title" id="soundModalTitle">Sound Voice</h3>
+        <button class="close-btn" id="closeSoundModalBtn" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="sound-grid" id="soundGrid"></div>
     </div>
   </div>
 
@@ -819,50 +902,6 @@
       <div class="modal-actions">
         <button class="secondary-pill-btn" id="cancelImportBtn" type="button">Cancel</button>
         <button class="primary-pill-btn" id="confirmImportBtn" type="button">Import & Open</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- First-Time Bluetooth Device Sync Prompt Modal -->
-  <div class="sheet-backdrop" id="btSyncModalBackdrop" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="btSyncModalTitle">
-      <div class="bt-modal-header">
-        <span class="bt-modal-badge" id="btSyncDeviceBadge">Bluetooth Audio</span>
-        <h3 class="sheet-title" id="btSyncModalTitle">Calibrate Bluetooth Delay?</h3>
-      </div>
-      <p class="modal-desc" id="btSyncModalDesc">
-        Bluetooth headphones typically add <strong>150–250 ms</strong> of wireless delay. Calibrating keeps your beat locked with bandmates on wired/speaker setups and aligned with the visual flash.
-      </p>
-      <p class="sync-note">
-        Using the metronome solo by ear without syncing with others? You can skip this anytime.
-      </p>
-      <label class="bt-modal-checkbox-row">
-        <input type="checkbox" id="btPromptDontAskAgain" />
-        <span>Don't ask again for Bluetooth devices</span>
-      </label>
-      <div class="modal-actions">
-        <button class="secondary-pill-btn" id="btSyncSkipBtn" type="button">Skip (Solo)</button>
-        <button class="primary-pill-btn" id="btSyncCalibrateBtn" type="button">Calibrate Now</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- First-Time Welcome Modal (for iOS / high-security browsers where device names are hidden) -->
-  <div class="sheet-backdrop" id="welcomeSyncModalBackdrop" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="welcomeSyncModalTitle">
-      <div class="bt-modal-header">
-        <span class="bt-modal-badge">Welcome to Synctronome</span>
-        <h3 class="sheet-title" id="welcomeSyncModalTitle">Using Bluetooth Headphones?</h3>
-      </div>
-      <p class="modal-desc">
-        For privacy, your browser (such as iOS Safari or strict-security browsers) hides headphone names, so Bluetooth delay can't be auto-detected here.
-      </p>
-      <p class="sync-note">
-        Bluetooth adds ~150–250 ms of delay. If you're playing with a band in <strong>Band Sync</strong> or following the visual beat, run a quick 6-tap calibration in <strong>SYNC</strong>. Practicing solo by ear? Just skip and play!
-      </p>
-      <div class="modal-actions">
-        <button class="secondary-pill-btn" id="welcomeSkipBtn" type="button">Skip (Solo)</button>
-        <button class="primary-pill-btn" id="welcomeSetupBtn" type="button">Set Up Sync</button>
       </div>
     </div>
   </div>

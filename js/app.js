@@ -429,7 +429,14 @@ const syncCalPillLabel = document.getElementById('syncCalPillLabel');
 
 // Settings Sheet
 const settingsBackdrop = document.getElementById('settingsBackdrop');
+const soundModalBackdrop = document.getElementById('soundModalBackdrop');
+const closeSoundModalBtn = document.getElementById('closeSoundModalBtn');
 const soundGrid = document.getElementById('soundGrid');
+const qrScannerBackdrop = document.getElementById('qrScannerBackdrop');
+const closeQrScannerBtn = document.getElementById('closeQrScannerBtn');
+const cancelQrScannerBtn = document.getElementById('cancelQrScannerBtn');
+const qrScannerVideo = document.getElementById('qrScannerVideo');
+const qrScannerStatus = document.getElementById('qrScannerStatus');
 const volumeSlider = document.getElementById('volumeSlider');
 const volumeValue = document.getElementById('volumeValue');
 const accentPowerSlider = document.getElementById('accentPowerSlider');
@@ -472,16 +479,20 @@ const importFileInput = document.getElementById('importFileInput');
 // Band Sync Sheet
 const syncBackdrop = document.getElementById('syncBackdrop');
 const syncSheetBody = document.getElementById('syncSheetBody');
-const syncTabRoomBtn = document.getElementById('syncTabRoomBtn');
-const syncTabCalBtn = document.getElementById('syncTabCalBtn');
-const syncRoomTab = document.getElementById('syncRoomTab');
-const syncCalTab = document.getElementById('syncCalTab');
+const syncStepRoom = document.getElementById('syncStepRoom');
+const syncStepCalibrate = document.getElementById('syncStepCalibrate');
+const syncStepSetlist = document.getElementById('syncStepSetlist');
+const syncOpenSetlistBtn = document.getElementById('syncOpenSetlistBtn');
+const syncGoStageBtn = document.getElementById('syncGoStageBtn');
+const secondaryCalDetails = document.getElementById('secondaryCalDetails');
+const syncQualityCard = document.getElementById('syncQualityCard');
 const syncNameInput = document.getElementById('syncNameInput');
 const syncDisconnectedPanel = document.getElementById('syncDisconnectedPanel');
 const syncConnectedPanel = document.getElementById('syncConnectedPanel');
 const rejoinRoomBanner = document.getElementById('rejoinRoomBanner');
 const rejoinRoomCode = document.getElementById('rejoinRoomCode');
 const rejoinRoomBtn = document.getElementById('rejoinRoomBtn');
+const scanQrJoinBtn = document.getElementById('scanQrJoinBtn');
 const syncAlert = document.getElementById('syncAlert');
 const createRoomBtn = document.getElementById('createRoomBtn');
 const joinRoomForm = document.getElementById('joinRoomForm');
@@ -501,9 +512,6 @@ const syncMetricLink = document.getElementById('syncMetricLink');
 const syncMetricRtt = document.getElementById('syncMetricRtt');
 const syncMetricJitter = document.getElementById('syncMetricJitter');
 const syncMetricHw = document.getElementById('syncMetricHw');
-const syncCheckRow = document.getElementById('syncCheckRow');
-const syncCheckBtn = document.getElementById('syncCheckBtn');
-const jumpToCalBtn = document.getElementById('jumpToCalBtn');
 const syncRttLabel = document.getElementById('syncRttLabel');
 const peerListEl = document.getElementById('peerList');
 const pushSetlistRoomBtn = document.getElementById('pushSetlistRoomBtn');
@@ -546,14 +554,6 @@ const importModalTitle = document.getElementById('importModalTitle');
 const importModalDesc = document.getElementById('importModalDesc');
 const cancelImportBtn = document.getElementById('cancelImportBtn');
 const confirmImportBtn = document.getElementById('confirmImportBtn');
-const btSyncModalBackdrop = document.getElementById('btSyncModalBackdrop');
-const btSyncDeviceBadge = document.getElementById('btSyncDeviceBadge');
-const btPromptDontAskAgain = document.getElementById('btPromptDontAskAgain');
-const btSyncSkipBtn = document.getElementById('btSyncSkipBtn');
-const btSyncCalibrateBtn = document.getElementById('btSyncCalibrateBtn');
-const welcomeSyncModalBackdrop = document.getElementById('welcomeSyncModalBackdrop');
-const welcomeSkipBtn = document.getElementById('welcomeSkipBtn');
-const welcomeSetupBtn = document.getElementById('welcomeSetupBtn');
 const syncOffsetGroup = document.getElementById('syncOffsetGroup');
 const tapCalCard = document.getElementById('tapCalCard');
 const toastEl = document.getElementById('toast');
@@ -569,9 +569,6 @@ let isStageMode = false;
 let isCalibrating = false;
 let detectedOutputLabel = '';
 let lastAutoMatchedOutputLabel = '';
-let pendingBtPromptDevice = '';
-const BT_PROMPT_STORAGE_KEY = 'synctronome:btSyncPrompt';
-const WELCOME_SEEN_STORAGE_KEY = 'synctronome:welcomeSyncSeen';
 const tapCalState = {
   active: false,
   timerId: null,
@@ -593,7 +590,6 @@ let beatBarEls = [];
 let stepCellEls = [];
 let stageStepCellEls = [];
 let tapCalStepCellEls = [];
-let currentSyncTab = 'room';
 let isQrVisible = false;
 let lastQrRoomCode = '';
 let stageBeatBarEls = [];
@@ -608,6 +604,10 @@ let btCalAbortFn = null;
 let btCalAbortReason = '';
 let btCalErrorMap = new Map();
 let btCalActiveTargetCount = 0;
+let qrScannerStream = null;
+let qrScannerRafId = null;
+let qrScannerToken = 0;
+let jsQrLoadPromise = null;
 let pulseTimerId = null;
 let flashTimerId = null;
 let toastTimerId = null;
@@ -1133,10 +1133,14 @@ const bandSync = new BandSyncClient({
     showToast('Playing BT earbud calibration clicks...', 3200);
   },
   onBtCalResult: ({ offsetMs, matchedCount, spreadMs, fromName }) => {
-    bandSync.setLatencyOffsetMs(offsetMs);
-    if (detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel)) {
-      markBtDevicePromptHandled(detectedOutputLabel, 'calibrated', false);
+    const snapBefore = bandSync.getSnapshot();
+    if (snapBefore.offsetProfile === 'speaker') {
+      const matched = detectedOutputLabel
+        ? bandSync.matchProfileForDevice(detectedOutputLabel)
+        : null;
+      bandSync.setOffsetProfile(matched?.id || 'bluetooth');
     }
+    bandSync.setLatencyOffsetMs(offsetMs);
     const sign = offsetMs > 0 ? '+' : '';
     if (btAutoCalStatus) {
       btAutoCalStatus.dataset.calibrated = '1';
@@ -1578,6 +1582,240 @@ function renderStageLock() {
 // ============================================================================
 // Build Static Grids (8 Voices & 12 Rhythm Patterns)
 // ============================================================================
+function openModalLayer(backdropEl, layerName) {
+  if (!backdropEl || !backdropEl.hidden) return;
+  backdropEl.hidden = false;
+  pushUiHistory(layerName);
+}
+
+function closeModalLayer(backdropEl, layerName, { fromHistory = false } = {}) {
+  if (backdropEl) backdropEl.hidden = true;
+  if (!fromHistory) {
+    popUiHistoryTo(layerName);
+  }
+}
+
+function openSoundModal() {
+  openModalLayer(soundModalBackdrop, 'sound');
+}
+
+function closeSoundModal(opts) {
+  closeModalLayer(soundModalBackdrop, 'sound', opts);
+}
+
+function extractRoomCodeFromQr(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return null;
+  const hashMatch = text.match(/#room=([A-Za-z0-9]{3,8})/i);
+  if (hashMatch) return normalizeRoomCode(hashMatch[1]);
+  const queryMatch = text.match(/[?&]room=([A-Za-z0-9]{3,8})/i);
+  if (queryMatch) return normalizeRoomCode(queryMatch[1]);
+  if (/^[A-Za-z0-9\s-]{3,12}$/.test(text)) {
+    const clean = normalizeRoomCode(text);
+    return clean.length >= 3 ? clean : null;
+  }
+  return null;
+}
+
+function loadJsQrFallback() {
+  if (typeof window.jsQR === 'function') {
+    return Promise.resolve(window.jsQR);
+  }
+  if (jsQrLoadPromise) return jsQrLoadPromise;
+  jsQrLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = './js/jsqr.js';
+    script.async = true;
+    script.onload = () => {
+      if (typeof window.jsQR === 'function') resolve(window.jsQR);
+      else reject(new Error('QR decoder failed to initialize'));
+    };
+    script.onerror = () => reject(new Error('Could not load QR decoder'));
+    document.head.appendChild(script);
+  });
+  return jsQrLoadPromise;
+}
+
+function closeQrScanner({ fromHistory = false } = {}) {
+  qrScannerToken += 1;
+  if (qrScannerRafId !== null) {
+    cancelAnimationFrame(qrScannerRafId);
+    qrScannerRafId = null;
+  }
+  if (qrScannerStream) {
+    qrScannerStream.getTracks().forEach((t) => {
+      try {
+        t.stop();
+      } catch {
+        // ignore
+      }
+    });
+    qrScannerStream = null;
+  }
+  if (qrScannerVideo) {
+    try {
+      qrScannerVideo.pause();
+      qrScannerVideo.srcObject = null;
+    } catch {
+      // ignore
+    }
+  }
+  if (qrScannerBackdrop) qrScannerBackdrop.hidden = true;
+  if (!fromHistory) {
+    popUiHistoryTo('qrScanner');
+  }
+}
+
+async function performJoinRoom(rawCode, verb = 'Joined') {
+  const code = normalizeRoomCode(rawCode);
+  engine.unlockAudio();
+  if (engine.isPlaying) {
+    engine.stop();
+    releaseWakeLock();
+    renderPlayState();
+  }
+  joinRoomInput.value = code;
+  const ok = await bandSync.joinRoom(code);
+  if (ok) {
+    showToast(`${verb} ${code} · Audio armed`);
+  }
+  return ok;
+}
+
+function stepActiveSong(delta, { allowRamp = false } = {}) {
+  const sl = getActiveSetlist();
+  if (!sl || sl.songs.length === 0) return;
+  const baseIdx = activeSongIndex >= 0 ? activeSongIndex : 0;
+  const targetIdx = (baseIdx + delta + sl.songs.length) % sl.songs.length;
+  if (allowRamp && state.stageRampBars > 0 && engine.isPlaying && !isFollowerLocked()) {
+    transitionToSongInStage(targetIdx);
+  } else {
+    loadSongAtIndex(targetIdx, { restartIfPlaying: true });
+  }
+}
+
+async function openQrScanner() {
+  if (!qrScannerBackdrop || !qrScannerVideo) return;
+  engine.unlockAudio();
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showToast('Camera unavailable here — enter room code manually', 3200);
+    return;
+  }
+
+  const myToken = ++qrScannerToken;
+  const wasHidden = qrScannerBackdrop.hidden;
+  qrScannerBackdrop.hidden = false;
+  if (wasHidden) pushUiHistory('qrScanner');
+  if (qrScannerStatus) {
+    qrScannerStatus.textContent = 'Starting camera...';
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+      audio: false,
+    });
+    if (myToken !== qrScannerToken || qrScannerBackdrop.hidden) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    qrScannerStream = stream;
+    qrScannerVideo.srcObject = stream;
+    await qrScannerVideo.play();
+
+    let nativeDetector = null;
+    if (typeof window.BarcodeDetector === 'function') {
+      try {
+        const formats =
+          typeof window.BarcodeDetector.getSupportedFormats === 'function'
+            ? await window.BarcodeDetector.getSupportedFormats()
+            : ['qr_code'];
+        if (formats.includes('qr_code')) {
+          nativeDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        }
+      } catch {
+        nativeDetector = null;
+      }
+    }
+
+    let jsQrFn = null;
+    let canvas = null;
+    let ctx2d = null;
+    if (!nativeDetector) {
+      if (qrScannerStatus) qrScannerStatus.textContent = 'Loading QR scanner...';
+      jsQrFn = await loadJsQrFallback();
+      if (myToken !== qrScannerToken || qrScannerBackdrop.hidden) return;
+      canvas = document.createElement('canvas');
+      ctx2d = canvas.getContext('2d', { willReadFrequently: true });
+    }
+
+    if (qrScannerStatus) {
+      qrScannerStatus.textContent = "Point camera at Band Leader's QR code...";
+    }
+
+    let lastScanAt = 0;
+    const scanLoop = async (ts) => {
+      if (myToken !== qrScannerToken || qrScannerBackdrop.hidden) return;
+      if (ts - lastScanAt >= 110 && qrScannerVideo.readyState >= 2 && qrScannerVideo.videoWidth > 0) {
+        lastScanAt = ts;
+        let rawValue = null;
+        try {
+          if (nativeDetector) {
+            const barcodes = await nativeDetector.detect(qrScannerVideo);
+            if (barcodes && barcodes.length > 0) {
+              rawValue = barcodes[0].rawValue || '';
+            }
+          } else if (jsQrFn && ctx2d) {
+            const vw = qrScannerVideo.videoWidth;
+            const vh = qrScannerVideo.videoHeight;
+            const scale = Math.min(1, 480 / Math.max(vw, vh));
+            const cw = Math.max(1, Math.round(vw * scale));
+            const ch = Math.max(1, Math.round(vh * scale));
+            if (canvas.width !== cw || canvas.height !== ch) {
+              canvas.width = cw;
+              canvas.height = ch;
+            }
+            ctx2d.drawImage(qrScannerVideo, 0, 0, cw, ch);
+            const imgData = ctx2d.getImageData(0, 0, cw, ch);
+            const decoded = jsQrFn(imgData.data, cw, ch, { inversionAttempts: 'dontInvert' });
+            if (decoded && decoded.data) {
+              rawValue = decoded.data;
+            }
+          }
+        } catch {
+          // ignore transient frame error
+        }
+
+        if (rawValue) {
+          const code = extractRoomCodeFromQr(rawValue);
+          if (code) {
+            closeQrScanner();
+            await performJoinRoom(code, 'Scanned & joined');
+            return;
+          } else if (qrScannerStatus) {
+            qrScannerStatus.textContent = 'Not a Synctronome room QR — keep scanning...';
+          }
+        }
+      }
+      qrScannerRafId = requestAnimationFrame(scanLoop);
+    };
+
+    qrScannerRafId = requestAnimationFrame(scanLoop);
+  } catch (err) {
+    const msg =
+      err?.name === 'NotAllowedError'
+        ? 'Camera permission denied. Allow camera access or enter room code manually.'
+        : 'Camera unavailable (HTTPS required) — enter room code manually.';
+    if (qrScannerStatus) qrScannerStatus.textContent = msg;
+    showToast('Camera unavailable — enter room code manually', 3200);
+  }
+}
+
 function buildSoundGrid() {
   soundGrid.innerHTML = '';
   SOUND_VOICES.forEach((voice) => {
@@ -1593,6 +1831,7 @@ function buildSoundGrid() {
       renderSound();
       renderSongBar();
       savePreferences(state);
+      closeSoundModal();
     });
     soundGrid.appendChild(btn);
   });
@@ -2454,22 +2693,15 @@ function escapeHtml(str) {
 }
 
 function openImportModal(setlist, title, desc) {
-  const wasHidden = importModalBackdrop.hidden;
   pendingImportSetlist = setlist;
   importModalTitle.textContent = title;
   importModalDesc.textContent = desc;
-  importModalBackdrop.hidden = false;
-  if (wasHidden) {
-    pushUiHistory('import');
-  }
+  openModalLayer(importModalBackdrop, 'import');
 }
 
-function closeImportModal({ fromHistory = false } = {}) {
+function closeImportModal(opts) {
   pendingImportSetlist = null;
-  importModalBackdrop.hidden = true;
-  if (!fromHistory) {
-    popUiHistoryTo('import');
-  }
+  closeModalLayer(importModalBackdrop, 'import', opts);
 }
 
 function commitImportSetlist() {
@@ -2513,20 +2745,15 @@ function getRoomInviteUrl(code) {
   return `${window.location.origin}${window.location.pathname}#room=${code}`;
 }
 
-function setSyncSheetTab(tab) {
-  const next = tab === 'calibrate' ? 'calibrate' : 'room';
-  currentSyncTab = next;
-  if (syncTabRoomBtn) {
-    syncTabRoomBtn.classList.toggle('is-active', next === 'room');
-    syncTabRoomBtn.setAttribute('aria-selected', String(next === 'room'));
+function scrollSyncToSection(section = 'room') {
+  if (!syncSheetBody) return;
+  if (section === 'calibrate' && syncStepCalibrate) {
+    requestAnimationFrame(() => {
+      syncStepCalibrate.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  } else {
+    syncSheetBody.scrollTop = 0;
   }
-  if (syncTabCalBtn) {
-    syncTabCalBtn.classList.toggle('is-active', next === 'calibrate');
-    syncTabCalBtn.setAttribute('aria-selected', String(next === 'calibrate'));
-  }
-  if (syncRoomTab) syncRoomTab.hidden = next !== 'room';
-  if (syncCalTab) syncCalTab.hidden = next !== 'calibrate';
-  if (syncSheetBody) syncSheetBody.scrollTop = 0;
 }
 
 function renderRoomQr(code) {
@@ -2585,6 +2812,9 @@ function renderSyncUI(snap) {
   openSyncBtn.classList.toggle('is-sync-warning', isWarning);
 
   // Primary Band Sync Quick Bar title + subtitle
+  if (syncQualityCard) syncQualityCard.hidden = !connected;
+  if (syncStepSetlist) syncStepSetlist.hidden = !(connected && snap.isLeader);
+
   if (connected) {
     if (snap.isLeader) {
       syncNavLabel.textContent = `LEADER · ${snap.roomCode}`;
@@ -2630,6 +2860,9 @@ function renderSyncUI(snap) {
     syncCalPillLabel.textContent = `${shortName ? `${shortName.trim()} ` : ''}${sign}${snap.latencyOffsetMs}ms`;
     openSyncCalBtn.classList.toggle('has-offset', snap.latencyOffsetMs !== 0 || activeProf?.id !== 'speaker');
   }
+
+  if (syncQualityCard) syncQualityCard.hidden = !connected;
+  if (syncStepSetlist) syncStepSetlist.hidden = !(connected && snap.isLeader);
 
   if (connected) {
     syncStatusBadge.hidden = false;
@@ -2681,6 +2914,9 @@ function renderSyncUI(snap) {
   } else {
     syncAlert.hidden = true;
   }
+
+  if (syncQualityCard) syncQualityCard.hidden = !connected;
+  if (syncStepSetlist) syncStepSetlist.hidden = !(connected && snap.isLeader);
 
   if (connected) {
     roomCodeDisplay.textContent = snap.roomCode;
@@ -2741,11 +2977,6 @@ function renderSyncUI(snap) {
       }
       syncQualityBadge.textContent = grade;
       syncQualityBadge.className = `sync-quality-badge${gradeClass ? ` ${gradeClass}` : ''}`;
-    }
-
-    if (syncCheckBtn) {
-      syncCheckBtn.hidden = !snap.isLeader;
-      syncCheckBtn.disabled = engine.isPlaying || tapCalState.active || isCalibrating;
     }
 
     syncRttLabel.textContent = snap.isLeader
@@ -2879,7 +3110,10 @@ function renderSyncUI(snap) {
 
   if (earMatchCard && earMatchBtn) {
     earMatchCard.hidden = !connected;
-    if (connected) {
+    if (syncQualityCard) syncQualityCard.hidden = !connected;
+  if (syncStepSetlist) syncStepSetlist.hidden = !(connected && snap.isLeader);
+
+  if (connected) {
       earMatchBtn.hidden = !snap.isLeader;
       earMatchBtn.disabled = engine.isPlaying || tapCalState.active || isCalibrating;
       if (earMatchStatus) {
@@ -2980,40 +3214,28 @@ stagePagesViewport.addEventListener(
   { passive: true }
 );
 
-stagePrevSongBtn.addEventListener('click', () => {
-  const sl = getActiveSetlist();
-  if (!sl || sl.songs.length === 0) return;
-  const prev =
-    activeSongIndex >= 0
-      ? (activeSongIndex - 1 + sl.songs.length) % sl.songs.length
-      : 0;
-  if (state.stageRampBars > 0 && engine.isPlaying && !isFollowerLocked()) {
-    transitionToSongInStage(prev);
-  } else {
-    loadSongAtIndex(prev, { restartIfPlaying: true });
-  }
-});
+stagePrevSongBtn.addEventListener('click', () => stepActiveSong(-1, { allowRamp: true }));
+stageNextSongBtn.addEventListener('click', () => stepActiveSong(1, { allowRamp: true }));
 
-stageNextSongBtn.addEventListener('click', () => {
-  const sl = getActiveSetlist();
-  if (!sl || sl.songs.length === 0) return;
-  const next =
-    activeSongIndex >= 0 ? (activeSongIndex + 1) % sl.songs.length : 0;
-  if (state.stageRampBars > 0 && engine.isPlaying && !isFollowerLocked()) {
-    transitionToSongInStage(next);
-  } else {
-    loadSongAtIndex(next, { restartIfPlaying: true });
-  }
-});
-
-const openSyncSheet = (tab = 'room') => {
+const openSyncSheet = (section = 'room') => {
   refreshAudioOutputDetection({ autoSwitch: true });
-  setSyncSheetTab(tab);
   renderSyncUI(bandSync.getSnapshot());
   openSheet(syncBackdrop);
+  scrollSyncToSection(section);
 };
 
 // Sheet Open / Close
+if (currentSoundPill) {
+  currentSoundPill.addEventListener('click', () => openSoundModal());
+}
+if (closeSoundModalBtn) {
+  closeSoundModalBtn.addEventListener('click', () => closeSoundModal());
+}
+if (soundModalBackdrop) {
+  soundModalBackdrop.addEventListener('click', (e) => {
+    if (e.target === soundModalBackdrop) closeSoundModal();
+  });
+}
 openSettingsBtn.addEventListener('click', () => openSheet(settingsBackdrop));
 openRhythmBtn.addEventListener('click', () => openSheet(rhythmBackdrop));
 openSetlistBtn.addEventListener('click', () => {
@@ -3027,31 +3249,40 @@ if (openSyncCalBtn) {
 syncStatusBadge.addEventListener('click', () => openSyncSheet('room'));
 stageSyncPill.addEventListener('click', () => openSyncSheet('room'));
 
-if (syncTabRoomBtn) {
-  syncTabRoomBtn.addEventListener('click', () => setSyncSheetTab('room'));
+if (syncOpenSetlistBtn) {
+  syncOpenSetlistBtn.addEventListener('click', () => {
+    closeAllSheets();
+    renderSetlistUI();
+    openSheet(setlistBackdrop);
+  });
 }
-if (syncTabCalBtn) {
-  syncTabCalBtn.addEventListener('click', () => setSyncSheetTab('calibrate'));
+if (syncGoStageBtn) {
+  syncGoStageBtn.addEventListener('click', () => {
+    closeAllSheets();
+    enterStageMode();
+  });
 }
-if (jumpToCalBtn) {
-  jumpToCalBtn.addEventListener('click', () => setSyncSheetTab('calibrate'));
+
+if (scanQrJoinBtn) {
+  scanQrJoinBtn.addEventListener('click', () => openQrScanner());
+}
+if (closeQrScannerBtn) {
+  closeQrScannerBtn.addEventListener('click', () => closeQrScanner());
+}
+if (cancelQrScannerBtn) {
+  cancelQrScannerBtn.addEventListener('click', () => closeQrScanner());
+}
+if (qrScannerBackdrop) {
+  qrScannerBackdrop.addEventListener('click', (e) => {
+    if (e.target === qrScannerBackdrop) closeQrScanner();
+  });
 }
 
 if (rejoinRoomBtn) {
   rejoinRoomBtn.addEventListener('click', async () => {
     const code = loadRecentRoomCode();
     if (!code) return;
-    engine.unlockAudio();
-    if (engine.isPlaying) {
-      engine.stop();
-      releaseWakeLock();
-      renderPlayState();
-    }
-    joinRoomInput.value = code;
-    const ok = await bandSync.joinRoom(code);
-    if (ok) {
-      showToast(`Rejoined ${code} · Audio armed`);
-    }
+    await performJoinRoom(code, 'Rejoined');
   });
 }
 
@@ -3064,20 +3295,6 @@ if (toggleQrBtn) {
       requestAnimationFrame(() => {
         roomQrCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       });
-    }
-  });
-}
-
-if (syncCheckBtn) {
-  syncCheckBtn.addEventListener('click', () => {
-    if (!bandSync.isLeader) return;
-    if (engine.isPlaying || tapCalState.active || isCalibrating) {
-      showToast('Stop the metronome first to run Sync Check');
-      return;
-    }
-    const localTimes = bandSync.broadcastSyncCheck(4, 650, bandSync.isP2pActive ? 420 : 750, false);
-    if (localTimes) {
-      playSyncCheckSequence(localTimes, 'Sync Check: 4 unison clicks sent to band');
     }
   });
 }
@@ -3254,19 +3471,8 @@ tapBtn.addEventListener('pointerdown', (e) => {
 playBtn.addEventListener('click', togglePlay);
 
 // Active Song Bar Navigation
-prevSongBtn.addEventListener('click', () => {
-  const sl = getActiveSetlist();
-  if (!sl || sl.songs.length === 0) return;
-  const prev = (activeSongIndex - 1 + sl.songs.length) % sl.songs.length;
-  loadSongAtIndex(prev, { restartIfPlaying: true });
-});
-
-nextSongBtn.addEventListener('click', () => {
-  const sl = getActiveSetlist();
-  if (!sl || sl.songs.length === 0) return;
-  const next = (activeSongIndex + 1) % sl.songs.length;
-  loadSongAtIndex(next, { restartIfPlaying: true });
-});
+prevSongBtn.addEventListener('click', () => stepActiveSong(-1));
+nextSongBtn.addEventListener('click', () => stepActiveSong(1));
 
 saveSongBtn.addEventListener('click', updateActiveSong);
 updateActiveSongBtn.addEventListener('click', updateActiveSong);
@@ -3525,28 +3731,18 @@ createRoomBtn.addEventListener('click', async () => {
   engine.unlockAudio();
   const code = await bandSync.createRoom();
   if (bandSync.isConnected) {
+    isQrVisible = true;
+    renderRoomQr(bandSync.roomCode || code);
     if (engine.isPlaying) {
       emitLeaderStateNow();
     }
-    showToast(`Room ${code} created`);
+    showToast(`Room ${code} created · QR ready to scan`);
   }
 });
 
 joinRoomForm.addEventListener('submit', async (e) => {
   e.preventDefault();
-  // Synchronously unlock Web Audio on iOS/Android inside the tap gesture
-  engine.unlockAudio();
-  if (engine.isPlaying) {
-    engine.stop();
-    releaseWakeLock();
-    renderPlayState();
-  }
-  const code = normalizeRoomCode(joinRoomInput.value);
-  joinRoomInput.value = code;
-  const ok = await bandSync.joinRoom(code);
-  if (ok) {
-    showToast(`Joined ${code} · Audio armed`);
-  }
+  await performJoinRoom(joinRoomInput.value, 'Joined');
 });
 
 copyRoomLinkBtn.addEventListener('click', () => {
@@ -3646,229 +3842,18 @@ function cleanAudioOutputLabel(rawLabel) {
     .trim();
 }
 
-function loadBtPromptState() {
-  const fallback = { skippedAll: false, devices: {} };
-  try {
-    const raw = localStorage.getItem(BT_PROMPT_STORAGE_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw);
-    return {
-      skippedAll: Boolean(parsed?.skippedAll),
-      devices: parsed?.devices && typeof parsed.devices === 'object' ? parsed.devices : {},
-    };
-  } catch {
-    return fallback;
-  }
-}
-
-function saveBtPromptState(nextState) {
-  try {
-    localStorage.setItem(BT_PROMPT_STORAGE_KEY, JSON.stringify(nextState));
-  } catch {
-    // ignore
-  }
-}
-
-function markBtDevicePromptHandled(deviceLabel, status, skipAll = false) {
-  const promptState = loadBtPromptState();
-  if (deviceLabel) {
-    promptState.devices[deviceLabel.trim().toLowerCase()] = status;
-  }
-  if (skipAll) {
-    promptState.skippedAll = true;
-  }
-  saveBtPromptState(promptState);
-}
-
-// Known Bluetooth protocol tags and popular wireless headphone/earbud/speaker models
-const BLUETOOTH_DEVICE_PATTERNS = [
-  /\b(bluetooth|a2dp|hfp|hands-free|tws|true\s*wireless|bt)\b/i,
-  /\b(airpods|earbuds|buds|headset)\b/i,
-  // Apple / Beats
-  /\b(powerbeats|beats\s*(fit|studio\s*buds|solo\s*buds|flex|x))\b/i,
-  // Sony
-  /\b(wh-\d+[a-z0-9]*|wf-\d+[a-z0-9]*|wi-\d+[a-z0-9]*|linkbuds|inzone\s*buds)\b/i,
-  // Google / Samsung / Huawei / Xiaomi / OPPO / OnePlus / Realme / Nothing
-  /\b(pixel\s*buds|galaxy\s*buds\d*|freebuds|freelace|redmi\s*buds|xiaomi\s*buds|mi\s*true\s*wireless|enco\s*(air|free|x\d*)|oneplus\s*buds|realme\s*buds|nothing\s*ear|cmf\s*buds)\b|\bear\s*\((?:\d+|a)\)/i,
-  // Bose
-  /\b(qc\s*\d+[a-z0-9]*|quietcomfort|soundlink|ultra\s*open|bose\s*(qc|quietcomfort|soundlink|sport|frames|ultra))\b/i,
-  // Soundcore / Anker
-  /\b(soundcore|liberty\s*(air|\d+[a-z0-9]*)|space\s*(a\d+|q\d+|one)|life\s*(q\d+|p\d+|a\d+)|sport\s*x\d*)\b/i,
-  // Shokz / AfterShokz
-  /\b(shokz|aftershokz|openrun|openfit|openmove|openswim)\b/i,
-  // Sennheiser / Audio-Technica / Technics / Shure / B&W / B&O
-  /\b(momentum|accentum|cx\s*(plus|true\s*wireless)|ath-[a-z0-9-]*bt[a-z0-9]*|ath-cks\d*tw[a-z0-9]*|ath-twx\d*|ath-sq\d*tw|eah-az\d+[a-z0-9]*|eah-a\d+|aonic|beoplay\s*(ex|eq|hx|h\d+|eleven)|px[78]\s*s?\d*|pi[5678]s?\d*)\b/i,
-  // JBL / Marshall / Jabra / Skullcandy / Edifier
-  /\b(jbl\s*(tour|live|tune|reflect|endurance|wave|vibe|flip|charge|go|clip|quantum\s*tws)|marshall\s*(motif|minor|major|monitor|emberton|middleton)|jabra\s*(elite|evolve|talk)|skullcandy|crusher\s*anc|edifier\s*(nb|w\d+nb|stax))\b/i,
-];
+const BLUETOOTH_KEYWORD_RE =
+  /\b(bluetooth|a2dp|hfp|hands-free|tws|true\s*wireless|bt|airpods|earbuds|buds|headset|wireless|anc|beats|linkbuds|bose|soundcore|shokz|jabra|edifier)\b/i;
 
 function isLikelyBluetoothLabel(label) {
   const clean = String(label || '').trim();
-  if (!clean) return false;
-  return BLUETOOTH_DEVICE_PATTERNS.some((pattern) => pattern.test(clean));
+  return Boolean(clean && BLUETOOTH_KEYWORD_RE.test(clean));
 }
 
-function openBtSyncModal(deviceLabel) {
-  if (!btSyncModalBackdrop || !btSyncModalBackdrop.hidden) return;
-  pendingBtPromptDevice = deviceLabel;
-  if (btSyncDeviceBadge) btSyncDeviceBadge.textContent = deviceLabel;
-  if (btPromptDontAskAgain) btPromptDontAskAgain.checked = false;
-  btSyncModalBackdrop.hidden = false;
-  pushUiHistory('btPrompt');
-}
-
-function closeBtSyncModal({ fromHistory = false } = {}) {
-  pendingBtPromptDevice = '';
-  if (btSyncModalBackdrop) btSyncModalBackdrop.hidden = true;
-  if (!fromHistory) {
-    popUiHistoryTo('btPrompt');
-  }
-}
-
-function maybePromptBluetoothSync(deviceLabel) {
-  if (!deviceLabel || !isLikelyBluetoothLabel(deviceLabel)) return;
-  if (bandSync.matchProfileForDevice(deviceLabel)) return;
-  const promptState = loadBtPromptState();
-  const norm = deviceLabel.trim().toLowerCase();
-  if (promptState.skippedAll || promptState.devices[norm]) return;
-  openBtSyncModal(deviceLabel);
-}
-
-if (btSyncSkipBtn) {
-  btSyncSkipBtn.addEventListener('click', () => {
-    const dev = pendingBtPromptDevice;
-    const skipAll = Boolean(btPromptDontAskAgain?.checked);
-    markBtDevicePromptHandled(dev, 'skipped', skipAll);
-    closeBtSyncModal();
-    showToast(skipAll ? 'Bluetooth sync prompts disabled' : 'Skipped — solo mode ready');
-  });
-}
-
-if (btSyncCalibrateBtn) {
-  btSyncCalibrateBtn.addEventListener('click', () => {
-    const dev = pendingBtPromptDevice;
-    markBtDevicePromptHandled(dev, 'calibrated', false);
-    if (dev) {
-      const existing = bandSync.matchProfileForDevice(dev);
-      if (existing) {
-        bandSync.setOffsetProfile(existing.id);
-      } else if (dev.trim().toLowerCase() === 'bluetooth') {
-        bandSync.setOffsetProfile('bluetooth');
-      } else {
-        bandSync.addOffsetProfile(dev, -160, dev);
-      }
-    }
-    closeBtSyncModal();
-
-    if (engine.isPlaying && !bandSync.isConnected) {
-      engine.stop();
-      releaseWakeLock();
-      renderPlayState();
-    }
-    openSyncSheet('calibrate');
-    if (tapCalCard) {
-      requestAnimationFrame(() => {
-        tapCalCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      });
-    }
-    if (!engine.isPlaying && !bandSync.isLeaderPlaying) {
-      startTapCalibration();
-    }
-  });
-}
-
-if (btSyncModalBackdrop) {
-  btSyncModalBackdrop.addEventListener('click', (e) => {
-    if (e.target === btSyncModalBackdrop) {
-      if (pendingBtPromptDevice) {
-        markBtDevicePromptHandled(
-          pendingBtPromptDevice,
-          'skipped',
-          Boolean(btPromptDontAskAgain?.checked)
-        );
-      }
-      closeBtSyncModal();
-    }
-  });
-}
-
-function hasSeenWelcomeSyncModal() {
-  try {
-    return localStorage.getItem(WELCOME_SEEN_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function markWelcomeSyncModalSeen() {
-  try {
-    localStorage.setItem(WELCOME_SEEN_STORAGE_KEY, '1');
-  } catch {
-    // ignore
-  }
-}
-
-function openWelcomeSyncModal() {
-  if (!welcomeSyncModalBackdrop || !welcomeSyncModalBackdrop.hidden) return;
-  markWelcomeSyncModalSeen();
-  welcomeSyncModalBackdrop.hidden = false;
-  pushUiHistory('welcomePrompt');
-}
-
-function closeWelcomeSyncModal({ fromHistory = false } = {}) {
-  if (welcomeSyncModalBackdrop) welcomeSyncModalBackdrop.hidden = true;
-  if (!fromHistory) {
-    popUiHistoryTo('welcomePrompt');
-  }
-}
-
-function maybeShowWelcomeSyncModal() {
-  if (hasSeenWelcomeSyncModal()) return;
-  if (detectedOutputLabel) return;
-  if (btSyncModalBackdrop && !btSyncModalBackdrop.hidden) return;
-  if (importModalBackdrop && !importModalBackdrop.hidden) return;
-  if (SHEET_BACKDROPS.some((el) => !el.hidden)) return;
-  openWelcomeSyncModal();
-}
-
-if (welcomeSkipBtn) {
-  welcomeSkipBtn.addEventListener('click', () => {
-    markWelcomeSyncModalSeen();
-    closeWelcomeSyncModal();
-  });
-}
-
-if (welcomeSetupBtn) {
-  welcomeSetupBtn.addEventListener('click', () => {
-    markWelcomeSyncModalSeen();
-    closeWelcomeSyncModal();
-    openSyncSheet('calibrate');
-    if (syncOffsetGroup) {
-      requestAnimationFrame(() => {
-        syncOffsetGroup.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-    }
-  });
-}
-
-if (welcomeSyncModalBackdrop) {
-  welcomeSyncModalBackdrop.addEventListener('click', (e) => {
-    if (e.target === welcomeSyncModalBackdrop) {
-      markWelcomeSyncModalSeen();
-      closeWelcomeSyncModal();
-    }
-  });
-}
-
-async function refreshAudioOutputDetection({
-  autoSwitch = false,
-  promptBluetooth = false,
-  welcomeIfHidden = false,
-} = {}) {
+async function refreshAudioOutputDetection({ autoSwitch = false } = {}) {
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
     detectedOutputLabel = '';
     renderOffsetProfilesUI(bandSync.getSnapshot());
-    if (welcomeIfHidden) maybeShowWelcomeSyncModal();
     return;
   }
   try {
@@ -3883,27 +3868,23 @@ async function refreshAudioOutputDetection({
       if (matched && matched.id !== bandSync.getSnapshot().offsetProfile) {
         bandSync.setOffsetProfile(matched.id);
         showToast(`Output detected: ${matched.name}`);
+      } else if (!matched && isLikelyBluetoothLabel(nextLabel) && bandSync.getSnapshot().offsetProfile === 'speaker') {
+        bandSync.setOffsetProfile('bluetooth');
+        showToast(`Bluetooth detected (${nextLabel}) — switched to Bluetooth profile`, 2800);
       }
       lastAutoMatchedOutputLabel = nextLabel;
     } else if (!nextLabel) {
       lastAutoMatchedOutputLabel = '';
     }
-
-    if (promptBluetooth && nextLabel) {
-      maybePromptBluetoothSync(nextLabel);
-    } else if (welcomeIfHidden && !nextLabel) {
-      maybeShowWelcomeSyncModal();
-    }
   } catch {
     detectedOutputLabel = '';
-    if (welcomeIfHidden) maybeShowWelcomeSyncModal();
   }
   renderOffsetProfilesUI(bandSync.getSnapshot());
 }
 
 if (navigator.mediaDevices?.addEventListener) {
   navigator.mediaDevices.addEventListener('devicechange', () => {
-    refreshAudioOutputDetection({ autoSwitch: true, promptBluetooth: true });
+    refreshAudioOutputDetection({ autoSwitch: true });
   });
 }
 
@@ -4159,9 +4140,6 @@ function handleTapCalPadDown(e) {
 
     stopTapCalibration();
     bandSync.setLatencyOffsetMs(finalOffset);
-    if (detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel)) {
-      markBtDevicePromptHandled(detectedOutputLabel, 'calibrated', false);
-    }
 
     const sign = finalOffset > 0 ? '+' : '';
     const outlierNote =
@@ -4202,8 +4180,12 @@ offsetNudgeButtons.forEach((btn) => {
   });
 });
 
-function detectChirpOnsetMs(chunks, sampleRate, startMs, endMs, noiseRms) {
-  return detectChirpOnsetCrossCorr(chunks, sampleRate, startMs, endMs, noiseRms);
+async function beginMicCaptureWithAmbient() {
+  const recorder = await engine.startMicCapture();
+  const ambientStart = performance.now();
+  await new Promise((r) => setTimeout(r, 340));
+  const ambientEnd = performance.now();
+  return { recorder, ambientStart, ambientEnd };
 }
 
 async function runLeaderBtCalibration() {
@@ -4269,10 +4251,9 @@ async function runLeaderBtCalibration() {
   let recorder = null;
   let progressTimer = null;
   try {
-    recorder = await engine.startMicCapture();
-    const ambientStart = performance.now();
-    await new Promise((r) => setTimeout(r, 340));
-    const ambientEnd = performance.now();
+    const cap = await beginMicCaptureWithAmbient();
+    recorder = cap.recorder;
+    const { ambientStart, ambientEnd } = cap;
 
     const baseMasterMs = performance.now() + 800;
     const plan = buildLeaderBtBatchSchedule(targets, baseMasterMs);
@@ -4344,7 +4325,7 @@ async function runLeaderBtCalibration() {
     const noiseRms = computeAmbientRms(chunks, sampleRate, ambientStart + 40, ambientEnd);
     const leaderDelays = [];
     for (const lt of plan.leaderTimes) {
-      const heardL = detectChirpOnsetMs(chunks, sampleRate, lt - 60, lt + 420, noiseRms);
+      const heardL = detectChirpOnsetCrossCorr(chunks, sampleRate, lt - 60, lt + 420, noiseRms);
       if (heardL !== null) {
         leaderDelays.push(heardL - lt);
       }
@@ -4370,7 +4351,7 @@ async function runLeaderBtCalibration() {
       }
       const memberDelays = [];
       for (const ft of tp.times) {
-        const heardF = detectChirpOnsetMs(chunks, sampleRate, ft - 60, ft + 520, noiseRms);
+        const heardF = detectChirpOnsetCrossCorr(chunks, sampleRate, ft - 60, ft + 520, noiseRms);
         if (heardF !== null) {
           memberDelays.push(heardF - ft);
         }
@@ -4456,10 +4437,9 @@ async function runAcousticCalibration() {
 
   let recorder = null;
   try {
-    recorder = await engine.startMicCapture();
-    const ambientStart = performance.now();
-    await new Promise((r) => setTimeout(r, 340));
-    const ambientEnd = performance.now();
+    const cap = await beginMicCaptureWithAmbient();
+    recorder = cap.recorder;
+    const { ambientStart, ambientEnd } = cap;
 
     const baseLocalMs = performance.now() + 650;
     const leaderLocalTimes = [baseLocalMs, baseLocalMs + 1100, baseLocalMs + 2200];
@@ -4484,14 +4464,14 @@ async function runAcousticCalibration() {
     const pairOffsets = [];
 
     for (let k = 0; k < 3; k++) {
-      const heardL = detectChirpOnsetMs(
+      const heardL = detectChirpOnsetCrossCorr(
         chunks,
         sampleRate,
         leaderLocalTimes[k] - 80,
         leaderLocalTimes[k] + 420,
         noiseRms
       );
-      const heardF = detectChirpOnsetMs(
+      const heardF = detectChirpOnsetCrossCorr(
         chunks,
         sampleRate,
         followerLocalTimes[k] - 80,
@@ -4527,7 +4507,6 @@ async function runAcousticCalibration() {
         : `Calibration error: ${err?.message || 'Mic unavailable'}`;
     showToast('Microphone unavailable for calibration');
   } finally {
-    btCalAbortFn = null;
     if (recorder) recorder.stop();
     isCalibrating = false;
     renderSyncUI(bandSync.getSnapshot());
@@ -4584,10 +4563,10 @@ window.addEventListener('popstate', (e) => {
   const targetDepth = e.state?.syncUiDepth ?? 0;
   while (uiHistoryStack.length > targetDepth) {
     const top = uiHistoryStack.pop();
-    if (top === 'welcomePrompt') {
-      closeWelcomeSyncModal({ fromHistory: true });
-    } else if (top === 'btPrompt') {
-      closeBtSyncModal({ fromHistory: true });
+    if (top === 'sound') {
+      closeSoundModal({ fromHistory: true });
+    } else if (top === 'qrScanner') {
+      closeQrScanner({ fromHistory: true });
     } else if (top === 'import') {
       closeImportModal({ fromHistory: true });
     } else if (top === 'sheet') {
@@ -4600,6 +4579,7 @@ window.addEventListener('popstate', (e) => {
 
 // Stop audio & room connection when navigating away / closing page (keep playing on app switch / lock screen)
 function handlePageLeave() {
+  closeQrScanner();
   cancelCountIn();
   engine.shutdown();
   releaseWakeLock();
@@ -4643,15 +4623,8 @@ document.addEventListener('keydown', (e) => {
     }
     togglePlay();
   } else if (e.key === 'Escape') {
-    if (pendingBtPromptDevice) {
-      markBtDevicePromptHandled(
-        pendingBtPromptDevice,
-        'skipped',
-        Boolean(btPromptDontAskAgain?.checked)
-      );
-    }
-    closeWelcomeSyncModal();
-    closeBtSyncModal();
+    closeQrScanner();
+    closeSoundModal();
     closeImportModal();
     closeAllSheets();
     if (isStageMode) exitStageMode();
@@ -4697,8 +4670,7 @@ function handleIncomingHash() {
     history.replaceState(null, '', window.location.pathname + window.location.search);
     if (code.length >= 3) {
       joinRoomInput.value = code;
-      setSyncSheetTab('room');
-      openSheet(syncBackdrop);
+      openSyncSheet('room');
       showToast(`Tap "Join & Arm" to enter room ${code}`, 3200);
     }
     return true;
@@ -4713,7 +4685,6 @@ window.addEventListener('hashchange', handleIncomingHash);
 // ============================================================================
 if (appVersionBadge) appVersionBadge.textContent = APP_VERSION;
 if (creditVersionText) creditVersionText.textContent = APP_VERSION;
-setSyncSheetTab('room');
 buildSoundGrid();
 buildPatternGrid();
 syncEngineWithState();
@@ -4738,11 +4709,7 @@ if (!hasIncomingHash) {
     loadSongAtIndex(0, { broadcast: false });
   }
 }
-refreshAudioOutputDetection({
-  autoSwitch: true,
-  promptBluetooth: true,
-  welcomeIfHidden: !hasIncomingHash,
-});
+refreshAudioOutputDetection({ autoSwitch: true });
 
 // Register Service Worker for offline PWA support
 if ('serviceWorker' in navigator) {

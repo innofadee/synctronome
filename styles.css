@@ -610,10 +610,17 @@ button:active:not(:disabled) {
 .main {
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: clamp(8px, 1.8vh, 16px);
+  gap: clamp(6px, 1.4vh, 14px);
+}
+
+.main::-webkit-scrollbar {
+  display: none;
 }
 
 /* Beat Visualizer (4 Accent Levels) */
@@ -839,13 +846,29 @@ button:active:not(:disabled) {
 }
 
 .sound-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  color: var(--accent);
+  color: var(--accent-bright);
   background: var(--accent-soft);
+  border: 1px solid rgba(var(--flash-rgb), 0.45);
   padding: 2px 8px;
   border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+
+.sound-pill::after {
+  content: '▾';
+  font-size: 9px;
+  opacity: 0.85;
+}
+
+.sound-pill:active {
+  transform: scale(0.96);
 }
 
 /* BPM Hero Section */
@@ -854,9 +877,9 @@ button:active:not(:disabled) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  flex: 1;
-  min-height: 0;
-  gap: clamp(6px, 1.5vh, 13px);
+  flex: 1 0 auto;
+  gap: clamp(5px, 1.3vh, 12px);
+  padding: 2px 0;
 }
 
 .status-row {
@@ -1356,40 +1379,54 @@ button:active:not(:disabled) {
   -webkit-overflow-scrolling: touch;
 }
 
-/* Band Sync Sheet Tabs & New Sync Utilities */
-.sync-tab-bar {
+/* Band Sync Single-Page Rundown */
+.sync-rundown-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sync-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sync-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 12px;
+  font-weight: 900;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  padding: 4px;
-  margin-bottom: 12px;
-  border-radius: var(--radius-md);
-  background: var(--bg);
-  border: 1px solid var(--border);
+  place-items: center;
   flex-shrink: 0;
 }
 
-.sync-tab-btn {
-  height: 38px;
-  border-radius: var(--radius-sm);
-  font-size: 12px;
+.sync-section-title {
+  font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.04em;
-  color: var(--text-muted);
-  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+  text-transform: uppercase;
+  color: var(--text);
 }
 
-.sync-tab-btn.is-active {
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  color: var(--accent-contrast);
-  box-shadow: 0 2px 10px var(--accent-glow);
-}
-
-.sync-tab-panel {
+.sync-stage-actions {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  min-width: 0;
+  gap: 8px;
+}
+
+.sync-stage-subactions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
 }
 
 .rejoin-banner {
@@ -1535,16 +1572,6 @@ button:active:not(:disabled) {
   font-variant-numeric: tabular-nums;
   color: var(--text);
   white-space: nowrap;
-}
-
-.sync-check-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.sync-check-btn {
-  flex: 1 1 auto;
 }
 
 .hw-latency-row {
@@ -2553,45 +2580,61 @@ button:active:not(:disabled) {
   gap: 10px;
 }
 
-.bt-modal-header {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
+.modal-card--sound {
+  max-width: 360px;
+  padding: 16px;
+  gap: 12px;
 }
 
-.bt-modal-badge {
+.sound-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.scan-qr-btn {
   display: inline-flex;
   align-items: center;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent);
-  color: var(--accent-bright);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.03em;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.bt-modal-checkbox-row {
-  display: flex;
-  align-items: center;
+  justify-content: center;
   gap: 8px;
-  font-size: 12px;
-  color: var(--text-muted);
-  cursor: pointer;
-  user-select: none;
 }
 
-.bt-modal-checkbox-row input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--accent);
-  cursor: pointer;
+.modal-card--scanner {
+  max-width: 380px;
+  padding: 16px;
+  gap: 12px;
+}
+
+.qr-scanner-viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  max-height: 52dvh;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: #000;
+  border: 1px solid var(--border-strong);
+}
+
+.qr-scanner-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.qr-scanner-reticle {
+  position: absolute;
+  inset: 18%;
+  border: 2px solid var(--accent-bright);
+  border-radius: 14px;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.38);
+  pointer-events: none;
+}
+
+.qr-scanner-status {
+  text-align: center;
+  margin: 0;
 }
 
 /* Toast */
@@ -2622,8 +2665,13 @@ button:active:not(:disabled) {
   to { transform: translateY(0); }
 }
 
-/* Compact portrait screen adjustments (e.g. iPhone SE) */
-@media (max-height: 700px) and (orientation: portrait) {
+/* Compact portrait screen adjustments (e.g. iPhone SE / standard phones with extra bars visible) */
+@media (max-height: 790px) and (orientation: portrait) {
+  .app {
+    gap: 6px;
+    padding-top: max(8px, env(safe-area-inset-top));
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
   .topbar {
     gap: 5px;
   }
@@ -2635,11 +2683,14 @@ button:active:not(:disabled) {
   .sync-bar-cal {
     min-height: 38px;
   }
+  .song-bar {
+    padding: 5px 10px;
+  }
   .beat-section {
-    padding: 9px 10px 7px;
+    padding: 8px 10px 7px;
   }
   .beat-grid {
-    height: 46px;
+    height: 44px;
   }
   .step-meter-wrap {
     margin-top: 6px;
@@ -2655,21 +2706,29 @@ button:active:not(:disabled) {
   .beat-bar[data-level="2"] .beat-pill { height: 23px; }
   .beat-bar[data-level="1"] .beat-pill { height: 15px; }
   .bpm-value {
-    font-size: 56px;
+    font-size: 54px;
   }
   .bpm-hero-row.has-song-nav .bpm-value {
     font-size: 46px;
   }
   .side-song-btn {
-    width: 62px;
-    height: 88px;
+    width: 60px;
+    height: 84px;
+  }
+  .bpm-slider {
+    margin: 2px 0 4px;
   }
   .step-btn {
-    height: 46px;
+    height: 44px;
+    font-size: 16px;
+  }
+  .control-card {
+    padding: 7px 9px;
+    gap: 5px;
   }
   .dock .tap-btn,
   .dock .play-btn {
-    height: 60px;
+    height: 58px;
   }
 }
 
@@ -3178,7 +3237,7 @@ button:active:not(:disabled) {
   align-items: center;
   gap: 2px;
   height: 36px;
-  padding: 2px 3px 2px 8px;
+  padding: 2px 7px 2px 8px;
   border-radius: var(--radius-pill);
   background: var(--surface-elevated);
   border: 1.5px solid var(--border-strong);
@@ -3189,6 +3248,13 @@ button:active:not(:disabled) {
   font-weight: 700;
   color: var(--text-muted);
   margin-right: 3px;
+}
+
+.stage-ramp-unit {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-left: 3px;
 }
 
 .stage-ramp-opt {
@@ -3216,12 +3282,20 @@ button:active:not(:disabled) {
   }
 
   .stage-ramp-group {
-    padding: 2px 3px 2px 6px;
+    padding: 2px 5px 2px 6px;
+  }
+
+  .stage-ramp-label,
+  .stage-ramp-unit {
+    font-size: 10px;
   }
 
   .stage-ramp-label {
-    font-size: 10px;
     margin-right: 2px;
+  }
+
+  .stage-ramp-unit {
+    margin-left: 2px;
   }
 
   .stage-ramp-opt {
@@ -3689,6 +3763,192 @@ button:active:not(:disabled) {
   color: var(--text);
   font-size: 13px;
   font-weight: 700;
+}
+
+/* Animated BT Mic Calibration Guide */
+.bt-cal-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.bt-cal-svg {
+  width: 100%;
+  max-width: 280px;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+.bt-svg-phone {
+  fill: var(--surface-elevated);
+  stroke: var(--border-strong);
+  stroke-width: 1.8;
+}
+
+.bt-svg-screen {
+  fill: var(--surface);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.bt-svg-title {
+  fill: var(--text);
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.bt-svg-sub {
+  fill: var(--text-muted);
+  font-size: 6.5px;
+  font-weight: 700;
+}
+
+.bt-svg-caption {
+  fill: var(--accent-bright);
+  font-size: 6.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.bt-svg-mic {
+  fill: var(--accent);
+}
+
+.bt-svg-mic-ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.2;
+  opacity: 0.45;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: btMicPulse 2.8s ease-in-out infinite;
+}
+
+.bt-svg-dist-line {
+  stroke: var(--border-strong);
+  stroke-width: 1.2;
+  stroke-dasharray: 2.5 2;
+}
+
+.bt-svg-dist-tick {
+  stroke: var(--border-strong);
+  stroke-width: 1.2;
+}
+
+.bt-svg-dist-text {
+  fill: var(--accent-bright);
+  font-size: 7px;
+  font-weight: 800;
+}
+
+.bt-svg-bud {
+  fill: var(--surface-elevated);
+  stroke: var(--border-strong);
+  stroke-width: 1.4;
+}
+
+.bt-svg-nozzle {
+  fill: var(--accent-bright);
+  stroke: none;
+}
+
+.bt-bud-1 {
+  animation: btBudNudge1 2.8s ease-in-out infinite;
+}
+
+.bt-bud-2 {
+  animation: btBudNudge2 2.8s ease-in-out infinite;
+}
+
+.bt-svg-wave {
+  fill: none;
+  stroke: var(--accent-bright);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  opacity: 0;
+}
+
+.bt-wave-leader {
+  animation: btWaveSeq1 2.8s ease-out infinite;
+}
+
+.bt-wave-earbud {
+  animation: btWaveSeq2 2.8s ease-out infinite;
+}
+
+.bt-wave-delay {
+  animation-delay: 0.16s;
+}
+
+.bt-wave-earbud.bt-wave-delay {
+  animation-delay: 1.56s;
+}
+
+.bt-cal-steps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+}
+
+.bt-cal-step-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.bt-cal-step-pill b {
+  color: var(--accent-bright);
+  margin-right: 3px;
+}
+
+@keyframes btMicPulse {
+  0%, 100% { transform: scale(0.92); opacity: 0.35; }
+  50% { transform: scale(1.22); opacity: 0.8; }
+}
+
+@keyframes btBudNudge1 {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(-2px, 1px); }
+}
+
+@keyframes btBudNudge2 {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(-2px, -1px); }
+}
+
+@keyframes btWaveSeq1 {
+  0%, 5% { opacity: 0; }
+  14% { opacity: 0.95; }
+  38%, 100% { opacity: 0; }
+}
+
+@keyframes btWaveSeq2 {
+  0%, 48% { opacity: 0; }
+  58% { opacity: 0.95; }
+  84%, 100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bt-svg-mic-ring,
+  .bt-bud-1,
+  .bt-bud-2 {
+    animation: none;
+  }
+  .bt-svg-wave {
+    animation: none;
+    opacity: 0.65;
+  }
 }
 
 @media (orientation: landscape) and (min-width: 560px) {

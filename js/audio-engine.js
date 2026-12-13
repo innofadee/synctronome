@@ -213,6 +213,8 @@ export class MetronomeEngine {
     this.accentPower = 0.7;
     // Automatically subtract browser-reported hardware audio output latency
     this.autoHwLatencyComp = true;
+    // Per-device listener offset in ms (negative = play audio earlier -> delay visuals to match ear)
+    this.latencyOffsetMs = 0;
 
     this.isPlaying = false;
     this.audioCtx = null;
@@ -305,6 +307,15 @@ export class MetronomeEngine {
 
   setAutoHardwareLatency(enabled) {
     this.autoHwLatencyComp = Boolean(enabled);
+  }
+
+  setLatencyOffsetMs(ms) {
+    const n = Number(ms);
+    this.latencyOffsetMs = Number.isFinite(n) ? Math.max(-300, Math.min(300, n)) : 0;
+  }
+
+  getVisualDelaySec() {
+    return (this.getAppliedHardwareLatencyMs() - this.latencyOffsetMs) / 1000;
   }
 
   // Maps AudioContext render clock <-> performance.now() deterministically (no HAL warmup jumps)
@@ -775,7 +786,11 @@ export class MetronomeEngine {
         ((this.absoluteBeat % this.beatsPerBar) + this.beatsPerBar) % this.beatsPerBar;
     }
 
-    while (this.nextBeatTime < now + this.scheduleAheadTime) {
+    const effectiveLookahead = Math.max(
+      this.scheduleAheadTime,
+      Math.max(0, -this.getVisualDelaySec()) + 0.06
+    );
+    while (this.nextBeatTime < now + effectiveLookahead) {
       this._scheduleBeat(this.currentBeat, this.nextBeatTime, beatDur);
       this.lastScheduledBeatTime = this.nextBeatTime;
       this.nextBeatTime += beatDur;
@@ -788,28 +803,27 @@ export class MetronomeEngine {
   _scheduleBeat(beatIndex, beatStartTime, beatDur) {
     const accentLevel = this.accents[beatIndex] ?? 1;
     const pattern = RHYTHM_PATTERNS[this.patternId] || RHYTHM_PATTERNS.quarter;
-    const visualDelaySec = this.getAppliedHardwareLatencyMs() / 1000;
 
     this.beatTimeline.push({
       beatIndex,
-      startTime: beatStartTime + visualDelaySec,
+      audioStartTime: beatStartTime,
       beatDur,
     });
-    if (this.beatTimeline.length > 24) {
+    if (this.beatTimeline.length > 32) {
       this.beatTimeline.shift();
     }
 
     pattern.steps.forEach((step, subIndex) => {
       const time = beatStartTime + step.offset * beatDur;
 
-      // Always emit visual cue for the primary beat pulse (aligned to acoustic output time)
+      // Always emit visual cue for the primary beat pulse (aligned to acoustic output time in visual loop)
       if (subIndex === 0 || step.kind !== 'silentBeat') {
         this.visualQueue.push({
           beatIndex,
           subIndex,
           isMainBeat: subIndex === 0,
           accentLevel,
-          time: time + visualDelaySec,
+          audioTime: time,
         });
       }
 
@@ -852,11 +866,12 @@ export class MetronomeEngine {
     const tick = () => {
       if (!this.isPlaying || !this.audioCtx) return;
       const now = this.audioCtx.currentTime;
+      const visualNow = now - this.getVisualDelaySec();
       let latestDue = null;
 
       while (
         this.visualQueue.length > 0 &&
-        this.visualQueue[0].time <= now + 0.01
+        this.visualQueue[0].audioTime <= visualNow + 0.01
       ) {
         latestDue = this.visualQueue.shift();
       }
@@ -865,19 +880,29 @@ export class MetronomeEngine {
         this.onBeat(latestDue);
       }
 
-      // Advance active beat timeline entry for continuous subdivision / 16-step counter
+      // Find active beat timeline entry covering visualNow (supports live offset adjustment)
+      let currentBeatEntry = null;
+      for (let i = this.beatTimeline.length - 1; i >= 0; i--) {
+        const entry = this.beatTimeline[i];
+        if (entry.audioStartTime <= visualNow + 0.008) {
+          currentBeatEntry = entry;
+          break;
+        }
+      }
+      this.activeVisualBeat = currentBeatEntry;
+
       while (
-        this.beatTimeline.length > 0 &&
-        this.beatTimeline[0].startTime <= now + 0.008
+        this.beatTimeline.length > 8 &&
+        this.beatTimeline[0].audioStartTime + this.beatTimeline[0].beatDur < visualNow - 4
       ) {
-        this.activeVisualBeat = this.beatTimeline.shift();
+        this.beatTimeline.shift();
       }
 
       if (this.activeVisualBeat) {
-        const { beatIndex, startTime, beatDur } = this.activeVisualBeat;
-        if (beatDur > 0 && now + 0.008 >= startTime) {
+        const { beatIndex, audioStartTime, beatDur } = this.activeVisualBeat;
+        if (beatDur > 0 && visualNow + 0.008 >= audioStartTime) {
           const subPerBeat = getPatternGridSubdivisions(this.patternId, this.beatsPerBar);
-          const frac = Math.max(0, Math.min(0.9999, (now - startTime) / beatDur));
+          const frac = Math.max(0, Math.min(0.9999, (visualNow - audioStartTime) / beatDur));
           const subIndex = Math.floor(frac * subPerBeat);
           const clampedBeat = ((beatIndex % this.beatsPerBar) + this.beatsPerBar) % this.beatsPerBar;
           const totalSteps = this.beatsPerBar * subPerBeat;

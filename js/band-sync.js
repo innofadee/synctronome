@@ -26,15 +26,46 @@ const MAX_CUSTOM_PROFILES = 12;
 const PRESENCE_STALE_MS = 2 * 60 * 60 * 1000; // Ignore stale retained messages > 2h old
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const BIBLICAL_ROOM_CODES = [
+  // Biblical places (3-5 letters)
+  'ZION', 'EDEN', 'CANA', 'ELIM', 'TYRE', 'ZOAR',
+  'SINAI', 'HOREB', 'JUDEA', 'TABOR', 'JOPPA', 'SIDON',
+  'BEREA', 'TROAS', 'CRETE', 'MALTA', 'DERBE', 'LYDDA',
+  'PERGA', 'NEGEV', 'OPHIR',
+  // Biblical & worship words (3-5 letters)
+  'SELAH', 'PSALM', 'GRACE', 'PEACE', 'FAITH', 'GLORY',
+  'LIGHT', 'TRUTH', 'MERCY', 'MANNA', 'ALTAR', 'OLIVE',
+  'CEDAR', 'CHOIR', 'CROWN', 'CROSS', 'SHEMA', 'ANGEL',
+  'SAINT', 'MYRRH', 'AMEN', 'ABBA', 'HARP', 'LYRE',
+  'HYMN', 'LAMB', 'DOVE', 'VINE', 'HOPE', 'LOVE',
+  'ROCK', 'PALM', 'ARK', 'JOY',
+];
+const BIBLICAL_MEMBER_NAMES = [
+  'David', 'Moses', 'Noah', 'Ruth', 'Esther', 'Daniel',
+  'Peter', 'Paul', 'Mary', 'Sarah', 'Hannah', 'Samuel',
+  'Miriam', 'Joshua', 'Joseph', 'Jacob', 'Isaac', 'Rachel',
+  'Leah', 'Aaron', 'Caleb', 'Gideon', 'Naomi', 'Martha',
+  'Lydia', 'Jonah', 'Elijah', 'Elisha', 'Isaiah', 'Ezra',
+  'Micah', 'Amos', 'Joel', 'Luke', 'Mark', 'John',
+  'James', 'Simon', 'Philip', 'Thomas', 'Andrew', 'Stephen',
+  'Silas', 'Titus', 'Timothy', 'Phoebe', 'Deborah', 'Abigail',
+  'Rebekah', 'Boaz', 'Enoch', 'Abel', 'Chloe', 'Priscilla',
+  'Barnabas', 'Solomon', 'Abraham', 'Nehemiah',
+];
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-export function generateRoomCode(len = 4) {
-  let out = '';
-  for (let i = 0; i < len; i++) {
-    out += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
-  }
-  return out;
+export function generateRoomCode(maxLen = 5) {
+  const pool = BIBLICAL_ROOM_CODES.filter((w) => w.length >= 3 && w.length <= maxLen);
+  const candidates = pool.length > 0 ? pool : BIBLICAL_ROOM_CODES;
+  const recent = loadRecentRoomCode();
+  const filtered =
+    recent && candidates.length > 1 ? candidates.filter((w) => w !== recent) : candidates;
+  return filtered[Math.floor(Math.random() * filtered.length)];
+}
+
+export function generateDefaultDisplayName() {
+  return BIBLICAL_MEMBER_NAMES[Math.floor(Math.random() * BIBLICAL_MEMBER_NAMES.length)];
 }
 
 function generatePeerId() {
@@ -85,8 +116,9 @@ export function loadSavedDisplayName() {
   } catch {
     // ignore
   }
-  const suffix = generateRoomCode(2);
-  return `Player-${suffix}`;
+  const picked = generateDefaultDisplayName();
+  saveDisplayName(picked);
+  return picked;
 }
 
 export function saveDisplayName(name) {
@@ -624,7 +656,7 @@ export class BandSyncClient {
   }
 
   setDisplayName(name) {
-    const clean = String(name || '').trim().slice(0, 20) || 'Player';
+    const clean = String(name || '').trim().slice(0, 20) || generateDefaultDisplayName();
     this.displayName = clean;
     saveDisplayName(clean);
     if (this.isConnected) {
@@ -871,7 +903,7 @@ export class BandSyncClient {
   }
 
   async createRoom() {
-    const code = generateRoomCode(4);
+    const code = generateRoomCode(5);
     saveRecentRoomCode(code);
     await this._connect(code, true);
     return code;

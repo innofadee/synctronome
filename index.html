@@ -257,15 +257,6 @@
 
     <div class="stage-bar">
       <div class="stage-bar-left">
-        <button class="stage-exit-btn" id="stageExitBtn" type="button" aria-label="Exit Stage Mode">
-          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-            <polyline points="16 17 21 12 16 7"></polyline>
-            <line x1="21" y1="12" x2="9" y2="12"></line>
-          </svg>
-          <span>Exit</span>
-        </button>
-
         <button class="stage-flash-btn" id="stageFlashBtn" type="button" aria-label="Cycle Screen Flash Mode" title="Tap to toggle Screen Flash">
           <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
@@ -286,16 +277,25 @@
 
     <div class="stage-pages-viewport" id="stagePagesViewport"></div>
 
+    <div class="stage-page-info">
+      <div class="stage-page-dots" id="stagePageDots"></div>
+      <span class="stage-song-counter" id="stageSongCounter">1 / 1</span>
+    </div>
+
     <footer class="stage-footer">
       <button class="stage-nav-btn" id="stagePrevSongBtn" type="button" aria-label="Previous Song">
         <span class="stage-nav-arrow" aria-hidden="true">‹</span>
         <span class="stage-nav-text">PREV</span>
       </button>
 
-      <div class="stage-page-info">
-        <div class="stage-page-dots" id="stagePageDots"></div>
-        <span class="stage-song-counter" id="stageSongCounter">1 / 1</span>
-      </div>
+      <button class="stage-exit-btn" id="stageExitBtn" type="button" aria-label="Exit Stage Mode">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+          <polyline points="16 17 21 12 16 7"></polyline>
+          <line x1="21" y1="12" x2="9" y2="12"></line>
+        </svg>
+        <span class="stage-exit-text">EXIT</span>
+      </button>
 
       <button class="stage-nav-btn" id="stageNextSongBtn" type="button" aria-label="Next Song">
         <span class="stage-nav-text">NEXT</span>
@@ -729,6 +729,9 @@
 
             <!-- Tap-to-Beat Self Calibration (Bluetooth & Wired Headphones, no mic required) -->
             <div class="auto-cal-card" id="tapCalCard">
+              <div class="tap-cal-step-wrap" id="tapCalStepWrap" aria-label="Calibration 16-Step Visual Cue">
+                <div class="step-meter" id="tapCalStepMeter" role="presentation"></div>
+              </div>
               <button class="primary-pill-btn primary-pill-btn--full" id="tapCalBtn" type="button">
                 Tap-to-Beat Calibrate (Headphones)
               </button>

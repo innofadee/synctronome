@@ -507,6 +507,7 @@ const syncOffsetSlider = document.getElementById('syncOffsetSlider');
 const syncOffsetValue = document.getElementById('syncOffsetValue');
 const resetOffsetBtn = document.getElementById('resetOffsetBtn');
 const offsetNudgeButtons = document.querySelectorAll('#offsetNudgeRow [data-offset-delta]');
+const tapCalStepMeterEl = document.getElementById('tapCalStepMeter');
 const tapCalBtn = document.getElementById('tapCalBtn');
 const tapCalPanel = document.getElementById('tapCalPanel');
 const tapCalStatus = document.getElementById('tapCalStatus');
@@ -553,6 +554,8 @@ const WELCOME_SEEN_STORAGE_KEY = 'synctronome:welcomeSyncSeen';
 const tapCalState = {
   active: false,
   timerId: null,
+  rafId: null,
+  lastVisualStep: -1,
   startPerfMs: 0,
   scheduledCount: 0,
   beatPerfTimes: [],
@@ -568,6 +571,7 @@ let customHsv = rgbToHsv(initRgb.r, initRgb.g, initRgb.b);
 let beatBarEls = [];
 let stepCellEls = [];
 let stageStepCellEls = [];
+let tapCalStepCellEls = [];
 let currentSyncTab = 'room';
 let isQrVisible = false;
 let lastQrRoomCode = '';
@@ -725,23 +729,37 @@ function handleBeatVisual({ beatIndex, isMainBeat, accentLevel }) {
   }
 }
 
-function clearStepMeterCells() {
+function clearStepMeterCells({ includeCal = true } = {}) {
   stepCellEls.forEach((el) => el.classList.remove('is-current', 'is-passed'));
   stageStepCellEls.forEach((el) => el.classList.remove('is-current', 'is-passed'));
+  if (includeCal) {
+    tapCalStepCellEls.forEach((el) => el.classList.remove('is-current', 'is-passed'));
+  }
 }
 
 function handleStepVisual({ totalSteps, globalStep }) {
-  if (!state.showStepMeter) return;
-  if (stepCellEls.length !== totalSteps || stageStepCellEls.length !== totalSteps) {
+  const needsRebuild =
+    (state.showStepMeter &&
+      (stepCellEls.length !== totalSteps || stageStepCellEls.length !== totalSteps)) ||
+    (!tapCalState.active && tapCalStepMeterEl && tapCalStepCellEls.length !== totalSteps);
+  if (needsRebuild) {
     renderStepMeter();
   }
-  for (let i = 0; i < stepCellEls.length; i++) {
-    stepCellEls[i].classList.toggle('is-current', i === globalStep);
-    stepCellEls[i].classList.toggle('is-passed', i < globalStep);
+  if (state.showStepMeter) {
+    for (let i = 0; i < stepCellEls.length; i++) {
+      stepCellEls[i].classList.toggle('is-current', i === globalStep);
+      stepCellEls[i].classList.toggle('is-passed', i < globalStep);
+    }
+    for (let i = 0; i < stageStepCellEls.length; i++) {
+      stageStepCellEls[i].classList.toggle('is-current', i === globalStep);
+      stageStepCellEls[i].classList.toggle('is-passed', i < globalStep);
+    }
   }
-  for (let i = 0; i < stageStepCellEls.length; i++) {
-    stageStepCellEls[i].classList.toggle('is-current', i === globalStep);
-    stageStepCellEls[i].classList.toggle('is-passed', i < globalStep);
+  if (!tapCalState.active) {
+    for (let i = 0; i < tapCalStepCellEls.length; i++) {
+      tapCalStepCellEls[i].classList.toggle('is-current', i === globalStep);
+      tapCalStepCellEls[i].classList.toggle('is-passed', i < globalStep);
+    }
   }
 }
 
@@ -916,6 +934,7 @@ const bandSync = new BandSyncClient({
     }
   },
   onOffsetChange: (newOffsetMs) => {
+    engine.setLatencyOffsetMs(newOffsetMs);
     if (bandSync.isLeader && engine.isPlaying && bandSync.activeTransport?.isPlaying) {
       const targetAudioTime = acousticPerfToAudioTime(
         bandSync.activeTransport.anchorMasterMs + newOffsetMs
@@ -1004,6 +1023,7 @@ function syncEngineWithState() {
   engine.setVolume(state.volume / 100);
   engine.setAccentPower(state.accentPower / 100);
   engine.setAutoHardwareLatency(state.autoHwLatency);
+  engine.setLatencyOffsetMs(bandSync.latencyOffsetMs);
 }
 
 function renderCustomThemeControls() {
@@ -1109,14 +1129,20 @@ function renderBeatBars() {
   renderStageBeatBars();
 }
 
-function buildStepMeterInto(containerEl, subPerBeat, hitSubs) {
+function buildStepMeterInto(
+  containerEl,
+  subPerBeat,
+  hitSubs,
+  beatsPerBar = state.beatsPerBar,
+  accents = state.accents
+) {
   if (!containerEl) return [];
   containerEl.innerHTML = '';
   const cells = [];
-  for (let b = 0; b < state.beatsPerBar; b++) {
+  for (let b = 0; b < beatsPerBar; b++) {
     const group = document.createElement('div');
     group.className = 'step-beat-group';
-    const isMutedBeat = (state.accents[b] ?? 1) === 0;
+    const isMutedBeat = (accents[b] ?? 1) === 0;
 
     for (let s = 0; s < subPerBeat; s++) {
       const cell = document.createElement('span');
@@ -1133,6 +1159,16 @@ function buildStepMeterInto(containerEl, subPerBeat, hitSubs) {
   return cells;
 }
 
+function renderTapCalStepMeter() {
+  tapCalStepCellEls = buildStepMeterInto(
+    tapCalStepMeterEl,
+    4,
+    new Set([0]),
+    4,
+    [3, 1, 1, 1]
+  );
+}
+
 function renderStepMeter() {
   const subPerBeat = getPatternGridSubdivisions(state.patternId, state.beatsPerBar);
   const pat = RHYTHM_PATTERNS[state.patternId] || RHYTHM_PATTERNS.quarter;
@@ -1146,6 +1182,11 @@ function renderStepMeter() {
 
   stepCellEls = buildStepMeterInto(stepMeterEl, subPerBeat, hitSubs);
   stageStepCellEls = buildStepMeterInto(stageStepMeterEl, subPerBeat, hitSubs);
+  if (tapCalState.active) {
+    renderTapCalStepMeter();
+  } else {
+    tapCalStepCellEls = buildStepMeterInto(tapCalStepMeterEl, subPerBeat, hitSubs);
+  }
 }
 
 function renderStepMeterVisibility() {
@@ -1164,7 +1205,7 @@ function renderStepMeterVisibility() {
     stepMeterToggle.checked = visible;
   }
   if (!visible) {
-    clearStepMeterCells();
+    clearStepMeterCells({ includeCal: false });
   }
 }
 
@@ -3529,8 +3570,15 @@ function stopTapCalibration({ cancelled = false } = {}) {
     clearInterval(tapCalState.timerId);
     tapCalState.timerId = null;
   }
+  if (tapCalState.rafId !== null) {
+    cancelAnimationFrame(tapCalState.rafId);
+    tapCalState.rafId = null;
+  }
   tapCalState.active = false;
+  tapCalState.lastVisualStep = -1;
   tapCalState.matchedBeatIndices.clear();
+  tapCalStepCellEls.forEach((el) => el.classList.remove('is-current', 'is-passed'));
+  renderStepMeter();
   if (tapCalPanel) tapCalPanel.hidden = true;
   if (tapCalBtn) {
     tapCalBtn.hidden = false;
@@ -3553,8 +3601,14 @@ function computeMedianAndSpread(values) {
 async function startTapCalibration() {
   if (tapCalState.active || isCalibrating) return;
   if (engine.isPlaying || bandSync.isLeaderPlaying) {
-    showToast('Stop the metronome first to calibrate');
-    return;
+    if (!bandSync.isConnected && engine.isPlaying) {
+      engine.stop();
+      releaseWakeLock();
+      renderPlayState();
+    } else {
+      showToast('Stop the metronome first to calibrate');
+      return;
+    }
   }
 
   engine.unlockAudio();
@@ -3562,6 +3616,7 @@ async function startTapCalibration() {
 
   const startPerfMs = performance.now() + 280;
   tapCalState.active = true;
+  tapCalState.lastVisualStep = -1;
   tapCalState.startPerfMs = startPerfMs;
   tapCalState.scheduledCount = 0;
   tapCalState.beatPerfTimes = Array.from(
@@ -3571,17 +3626,37 @@ async function startTapCalibration() {
   tapCalState.tapErrorsMs = [];
   tapCalState.matchedBeatIndices = new Set();
 
+  renderTapCalStepMeter();
   renderTapCalDots(0);
   if (tapCalBtn) tapCalBtn.hidden = true;
   if (tapCalPanel) tapCalPanel.hidden = false;
   if (tapCalStatus) {
-    tapCalStatus.textContent = 'Count-in (listen for 2 beats)... Tap to what you hear, not any screen cue.';
+    tapCalStatus.textContent = 'Count-in (2 beats)... Listen closely and tap on each click you hear.';
   }
-  if (tapCalPanel) {
+  if (tapCalCard || tapCalPanel) {
     requestAnimationFrame(() => {
-      tapCalPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      (tapCalCard || tapCalPanel).scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
   }
+
+  const updateTapCalVisual = () => {
+    if (!tapCalState.active) return;
+    const now = performance.now();
+    const elapsedMs = now - tapCalState.startPerfMs;
+    if (elapsedMs >= 0) {
+      const subStep = Math.floor((elapsedMs / TAP_CAL_INTERVAL_MS) * 4);
+      const globalStep = subStep % 16;
+      if (globalStep !== tapCalState.lastVisualStep) {
+        tapCalState.lastVisualStep = globalStep;
+        for (let i = 0; i < tapCalStepCellEls.length; i++) {
+          tapCalStepCellEls[i].classList.toggle('is-current', i === globalStep);
+          tapCalStepCellEls[i].classList.toggle('is-passed', i < globalStep);
+        }
+      }
+    }
+    tapCalState.rafId = requestAnimationFrame(updateTapCalVisual);
+  };
+  tapCalState.rafId = requestAnimationFrame(updateTapCalVisual);
 
   const scheduleDueBeats = () => {
     if (!tapCalState.active) return;

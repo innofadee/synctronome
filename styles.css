@@ -1379,6 +1379,10 @@ button:active:not(:disabled) {
   -webkit-overflow-scrolling: touch;
 }
 
+.sheet-body > :not(.song-list) {
+  flex-shrink: 0;
+}
+
 /* Band Sync Single-Page Rundown */
 .sync-rundown-section {
   display: flex;
@@ -1426,7 +1430,6 @@ button:active:not(:disabled) {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
-}
 }
 
 .rejoin-banner {
@@ -3693,6 +3696,7 @@ button:active:not(:disabled) {
 }
 
 .secondary-cal-details {
+  flex-shrink: 0;
   margin-top: 4px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
@@ -3701,6 +3705,7 @@ button:active:not(:disabled) {
 }
 
 .secondary-cal-summary {
+  min-height: 44px;
   padding: 12px 14px;
   font-size: 12px;
   font-weight: 800;

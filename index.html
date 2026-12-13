@@ -679,6 +679,26 @@
     </div>
   </div>
 
+  <!-- First-Time Welcome Modal (for iOS / high-security browsers where device names are hidden) -->
+  <div class="sheet-backdrop" id="welcomeSyncModalBackdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="welcomeSyncModalTitle">
+      <div class="bt-modal-header">
+        <span class="bt-modal-badge">Welcome to Synctronome</span>
+        <h3 class="sheet-title" id="welcomeSyncModalTitle">Using Bluetooth Headphones?</h3>
+      </div>
+      <p class="modal-desc">
+        For privacy, your browser (such as iOS Safari or strict-security browsers) hides headphone names, so Bluetooth delay can't be auto-detected here.
+      </p>
+      <p class="sync-note">
+        Bluetooth adds ~150–250 ms of delay. If you're playing with a band in <strong>Band Sync</strong> or following the visual beat, run a quick 6-tap calibration in <strong>SYNC</strong>. Practicing solo by ear? Just skip and play!
+      </p>
+      <div class="modal-actions">
+        <button class="secondary-pill-btn" id="welcomeSkipBtn" type="button">Skip (Solo)</button>
+        <button class="primary-pill-btn" id="welcomeSetupBtn" type="button">Set Up Sync</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 

@@ -482,6 +482,10 @@ const btSyncDeviceBadge = document.getElementById('btSyncDeviceBadge');
 const btPromptDontAskAgain = document.getElementById('btPromptDontAskAgain');
 const btSyncSkipBtn = document.getElementById('btSyncSkipBtn');
 const btSyncCalibrateBtn = document.getElementById('btSyncCalibrateBtn');
+const welcomeSyncModalBackdrop = document.getElementById('welcomeSyncModalBackdrop');
+const welcomeSkipBtn = document.getElementById('welcomeSkipBtn');
+const welcomeSetupBtn = document.getElementById('welcomeSetupBtn');
+const syncOffsetGroup = document.getElementById('syncOffsetGroup');
 const tapCalCard = document.getElementById('tapCalCard');
 const toastEl = document.getElementById('toast');
 
@@ -498,6 +502,7 @@ let detectedOutputLabel = '';
 let lastAutoMatchedOutputLabel = '';
 let pendingBtPromptDevice = '';
 const BT_PROMPT_STORAGE_KEY = 'synctronome:btSyncPrompt';
+const WELCOME_SEEN_STORAGE_KEY = 'synctronome:welcomeSyncSeen';
 const tapCalState = {
   active: false,
   timerId: null,
@@ -2899,10 +2904,83 @@ if (btSyncModalBackdrop) {
   });
 }
 
-async function refreshAudioOutputDetection({ autoSwitch = false, promptBluetooth = false } = {}) {
+function hasSeenWelcomeSyncModal() {
+  try {
+    return localStorage.getItem(WELCOME_SEEN_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markWelcomeSyncModalSeen() {
+  try {
+    localStorage.setItem(WELCOME_SEEN_STORAGE_KEY, '1');
+  } catch {
+    // ignore
+  }
+}
+
+function openWelcomeSyncModal() {
+  if (!welcomeSyncModalBackdrop || !welcomeSyncModalBackdrop.hidden) return;
+  markWelcomeSyncModalSeen();
+  welcomeSyncModalBackdrop.hidden = false;
+  pushUiHistory('welcomePrompt');
+}
+
+function closeWelcomeSyncModal({ fromHistory = false } = {}) {
+  if (welcomeSyncModalBackdrop) welcomeSyncModalBackdrop.hidden = true;
+  if (!fromHistory) {
+    popUiHistoryTo('welcomePrompt');
+  }
+}
+
+function maybeShowWelcomeSyncModal() {
+  if (hasSeenWelcomeSyncModal()) return;
+  if (detectedOutputLabel) return;
+  if (btSyncModalBackdrop && !btSyncModalBackdrop.hidden) return;
+  if (importModalBackdrop && !importModalBackdrop.hidden) return;
+  if (SHEET_BACKDROPS.some((el) => !el.hidden)) return;
+  openWelcomeSyncModal();
+}
+
+if (welcomeSkipBtn) {
+  welcomeSkipBtn.addEventListener('click', () => {
+    markWelcomeSyncModalSeen();
+    closeWelcomeSyncModal();
+  });
+}
+
+if (welcomeSetupBtn) {
+  welcomeSetupBtn.addEventListener('click', () => {
+    markWelcomeSyncModalSeen();
+    closeWelcomeSyncModal();
+    openSyncSheet();
+    if (syncOffsetGroup) {
+      requestAnimationFrame(() => {
+        syncOffsetGroup.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  });
+}
+
+if (welcomeSyncModalBackdrop) {
+  welcomeSyncModalBackdrop.addEventListener('click', (e) => {
+    if (e.target === welcomeSyncModalBackdrop) {
+      markWelcomeSyncModalSeen();
+      closeWelcomeSyncModal();
+    }
+  });
+}
+
+async function refreshAudioOutputDetection({
+  autoSwitch = false,
+  promptBluetooth = false,
+  welcomeIfHidden = false,
+} = {}) {
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
     detectedOutputLabel = '';
     renderOffsetProfilesUI(bandSync.getSnapshot());
+    if (welcomeIfHidden) maybeShowWelcomeSyncModal();
     return;
   }
   try {
@@ -2925,9 +3003,12 @@ async function refreshAudioOutputDetection({ autoSwitch = false, promptBluetooth
 
     if (promptBluetooth && nextLabel) {
       maybePromptBluetoothSync(nextLabel);
+    } else if (welcomeIfHidden && !nextLabel) {
+      maybeShowWelcomeSyncModal();
     }
   } catch {
     detectedOutputLabel = '';
+    if (welcomeIfHidden) maybeShowWelcomeSyncModal();
   }
   renderOffsetProfilesUI(bandSync.getSnapshot());
 }
@@ -3342,7 +3423,9 @@ window.addEventListener('popstate', (e) => {
   const targetDepth = e.state?.syncUiDepth ?? 0;
   while (uiHistoryStack.length > targetDepth) {
     const top = uiHistoryStack.pop();
-    if (top === 'btPrompt') {
+    if (top === 'welcomePrompt') {
+      closeWelcomeSyncModal({ fromHistory: true });
+    } else if (top === 'btPrompt') {
       closeBtSyncModal({ fromHistory: true });
     } else if (top === 'import') {
       closeImportModal({ fromHistory: true });
@@ -3406,6 +3489,7 @@ document.addEventListener('keydown', (e) => {
         Boolean(btPromptDontAskAgain?.checked)
       );
     }
+    closeWelcomeSyncModal();
     closeBtSyncModal();
     closeImportModal();
     closeAllSheets();
@@ -3479,7 +3563,6 @@ renderStageLock();
 renderSetlistUI();
 renderSongBar();
 renderSyncUI(bandSync.getSnapshot());
-refreshAudioOutputDetection({ autoSwitch: true, promptBluetooth: true });
 renderPlayState();
 const hasIncomingHash = handleIncomingHash();
 if (!hasIncomingHash) {
@@ -3488,6 +3571,11 @@ if (!hasIncomingHash) {
     loadSongAtIndex(0, { broadcast: false });
   }
 }
+refreshAudioOutputDetection({
+  autoSwitch: true,
+  promptBluetooth: true,
+  welcomeIfHidden: !hasIncomingHash,
+});
 
 // Register Service Worker for offline PWA support
 if ('serviceWorker' in navigator) {

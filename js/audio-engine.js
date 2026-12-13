@@ -222,7 +222,7 @@ export function buildCalibrationChirpSpec(sampleRate = 48000) {
     const s = win * Math.sin(phase);
     cosRef[i] = c;
     sinRef[i] = s;
-    playSamples[i] = 0.85 * s;
+    playSamples[i] = 0.62 * s;
     envEnergy += win * win;
   }
 
@@ -1009,6 +1009,29 @@ export class MetronomeEngine {
     this._triggerSound(isAccent ? 'strong' : 'normal', isAccent ? 1.0 : 0.82, audioTime);
   }
 
+  // Schedule a low-level 120Hz carrier bed (well below 1100Hz HPF) to keep Bluetooth A2DP awake
+  scheduleCalibrationWakeup(targetPerfMs, durationSec = 3.8) {
+    const ctx = this.ensureAudioContext();
+    const hwMs = this.getAppliedHardwareLatencyMs();
+    const audioTime = Math.max(ctx.currentTime + 0.015, this.perfToAudioTime(targetPerfMs - hwMs));
+    const dur = Math.max(0.4, Math.min(6.0, durationSec));
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(120, audioTime);
+
+    gain.gain.setValueAtTime(0.0001, audioTime);
+    gain.gain.linearRampToValueAtTime(0.005, audioTime + 0.08);
+    gain.gain.setValueAtTime(0.005, audioTime + dur - 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.0001, audioTime + dur);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(audioTime);
+    osc.stop(audioTime + dur + 0.02);
+  }
+
   // Schedule a deterministic linear-sweep chirp (1600->3400Hz, 28ms) for I/Q matched-filter detection
   scheduleCalibrationChirp(targetPerfMs) {
     const ctx = this.ensureAudioContext();
@@ -1024,8 +1047,11 @@ export class MetronomeEngine {
     }
 
     const src = ctx.createBufferSource();
+    const calGain = ctx.createGain();
+    calGain.gain.value = Math.max(0.45, Math.min(0.9, this.volume));
     src.buffer = this._calChirpBuffer;
-    src.connect(ctx.destination);
+    src.connect(calGain);
+    calGain.connect(ctx.destination);
     src.start(audioTime);
   }
 

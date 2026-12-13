@@ -24,7 +24,7 @@ import {
 } from './band-sync.js';
 import { renderQrSvg } from './qr.js';
 
-const APP_VERSION = 'v3.6.0';
+const APP_VERSION = 'v3.6.1';
 const STORAGE_KEY = 'synctronome:v2';
 
 const THEME_META_COLORS = {
@@ -529,6 +529,7 @@ const btAutoCalCard = document.getElementById('btAutoCalCard');
 const btCalPeerRow = document.getElementById('btCalPeerRow');
 const btCalPeerSelect = document.getElementById('btCalPeerSelect');
 const btAutoCalBtn = document.getElementById('btAutoCalBtn');
+const btArmTestBtn = document.getElementById('btArmTestBtn');
 const btAutoCalStatus = document.getElementById('btAutoCalStatus');
 const earMatchCard = document.getElementById('earMatchCard');
 const earMatchBtn = document.getElementById('earMatchBtn');
@@ -601,6 +602,8 @@ let countInPadIdx = -1;
 let pendingTransitionSongIdx = -1;
 let syncCheckTimers = [];
 let isEarMatchActive = false;
+let btCalAbortFn = null;
+let btCalAbortReason = '';
 let pulseTimerId = null;
 let flashTimerId = null;
 let toastTimerId = null;
@@ -1102,10 +1105,23 @@ const bandSync = new BandSyncClient({
   },
   onBtCalChirps: async ({ localPerfTimes }) => {
     engine.unlockAudio();
-    await engine.ensureRunning(150);
-    localPerfTimes.forEach((t) => {
-      if (typeof t === 'number') engine.scheduleCalibrationChirp(t);
-    });
+    const running = await engine.ensureRunning(180);
+    if (!running) {
+      bandSync.sendBtCalibrationError('audio-suspended');
+      if (btAutoCalStatus) {
+        btAutoCalStatus.dataset.calibrated = '0';
+        btAutoCalStatus.textContent =
+          'Audio is suspended on this phone! Tap "Test & Arm BT Sound" below first.';
+      }
+      showToast('Tap "Test & Arm BT Sound" first!', 3500);
+      return;
+    }
+    const valid = localPerfTimes.filter((t) => typeof t === 'number');
+    if (valid.length > 0) {
+      // Keep Bluetooth A2DP amplifier awake across all 3 chirps (120Hz sub-HPF carrier)
+      engine.scheduleCalibrationWakeup(valid[0] - 320, 3.8);
+      valid.forEach((t) => engine.scheduleCalibrationChirp(t));
+    }
     showToast('Playing BT earbud calibration clicks...', 3200);
   },
   onBtCalResult: ({ offsetMs, matchedCount, spreadMs, fromName }) => {
@@ -1119,6 +1135,12 @@ const bandSync = new BandSyncClient({
       btAutoCalStatus.textContent = `Calibrated by ${fromName}: ${sign}${offsetMs} ms (${matchedCount}/3 pairs · spread ${spreadMs}ms)`;
     }
     showToast(`BT calibrated by ${fromName}: ${sign}${offsetMs} ms`, 3200);
+  },
+  onBtCalError: ({ reason, fromName }) => {
+    if (reason === 'audio-suspended') {
+      btCalAbortReason = `${fromName}'s audio is suspended — ask them to tap "Test & Arm BT Sound" first.`;
+      if (btCalAbortFn) btCalAbortFn();
+    }
   },
   onSyncCheck: ({ localPerfTimes, loop }) => {
     if (engine.isPlaying || tapCalState.active || isCalibrating) return;
@@ -2782,6 +2804,7 @@ function renderSyncUI(snap) {
       if (snap.isLeader) {
         btAutoCalBtn.hidden = false;
         btAutoCalBtn.disabled = isCalibrating || tapCalState.active || engine.isPlaying;
+        if (btArmTestBtn) btArmTestBtn.hidden = true;
         if (btCalPeerRow && btCalPeerSelect) {
           const prevVal = btCalPeerSelect.value;
           btCalPeerSelect.innerHTML = '';
@@ -2802,10 +2825,14 @@ function renderSyncUI(snap) {
         }
       } else {
         btAutoCalBtn.hidden = true;
+        if (btArmTestBtn) {
+          btArmTestBtn.hidden = false;
+          btArmTestBtn.disabled = isCalibrating || tapCalState.active || engine.isPlaying;
+        }
         if (btCalPeerRow) btCalPeerRow.hidden = true;
         if (btAutoCalStatus && btAutoCalStatus.dataset.calibrated !== '1') {
           btAutoCalStatus.textContent =
-            "Hold one Bluetooth earbud next to Band Leader's mic and let Leader tap Auto Calibrate Bandmate BT (zero human tap error).";
+            "Take one earbud out of your ear, tap Test & Arm BT Sound to verify a beep, then hold it 1–2 cm from Leader's mic.";
         }
       }
     }
@@ -4209,8 +4236,29 @@ async function runLeaderBtCalibration() {
       btAutoCalStatus.textContent = `Hold ${targetName}'s BT earbud 1–2 cm from this phone's mic (~3.5s)...`;
     }
 
+    btCalAbortReason = '';
     const waitMs = Math.max(450, followerTimes[2] + 540 - performance.now());
-    await new Promise((r) => setTimeout(r, waitMs));
+    await new Promise((resolve) => {
+      const tid = setTimeout(() => {
+        btCalAbortFn = null;
+        resolve();
+      }, waitMs);
+      btCalAbortFn = () => {
+        clearTimeout(tid);
+        btCalAbortFn = null;
+        resolve();
+      };
+    });
+
+    if (btCalAbortReason) {
+      recorder.stop();
+      recorder = null;
+      if (btAutoCalStatus) {
+        btAutoCalStatus.textContent = btCalAbortReason;
+      }
+      showToast(btCalAbortReason, 3500);
+      return;
+    }
 
     const chunks = recorder.getChunks();
     const sampleRate = recorder.sampleRate;
@@ -4274,6 +4322,7 @@ async function runLeaderBtCalibration() {
     }
     showToast('Microphone unavailable for BT calibration');
   } finally {
+    btCalAbortFn = null;
     if (recorder) recorder.stop();
     isCalibrating = false;
     renderSyncUI(bandSync.getSnapshot());
@@ -4374,6 +4423,7 @@ async function runAcousticCalibration() {
         : `Calibration error: ${err?.message || 'Mic unavailable'}`;
     showToast('Microphone unavailable for calibration');
   } finally {
+    btCalAbortFn = null;
     if (recorder) recorder.stop();
     isCalibrating = false;
     renderSyncUI(bandSync.getSnapshot());
@@ -4382,6 +4432,29 @@ async function runAcousticCalibration() {
 
 if (btAutoCalBtn) {
   btAutoCalBtn.addEventListener('click', runLeaderBtCalibration);
+}
+if (btArmTestBtn) {
+  btArmTestBtn.addEventListener('click', async () => {
+    if (engine.isPlaying) {
+      showToast('Stop playback first to test BT sound');
+      return;
+    }
+    engine.unlockAudio();
+    const ok = await engine.ensureRunning(220);
+    if (!ok) {
+      showToast('Could not start audio — check silent mode / permissions');
+      return;
+    }
+    const now = performance.now();
+    engine.scheduleCalibrationWakeup(now + 20, 0.9);
+    engine.scheduleCalibrationChirp(now + 260);
+    if (btAutoCalStatus) {
+      btAutoCalStatus.dataset.calibrated = '0';
+      btAutoCalStatus.textContent =
+        "BT Sound armed! Did you hear the beep in your earbud? Hold it 1–2 cm from Leader's mic and let Leader start.";
+    }
+    showToast('BT Sound armed · Test beep sent', 2400);
+  });
 }
 autoCalibrateBtn.addEventListener('click', runAcousticCalibration);
 

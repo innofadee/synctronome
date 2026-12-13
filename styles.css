@@ -3127,14 +3127,22 @@ button:active:not(:disabled) {
   height: 15px;
 }
 
-/* Stage Bar (Exit + Setlist Title) */
+/* Stage Bar (Adaptive: 2-row on narrow portrait phones, centered 3-col on wider screens) */
 .stage-bar {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   padding: 2px 4px;
   flex-shrink: 0;
+}
+
+.stage-bar-left {
+  justify-self: start;
+}
+
+.stage-bar-right {
+  justify-self: end;
 }
 
 .stage-bar-left,
@@ -3224,13 +3232,57 @@ button:active:not(:disabled) {
 }
 
 .stage-setlist-meta {
-  flex: 1 1 0;
+  justify-self: center;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   min-width: 0;
+  max-width: 100%;
   text-align: center;
+}
+
+@media (max-width: 540px) {
+  .stage-bar {
+    grid-template-columns: 1fr auto;
+    grid-template-rows: auto auto;
+    gap: 6px 8px;
+  }
+
+  .stage-setlist-meta {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    width: 100%;
+  }
+
+  .stage-bar-left {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .stage-bar-right {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+
+@media (max-width: 390px) {
+  .brand-version {
+    display: none;
+  }
+
+  .topbar-actions {
+    gap: 4px;
+  }
+
+  .chip-btn {
+    padding: 0 7px;
+    font-size: 10.5px;
+  }
+
+  .icon-chip {
+    width: 34px;
+  }
 }
 
 .stage-setlist-name {

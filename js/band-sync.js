@@ -557,6 +557,7 @@ export class BandSyncClient {
     onCalibrationRequest,
     onBtCalChirps,
     onBtCalResult,
+    onBtCalError,
     onSyncCheck,
     onSyncCheckStop,
     onRemoteRamp,
@@ -573,6 +574,7 @@ export class BandSyncClient {
     this.onCalibrationRequest = onCalibrationRequest || (() => {});
     this.onBtCalChirps = onBtCalChirps || (() => {});
     this.onBtCalResult = onBtCalResult || (() => {});
+    this.onBtCalError = onBtCalError || (() => {});
     this.onSyncCheck = onSyncCheck || (() => {});
     this.onSyncCheckStop = onSyncCheckStop || (() => {});
     this.onRemoteRamp = onRemoteRamp || (() => {});
@@ -1564,6 +1566,13 @@ export class BandSyncClient {
         break;
       }
 
+      case 'bt-cal-error': {
+        if (!this.isLeader) return;
+        const fromName = this.peers.get(peerId)?.name || 'Bandmate';
+        this.onBtCalError({ reason: String(msg.reason || ''), fromPeerId: peerId, fromName });
+        break;
+      }
+
       case 'sync-check': {
         if (this.isLeader || peerId !== this.leaderId || !Array.isArray(msg.masterTimes)) return;
         const sentMasterMs = typeof msg.sentMasterMs === 'number' ? msg.sentMasterMs : null;
@@ -1898,6 +1907,12 @@ export class BandSyncClient {
       matchedCount,
       spreadMs,
     });
+    return true;
+  }
+
+  sendBtCalibrationError(reason = 'audio-suspended') {
+    if (!this.isConnected || this.isLeader || !this.leaderId) return false;
+    this._publishDirect(this.leaderId, { t: 'bt-cal-error', reason });
     return true;
   }
 

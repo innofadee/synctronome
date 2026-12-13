@@ -2,6 +2,8 @@ import {
   MetronomeEngine,
   RHYTHM_PATTERNS,
   SOUND_VOICES,
+  computeAmbientRms,
+  detectChirpOnsetCrossCorr,
   getPatternGridSubdivisions,
 } from './audio-engine.js';
 import {
@@ -22,7 +24,7 @@ import {
 } from './band-sync.js';
 import { renderQrSvg } from './qr.js';
 
-const APP_VERSION = 'v3.5.0';
+const APP_VERSION = 'v3.6.0';
 const STORAGE_KEY = 'synctronome:v2';
 
 const THEME_META_COLORS = {
@@ -523,6 +525,11 @@ const tapCalDots = document.getElementById('tapCalDots');
 const tapCalPad = document.getElementById('tapCalPad');
 const tapCalCancelBtn = document.getElementById('tapCalCancelBtn');
 const tapCalResult = document.getElementById('tapCalResult');
+const btAutoCalCard = document.getElementById('btAutoCalCard');
+const btCalPeerRow = document.getElementById('btCalPeerRow');
+const btCalPeerSelect = document.getElementById('btCalPeerSelect');
+const btAutoCalBtn = document.getElementById('btAutoCalBtn');
+const btAutoCalStatus = document.getElementById('btAutoCalStatus');
 const earMatchCard = document.getElementById('earMatchCard');
 const earMatchBtn = document.getElementById('earMatchBtn');
 const earMatchStatus = document.getElementById('earMatchStatus');
@@ -1092,6 +1099,26 @@ const bandSync = new BandSyncClient({
       if (typeof t === 'number') engine.scheduleCalibrationChirp(t + leaderOffsetMs);
     });
     showToast('Playing calibration clicks...', 2500);
+  },
+  onBtCalChirps: async ({ localPerfTimes }) => {
+    engine.unlockAudio();
+    await engine.ensureRunning(150);
+    localPerfTimes.forEach((t) => {
+      if (typeof t === 'number') engine.scheduleCalibrationChirp(t);
+    });
+    showToast('Playing BT earbud calibration clicks...', 3200);
+  },
+  onBtCalResult: ({ offsetMs, matchedCount, spreadMs, fromName }) => {
+    bandSync.setLatencyOffsetMs(offsetMs);
+    if (detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel)) {
+      markBtDevicePromptHandled(detectedOutputLabel, 'calibrated', false);
+    }
+    const sign = offsetMs > 0 ? '+' : '';
+    if (btAutoCalStatus) {
+      btAutoCalStatus.dataset.calibrated = '1';
+      btAutoCalStatus.textContent = `Calibrated by ${fromName}: ${sign}${offsetMs} ms (${matchedCount}/3 pairs · spread ${spreadMs}ms)`;
+    }
+    showToast(`BT calibrated by ${fromName}: ${sign}${offsetMs} ms`, 3200);
   },
   onSyncCheck: ({ localPerfTimes, loop }) => {
     if (engine.isPlaying || tapCalState.active || isCalibrating) return;
@@ -2748,6 +2775,42 @@ function renderSyncUI(snap) {
     tapCalBtn.disabled = isCalibrating || tapCalState.active;
   }
 
+  if (btAutoCalCard && btAutoCalBtn) {
+    const showBtAutoCal = connected && (snap.isLeader ? snap.peerCount > 0 : snap.hasActiveLeader);
+    btAutoCalCard.hidden = !showBtAutoCal;
+    if (showBtAutoCal) {
+      if (snap.isLeader) {
+        btAutoCalBtn.hidden = false;
+        btAutoCalBtn.disabled = isCalibrating || tapCalState.active || engine.isPlaying;
+        if (btCalPeerRow && btCalPeerSelect) {
+          const prevVal = btCalPeerSelect.value;
+          btCalPeerSelect.innerHTML = '';
+          snap.peers.forEach((p) => {
+            const opt = document.createElement('option');
+            opt.value = p.id;
+            opt.textContent = p.name;
+            btCalPeerSelect.appendChild(opt);
+          });
+          if (prevVal && snap.peers.some((p) => p.id === prevVal)) {
+            btCalPeerSelect.value = prevVal;
+          }
+          btCalPeerRow.hidden = snap.peers.length <= 1;
+        }
+        if (btAutoCalStatus && !isCalibrating && btAutoCalStatus.dataset.calibrated !== '1') {
+          btAutoCalStatus.textContent =
+            "Leader: turn OFF Bluetooth (use Speaker 0 ms). Hold bandmate's BT earbud 1–2 cm from Leader mic.";
+        }
+      } else {
+        btAutoCalBtn.hidden = true;
+        if (btCalPeerRow) btCalPeerRow.hidden = true;
+        if (btAutoCalStatus && btAutoCalStatus.dataset.calibrated !== '1') {
+          btAutoCalStatus.textContent =
+            "Hold one Bluetooth earbud next to Band Leader's mic and let Leader tap Auto Calibrate Bandmate BT (zero human tap error).";
+        }
+      }
+    }
+  }
+
   if (earMatchCard && earMatchBtn) {
     earMatchCard.hidden = !connected;
     if (connected) {
@@ -4073,47 +4136,148 @@ offsetNudgeButtons.forEach((btn) => {
   });
 });
 
-function findPeakInRange(chunks, sampleRate, startMs, endMs) {
-  let maxAmp = 0;
-  let peakMs = null;
-  for (const chunk of chunks) {
-    const n = chunk.samples.length;
-    const chunkStartMs = chunk.endPerfMs - ((n - 1) / sampleRate) * 1000;
-    if (chunk.endPerfMs < startMs || chunkStartMs > endMs) continue;
-    for (let i = 0; i < n; i++) {
-      const tMs = chunk.endPerfMs - ((n - 1 - i) / sampleRate) * 1000;
-      if (tMs >= startMs && tMs <= endMs) {
-        const a = Math.abs(chunk.samples[i]);
-        if (a > maxAmp) {
-          maxAmp = a;
-          peakMs = tMs;
-        }
-      }
-    }
-  }
-  return { maxAmp, peakMs };
+function detectChirpOnsetMs(chunks, sampleRate, startMs, endMs, noiseRms) {
+  return detectChirpOnsetCrossCorr(chunks, sampleRate, startMs, endMs, noiseRms);
 }
 
-function detectChirpOnsetMs(chunks, sampleRate, startMs, endMs, noiseFloorPeak) {
-  const { maxAmp, peakMs } = findPeakInRange(chunks, sampleRate, startMs, endMs);
+async function runLeaderBtCalibration() {
+  if (isCalibrating) return;
+  if (!bandSync.isConnected || !bandSync.isLeader || bandSync.peers.size === 0) {
+    showToast('Connect with a bandmate first');
+    return;
+  }
+  if (engine.isPlaying || bandSync.isLeaderPlaying) {
+    showToast('Stop the metronome first to calibrate');
+    return;
+  }
 
-  const thresholdFloor = Math.max(0.02, noiseFloorPeak * 2.5);
-  if (peakMs === null || maxAmp < thresholdFloor) return null;
+  // Safeguard: Leader phone must use its own speaker + mic (Bluetooth on Leader triggers A2DP->HFP skew)
+  await refreshAudioOutputDetection({ autoSwitch: false });
+  const snap = bandSync.getSnapshot();
+  if (detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel)) {
+    if (btAutoCalStatus) {
+      btAutoCalStatus.dataset.calibrated = '0';
+      btAutoCalStatus.textContent =
+        `Detected Bluetooth ("${detectedOutputLabel}") on Leader. Turn OFF Bluetooth on this Leader phone first (use Speaker + Mic).`;
+    }
+    showToast('Turn OFF Bluetooth on Leader phone first', 3000);
+    return;
+  }
+  if (snap.offsetProfile === 'bluetooth' || Math.abs(bandSync.latencyOffsetMs) > 40) {
+    if (btAutoCalStatus) {
+      btAutoCalStatus.dataset.calibrated = '0';
+      btAutoCalStatus.textContent =
+        'Leader profile must be Speaker / Wired (0 ms) with Bluetooth OFF before calibrating a bandmate.';
+    }
+    showToast('Switch Leader to Speaker (0 ms) & turn off BT', 3000);
+    return;
+  }
 
-  const onsetThreshold = maxAmp * 0.35;
-  const searchStart = Math.max(startMs, peakMs - 25);
-  for (const chunk of chunks) {
-    const n = chunk.samples.length;
-    const chunkStartMs = chunk.endPerfMs - ((n - 1) / sampleRate) * 1000;
-    if (chunk.endPerfMs < searchStart || chunkStartMs > peakMs) continue;
-    for (let i = 0; i < n; i++) {
-      const tMs = chunk.endPerfMs - ((n - 1 - i) / sampleRate) * 1000;
-      if (tMs >= searchStart && tMs <= peakMs && Math.abs(chunk.samples[i]) >= onsetThreshold) {
-        return tMs;
+  stopSyncCheckSequence();
+
+  const targetPeerId =
+    (btCalPeerSelect && btCalPeerSelect.value && bandSync.peers.has(btCalPeerSelect.value)
+      ? btCalPeerSelect.value
+      : Array.from(bandSync.peers.keys())[0]) || null;
+  if (!targetPeerId) return;
+  const targetName = bandSync.peers.get(targetPeerId)?.name || 'Bandmate';
+
+  isCalibrating = true;
+  if (btAutoCalBtn) btAutoCalBtn.disabled = true;
+  if (btAutoCalStatus) {
+    btAutoCalStatus.dataset.calibrated = '0';
+    btAutoCalStatus.textContent = `Opening Leader mic & preparing BT calibration for ${targetName}...`;
+  }
+  engine.unlockAudio();
+
+  let recorder = null;
+  try {
+    recorder = await engine.startMicCapture();
+    const ambientStart = performance.now();
+    await new Promise((r) => setTimeout(r, 340));
+    const ambientEnd = performance.now();
+
+    const baseMasterMs = performance.now() + 700;
+    const leaderTimes = [baseMasterMs, baseMasterMs + 1150, baseMasterMs + 2300];
+    const followerTimes = [baseMasterMs + 550, baseMasterMs + 1700, baseMasterMs + 2850];
+
+    bandSync.sendBtCalibrationChirps(targetPeerId, followerTimes);
+    const leaderOffsetMs = bandSync.latencyOffsetMs;
+    leaderTimes.forEach((t) => engine.scheduleCalibrationChirp(t + leaderOffsetMs));
+
+    if (btAutoCalStatus) {
+      btAutoCalStatus.textContent = `Hold ${targetName}'s BT earbud 1–2 cm from this phone's mic (~3.5s)...`;
+    }
+
+    const waitMs = Math.max(450, followerTimes[2] + 540 - performance.now());
+    await new Promise((r) => setTimeout(r, waitMs));
+
+    const chunks = recorder.getChunks();
+    const sampleRate = recorder.sampleRate;
+    recorder.stop();
+    recorder = null;
+
+    const noiseRms = computeAmbientRms(chunks, sampleRate, ambientStart + 40, ambientEnd);
+    const pairOffsets = [];
+
+    for (let k = 0; k < 3; k++) {
+      const heardL = detectChirpOnsetMs(
+        chunks,
+        sampleRate,
+        leaderTimes[k] - 60,
+        leaderTimes[k] + 420,
+        noiseRms
+      );
+      const heardF = detectChirpOnsetMs(
+        chunks,
+        sampleRate,
+        followerTimes[k] - 60,
+        followerTimes[k] + 520,
+        noiseRms
+      );
+      if (heardL !== null && heardF !== null) {
+        const delayL = heardL - leaderTimes[k];
+        const delayF = heardF - followerTimes[k];
+        pairOffsets.push(delayL - delayF);
       }
     }
+
+    if (pairOffsets.length < 2) {
+      if (btAutoCalStatus) {
+        btAutoCalStatus.textContent = `Could not detect ${targetName}'s earbud clicks. Hold the earbud closer to the mic (1–2 cm) and ensure ${targetName} tapped the screen to arm audio.`;
+      }
+      showToast('BT calibration failed — earbud too quiet');
+      return;
+    }
+
+    const { median: medianMs, spread: spreadMs } = computeMedianAndSpread(pairOffsets);
+    const finalOffset = Math.max(-450, Math.min(450, Math.round(medianMs)));
+
+    bandSync.sendBtCalibrationResult(targetPeerId, {
+      offsetMs: finalOffset,
+      matchedCount: pairOffsets.length,
+      spreadMs,
+    });
+
+    const sign = finalOffset > 0 ? '+' : '';
+    if (btAutoCalStatus) {
+      btAutoCalStatus.dataset.calibrated = '1';
+      btAutoCalStatus.textContent = `Sent to ${targetName}: ${sign}${finalOffset} ms (${pairOffsets.length}/3 pairs · spread ${spreadMs}ms)`;
+    }
+    showToast(`${targetName} BT calibrated: ${sign}${finalOffset} ms`);
+  } catch (err) {
+    if (btAutoCalStatus) {
+      btAutoCalStatus.textContent =
+        err?.name === 'NotAllowedError'
+          ? 'Microphone permission denied. Enable mic access on Leader phone.'
+          : `Calibration error: ${err?.message || 'Mic unavailable'}`;
+    }
+    showToast('Microphone unavailable for BT calibration');
+  } finally {
+    if (recorder) recorder.stop();
+    isCalibrating = false;
+    renderSyncUI(bandSync.getSnapshot());
   }
-  return peakMs;
 }
 
 async function runAcousticCalibration() {
@@ -4148,7 +4312,7 @@ async function runAcousticCalibration() {
     const leaderLocalTimes = [baseLocalMs, baseLocalMs + 1100, baseLocalMs + 2200];
     const followerLocalTimes = [baseLocalMs + 550, baseLocalMs + 1650, baseLocalMs + 2750];
 
-    const masterTimes = leaderLocalTimes.map((t) => t + bandSync.clockOffsetMs);
+    const masterTimes = leaderLocalTimes.map((t) => t + bandSync.getEffectiveClockOffsetMs(t));
     bandSync.sendCalibrationChirps(masterTimes);
     followerLocalTimes.forEach((t) => engine.scheduleCalibrationChirp(t));
 
@@ -4163,12 +4327,7 @@ async function runAcousticCalibration() {
     recorder.stop();
     recorder = null;
 
-    const { maxAmp: noisePeak } = findPeakInRange(
-      chunks,
-      sampleRate,
-      ambientStart + 40,
-      ambientEnd
-    );
+    const noiseRms = computeAmbientRms(chunks, sampleRate, ambientStart + 40, ambientEnd);
     const pairOffsets = [];
 
     for (let k = 0; k < 3; k++) {
@@ -4177,14 +4336,14 @@ async function runAcousticCalibration() {
         sampleRate,
         leaderLocalTimes[k] - 80,
         leaderLocalTimes[k] + 420,
-        noisePeak
+        noiseRms
       );
       const heardF = detectChirpOnsetMs(
         chunks,
         sampleRate,
         followerLocalTimes[k] - 80,
         followerLocalTimes[k] + 420,
-        noisePeak
+        noiseRms
       );
       if (heardL !== null && heardF !== null) {
         const delayL = heardL - leaderLocalTimes[k];
@@ -4221,6 +4380,9 @@ async function runAcousticCalibration() {
   }
 }
 
+if (btAutoCalBtn) {
+  btAutoCalBtn.addEventListener('click', runLeaderBtCalibration);
+}
 autoCalibrateBtn.addEventListener('click', runAcousticCalibration);
 
 // Auto-arm mobile Web Audio on any tap while in a Band Sync room

@@ -196,6 +196,173 @@ export function getPatternGridSubdivisions(patternId, beatsPerBar = 4) {
   }
 }
 
+export function buildCalibrationChirpSpec(sampleRate = 48000) {
+  const sr = Math.max(8000, Number(sampleRate) || 48000);
+  const durSec = 0.028;
+  const length = Math.max(64, Math.round(sr * durSec));
+  const f0 = 1600;
+  const f1 = 3400;
+  const taperSamples = Math.max(1, Math.round(sr * 0.004));
+
+  const playSamples = new Float32Array(length);
+  const cosRef = new Float32Array(length);
+  const sinRef = new Float32Array(length);
+  let envEnergy = 0;
+
+  for (let i = 0; i < length; i++) {
+    const t = i / sr;
+    let win = 1.0;
+    if (i < taperSamples) {
+      win = 0.5 * (1 - Math.cos((Math.PI * i) / taperSamples));
+    } else if (i > length - 1 - taperSamples) {
+      win = 0.5 * (1 - Math.cos((Math.PI * (length - 1 - i)) / taperSamples));
+    }
+    const phase = 2 * Math.PI * (f0 * t + 0.5 * ((f1 - f0) / durSec) * t * t);
+    const c = win * Math.cos(phase);
+    const s = win * Math.sin(phase);
+    cosRef[i] = c;
+    sinRef[i] = s;
+    playSamples[i] = 0.85 * s;
+    envEnergy += win * win;
+  }
+
+  return {
+    sampleRate: sr,
+    length,
+    cosRef,
+    sinRef,
+    playSamples,
+    refEnergy: envEnergy * 0.5,
+  };
+}
+
+function flattenChunksInWindow(chunks, sampleRate, startMs, endMs) {
+  const relevant = [];
+  for (const chunk of chunks) {
+    const n = chunk.samples.length;
+    if (n === 0) continue;
+    const chunkStartMs = chunk.endPerfMs - ((n - 1) / sampleRate) * 1000;
+    if (chunk.endPerfMs < startMs || chunkStartMs > endMs) continue;
+    relevant.push({ chunkStartMs, samples: chunk.samples });
+  }
+  if (relevant.length === 0) return null;
+
+  const baseMs = relevant[0].chunkStartMs;
+  const last = relevant[relevant.length - 1];
+  const lastEndMs = last.chunkStartMs + ((last.samples.length - 1) / sampleRate) * 1000;
+  const totalSamples = Math.max(1, Math.round(((lastEndMs - baseMs) / 1000) * sampleRate) + 1);
+  const buffer = new Float32Array(totalSamples);
+  let cursor = 0;
+
+  for (const item of relevant) {
+    const mappedStart = Math.round(((item.chunkStartMs - baseMs) / 1000) * sampleRate);
+    const startIdx = Math.abs(mappedStart - cursor) <= 2 ? cursor : Math.max(0, mappedStart);
+    const copyLen = Math.min(item.samples.length, buffer.length - startIdx);
+    if (copyLen > 0) {
+      buffer.set(item.samples.subarray(0, copyLen), startIdx);
+      cursor = startIdx + copyLen;
+    }
+  }
+  return { baseMs, buffer };
+}
+
+export function computeAmbientRms(chunks, sampleRate, startMs, endMs) {
+  const flat = flattenChunksInWindow(chunks, sampleRate, startMs, endMs);
+  if (!flat) return 0;
+  const { baseMs, buffer } = flat;
+  const i0 = Math.max(0, Math.floor(((startMs - baseMs) / 1000) * sampleRate));
+  const i1 = Math.min(buffer.length, Math.ceil(((endMs - baseMs) / 1000) * sampleRate));
+  if (i1 <= i0) return 0;
+  let sumSq = 0;
+  for (let i = i0; i < i1; i++) {
+    sumSq += buffer[i] * buffer[i];
+  }
+  return Math.sqrt(sumSq / (i1 - i0));
+}
+
+// Phase-invariant I/Q matched-filter chirp detector (detects quiet earbuds even in ambient noise)
+export function detectChirpOnsetCrossCorr(chunks, sampleRate, startMs, endMs, noiseRms = 0) {
+  const spec = buildCalibrationChirpSpec(sampleRate);
+  const { length: refLen, cosRef, sinRef, refEnergy } = spec;
+  const chirpDurMs = (refLen / sampleRate) * 1000;
+
+  const flat = flattenChunksInWindow(chunks, sampleRate, startMs, endMs + chirpDurMs + 10);
+  if (!flat || flat.buffer.length < refLen + 4) return null;
+
+  const { baseMs, buffer } = flat;
+  const minLag = Math.max(0, Math.floor(((startMs - baseMs) / 1000) * sampleRate));
+  const maxLag = Math.min(
+    buffer.length - refLen,
+    Math.ceil(((endMs - baseMs) / 1000) * sampleRate)
+  );
+  if (maxLag < minLag) return null;
+
+  const sqPrefix = new Float64Array(buffer.length + 1);
+  for (let i = 0; i < buffer.length; i++) {
+    sqPrefix[i + 1] = sqPrefix[i] + buffer[i] * buffer[i];
+  }
+
+  const minRms = Math.max(0.001, noiseRms * 1.35);
+  const minNcc = 0.30;
+
+  // Coarse pass (stride 6, kStep 2)
+  let bestCoarseLag = -1;
+  let bestCoarseScore = 0;
+  for (let lag = minLag; lag <= maxLag; lag += 6) {
+    const winEnergy = sqPrefix[lag + refLen] - sqPrefix[lag];
+    const sigRms = Math.sqrt(winEnergy / refLen);
+    if (sigRms < minRms) continue;
+
+    let re = 0;
+    let im = 0;
+    for (let k = 0; k < refLen; k += 2) {
+      const s = buffer[lag + k];
+      re += s * cosRef[k];
+      im += s * sinRef[k];
+    }
+    const mag = Math.hypot(re, im) * 2;
+    const ncc = mag / (Math.sqrt(refEnergy * winEnergy) + 1e-9);
+    if (ncc >= minNcc) {
+      const score = mag * ncc;
+      if (score > bestCoarseScore) {
+        bestCoarseScore = score;
+        bestCoarseLag = lag;
+      }
+    }
+  }
+
+  if (bestCoarseLag === -1) return null;
+
+  // Fine pass (stride 1, full reference) around coarse peak
+  const fineStart = Math.max(minLag, bestCoarseLag - 16);
+  const fineEnd = Math.min(maxLag, bestCoarseLag + 16);
+  let bestLag = -1;
+  let bestMag = 0;
+
+  for (let lag = fineStart; lag <= fineEnd; lag++) {
+    const winEnergy = sqPrefix[lag + refLen] - sqPrefix[lag];
+    const sigRms = Math.sqrt(winEnergy / refLen);
+    if (sigRms < minRms) continue;
+
+    let re = 0;
+    let im = 0;
+    for (let k = 0; k < refLen; k++) {
+      const s = buffer[lag + k];
+      re += s * cosRef[k];
+      im += s * sinRef[k];
+    }
+    const mag = Math.hypot(re, im);
+    const ncc = mag / (Math.sqrt(refEnergy * winEnergy) + 1e-9);
+    if (ncc >= minNcc && mag > bestMag) {
+      bestMag = mag;
+      bestLag = lag;
+    }
+  }
+
+  if (bestLag === -1) return null;
+  return baseMs + (bestLag / sampleRate) * 1000;
+}
+
 export class MetronomeEngine {
   constructor({ onBeat, onStep, onAudioStateChange, onTempoTransition } = {}) {
     this.onBeat = onBeat || (() => {});
@@ -240,6 +407,8 @@ export class MetronomeEngine {
     this.silentAudioEl = null;
     this.silentAudioUrl = null;
     this.keepAliveInRoom = false;
+    this._calChirpBuffer = null;
+    this._calChirpSampleRate = 0;
 
     // Smoothed AudioContext.currentTime <-> performance.now() offset (reduces render-quantum jitter)
     this._smoothedAudioOffsetSec = null;
@@ -840,26 +1009,24 @@ export class MetronomeEngine {
     this._triggerSound(isAccent ? 'strong' : 'normal', isAccent ? 1.0 : 0.82, audioTime);
   }
 
-  // Schedule a crisp high-frequency calibration pulse at an exact acoustic performance.now() timestamp
+  // Schedule a deterministic linear-sweep chirp (1600->3400Hz, 28ms) for I/Q matched-filter detection
   scheduleCalibrationChirp(targetPerfMs) {
     const ctx = this.ensureAudioContext();
     const hwMs = this.getAppliedHardwareLatencyMs();
     const audioTime = Math.max(ctx.currentTime + 0.015, this.perfToAudioTime(targetPerfMs - hwMs));
 
-    const osc = ctx.createOscillator();
-    const env = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(2400, audioTime);
-    osc.frequency.exponentialRampToValueAtTime(1600, audioTime + 0.018);
+    if (!this._calChirpBuffer || this._calChirpSampleRate !== ctx.sampleRate) {
+      const spec = buildCalibrationChirpSpec(ctx.sampleRate);
+      const buf = ctx.createBuffer(1, spec.length, ctx.sampleRate);
+      buf.getChannelData(0).set(spec.playSamples);
+      this._calChirpBuffer = buf;
+      this._calChirpSampleRate = ctx.sampleRate;
+    }
 
-    env.gain.setValueAtTime(0.0001, audioTime);
-    env.gain.linearRampToValueAtTime(0.65, audioTime + 0.0015);
-    env.gain.exponentialRampToValueAtTime(0.0001, audioTime + 0.022);
-
-    osc.connect(env);
-    env.connect(ctx.destination);
-    osc.start(audioTime);
-    osc.stop(audioTime + 0.026);
+    const src = ctx.createBufferSource();
+    src.buffer = this._calChirpBuffer;
+    src.connect(ctx.destination);
+    src.start(audioTime);
   }
 
   // Start capturing high-pass-filtered microphone audio with jitter-smoothed perf timestamps

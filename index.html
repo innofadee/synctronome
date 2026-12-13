@@ -32,7 +32,7 @@
         <div class="brand">
           <span class="brand-dot" id="brandDot" aria-hidden="true"></span>
           <span class="brand-name">SYNCTRONOME</span>
-          <span class="brand-version" id="appVersionBadge">v3.5.0</span>
+          <span class="brand-version" id="appVersionBadge">v3.6.0</span>
         </div>
 
         <div class="topbar-actions">
@@ -447,7 +447,7 @@
           </label>
         </div>
 
-        <div class="sheet-credit">Synctronome <span id="creditVersionText">v3.5.0</span> · by innofadee</div>
+        <div class="sheet-credit">Synctronome <span id="creditVersionText">v3.6.0</span> · by innofadee</div>
       </div>
     </div>
   </div>
@@ -750,6 +750,20 @@
               </div>
               <p class="sync-note" id="tapCalResult">
                 Primary calibration for Bluetooth earphones (2 ready + 6 tap loop). Includes human tap timing — use the nudge buttons above if you still hear a slight echo.
+              </p>
+            </div>
+
+            <!-- Leader-Mic Bluetooth Earbud Auto-Calibration (No human tapping, avoids A2DP->HFP drop) -->
+            <div class="auto-cal-card" id="btAutoCalCard" hidden>
+              <div class="bt-cal-peer-row" id="btCalPeerRow" hidden>
+                <label class="sheet-label" for="btCalPeerSelect">BANDMATE</label>
+                <select class="bt-cal-select" id="btCalPeerSelect"></select>
+              </div>
+              <button class="primary-pill-btn primary-pill-btn--full" id="btAutoCalBtn" type="button">
+                Auto Calibrate Bandmate BT (Leader Mic)
+              </button>
+              <p class="sync-note" id="btAutoCalStatus">
+                Leader: turn OFF Bluetooth (use Speaker 0 ms). Hold bandmate's Bluetooth earbud 1–2 cm from Leader's phone mic.
               </p>
             </div>
 

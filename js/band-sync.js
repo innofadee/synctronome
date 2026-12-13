@@ -555,6 +555,8 @@ export class BandSyncClient {
     onOffsetChange,
     onRemoteSetlist,
     onCalibrationRequest,
+    onBtCalChirps,
+    onBtCalResult,
     onSyncCheck,
     onSyncCheckStop,
     onRemoteRamp,
@@ -569,6 +571,8 @@ export class BandSyncClient {
     this.onOffsetChange = onOffsetChange || (() => {});
     this.onRemoteSetlist = onRemoteSetlist || (() => {});
     this.onCalibrationRequest = onCalibrationRequest || (() => {});
+    this.onBtCalChirps = onBtCalChirps || (() => {});
+    this.onBtCalResult = onBtCalResult || (() => {});
     this.onSyncCheck = onSyncCheck || (() => {});
     this.onSyncCheckStop = onSyncCheckStop || (() => {});
     this.onRemoteRamp = onRemoteRamp || (() => {});
@@ -1526,6 +1530,40 @@ export class BandSyncClient {
         break;
       }
 
+      case 'bt-cal-chirps': {
+        if (this.isLeader || peerId !== this.leaderId || !Array.isArray(msg.masterTimes)) return;
+        const sentMasterMs = typeof msg.sentMasterMs === 'number' ? msg.sentMasterMs : null;
+        const now = performance.now();
+        const effectiveOffset = this.getEffectiveClockOffsetMs(now);
+        // Convert to raw local perf time WITHOUT latencyOffsetMs so Leader measures true BT delay
+        const localPerfTimes = msg.masterTimes
+          .filter((t) => typeof t === 'number')
+          .map((masterMs) => {
+            if (this.hasClockSync) {
+              return masterMs - effectiveOffset;
+            }
+            const rel = sentMasterMs !== null ? masterMs - sentMasterMs : 600;
+            return now + rel - 90;
+          });
+        if (localPerfTimes.length > 0) {
+          const fromName = this.peers.get(peerId)?.name || 'Band Leader';
+          this.onBtCalChirps({ localPerfTimes, fromName });
+        }
+        break;
+      }
+
+      case 'bt-cal-result': {
+        if (this.isLeader || peerId !== this.leaderId || typeof msg.offsetMs !== 'number') return;
+        const fromName = this.peers.get(peerId)?.name || 'Band Leader';
+        this.onBtCalResult({
+          offsetMs: clampOffset(msg.offsetMs),
+          matchedCount: Number(msg.matchedCount || 0),
+          spreadMs: Number(msg.spreadMs || 0),
+          fromName,
+        });
+        break;
+      }
+
       case 'sync-check': {
         if (this.isLeader || peerId !== this.leaderId || !Array.isArray(msg.masterTimes)) return;
         const sentMasterMs = typeof msg.sentMasterMs === 'number' ? msg.sentMasterMs : null;
@@ -1839,6 +1877,27 @@ export class BandSyncClient {
   sendCalibrationChirps(masterTimes) {
     if (!this.isConnected || this.isLeader || !this.leaderId) return false;
     this._publishDirect(this.leaderId, { t: 'cal-chirps', masterTimes });
+    return true;
+  }
+
+  sendBtCalibrationChirps(targetPeerId, masterTimes) {
+    if (!this.isConnected || !this.isLeader || !targetPeerId) return false;
+    this._publishDirect(targetPeerId, {
+      t: 'bt-cal-chirps',
+      sentMasterMs: performance.now(),
+      masterTimes,
+    });
+    return true;
+  }
+
+  sendBtCalibrationResult(targetPeerId, { offsetMs, matchedCount, spreadMs }) {
+    if (!this.isConnected || !this.isLeader || !targetPeerId) return false;
+    this._publishDirect(targetPeerId, {
+      t: 'bt-cal-result',
+      offsetMs: clampOffset(offsetMs),
+      matchedCount,
+      spreadMs,
+    });
     return true;
   }
 

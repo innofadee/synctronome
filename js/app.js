@@ -19,12 +19,14 @@ import {
 } from './setlist.js';
 import {
   BandSyncClient,
+  MAX_BT_BATCH_PEERS,
+  buildLeaderBtBatchSchedule,
   loadRecentRoomCode,
   normalizeRoomCode,
 } from './band-sync.js';
 import { renderQrSvg } from './qr.js';
 
-const APP_VERSION = 'v3.6.1';
+const APP_VERSION = 'v3.6.2';
 const STORAGE_KEY = 'synctronome:v2';
 
 const THEME_META_COLORS = {
@@ -604,6 +606,8 @@ let syncCheckTimers = [];
 let isEarMatchActive = false;
 let btCalAbortFn = null;
 let btCalAbortReason = '';
+let btCalErrorMap = new Map();
+let btCalActiveTargetCount = 0;
 let pulseTimerId = null;
 let flashTimerId = null;
 let toastTimerId = null;
@@ -1118,8 +1122,12 @@ const bandSync = new BandSyncClient({
     }
     const valid = localPerfTimes.filter((t) => typeof t === 'number');
     if (valid.length > 0) {
-      // Keep Bluetooth A2DP amplifier awake across all 3 chirps (120Hz sub-HPF carrier)
-      engine.scheduleCalibrationWakeup(valid[0] - 320, 3.8);
+      // Keep Bluetooth A2DP amplifier awake across all chirps (120Hz sub-HPF carrier)
+      const spanSec = Math.max(
+        1.2,
+        (valid[valid.length - 1] - valid[0]) / 1000 + 0.9
+      );
+      engine.scheduleCalibrationWakeup(valid[0] - 320, spanSec);
       valid.forEach((t) => engine.scheduleCalibrationChirp(t));
     }
     showToast('Playing BT earbud calibration clicks...', 3200);
@@ -1136,10 +1144,13 @@ const bandSync = new BandSyncClient({
     }
     showToast(`BT calibrated by ${fromName}: ${sign}${offsetMs} ms`, 3200);
   },
-  onBtCalError: ({ reason, fromName }) => {
+  onBtCalError: ({ reason, fromPeerId, fromName }) => {
     if (reason === 'audio-suspended') {
-      btCalAbortReason = `${fromName}'s audio is suspended — ask them to tap "Test & Arm BT Sound" first.`;
-      if (btCalAbortFn) btCalAbortFn();
+      if (fromPeerId) btCalErrorMap.set(fromPeerId, 'audio suspended');
+      if (btCalActiveTargetCount <= 1) {
+        btCalAbortReason = `${fromName}'s audio is suspended — ask them to tap "Test & Arm BT Sound" first.`;
+        if (btCalAbortFn) btCalAbortFn();
+      }
     }
   },
   onSyncCheck: ({ localPerfTimes, loop }) => {
@@ -2808,20 +2819,48 @@ function renderSyncUI(snap) {
         if (btCalPeerRow && btCalPeerSelect) {
           const prevVal = btCalPeerSelect.value;
           btCalPeerSelect.innerHTML = '';
+          if (snap.peers.length > 1) {
+            const allCount = Math.min(snap.peers.length, MAX_BT_BATCH_PEERS);
+            const allOpt = document.createElement('option');
+            allOpt.value = '__all__';
+            allOpt.textContent = `All Bandmates (${allCount})`;
+            btCalPeerSelect.appendChild(allOpt);
+          }
           snap.peers.forEach((p) => {
             const opt = document.createElement('option');
             opt.value = p.id;
             opt.textContent = p.name;
             btCalPeerSelect.appendChild(opt);
           });
-          if (prevVal && snap.peers.some((p) => p.id === prevVal)) {
+          if (
+            prevVal &&
+            (prevVal === '__all__' && snap.peers.length > 1 ||
+              snap.peers.some((p) => p.id === prevVal))
+          ) {
             btCalPeerSelect.value = prevVal;
+          } else if (snap.peers.length > 1) {
+            btCalPeerSelect.value = '__all__';
           }
           btCalPeerRow.hidden = snap.peers.length <= 1;
         }
+        const selectedVal = btCalPeerSelect?.value;
+        const isBatchSelected = snap.peers.length > 1 && selectedVal === '__all__';
+        if (isBatchSelected) {
+          const batchCount = Math.min(snap.peers.length, MAX_BT_BATCH_PEERS);
+          btAutoCalBtn.textContent = `Auto Calibrate All BT (${batchCount} Bandmates)`;
+        } else {
+          const singlePeer =
+            snap.peers.find((p) => p.id === selectedVal) || snap.peers[0];
+          btAutoCalBtn.textContent = singlePeer
+            ? `Auto Calibrate ${singlePeer.name}'s BT (Leader Mic)`
+            : 'Auto Calibrate Bandmate BT (Leader Mic)';
+        }
         if (btAutoCalStatus && !isCalibrating && btAutoCalStatus.dataset.calibrated !== '1') {
-          btAutoCalStatus.textContent =
-            "Leader: turn OFF Bluetooth (use Speaker 0 ms). Hold bandmate's BT earbud 1–2 cm from Leader mic.";
+          btAutoCalStatus.textContent = isBatchSelected
+            ? `Leader: turn OFF Bluetooth (Speaker 0 ms). Cluster up to ${MAX_BT_BATCH_PEERS} earbuds 1–3 cm around Leader mic (takes ~${Math.round(
+                ((Math.min(snap.peers.length, MAX_BT_BATCH_PEERS) + 1) * 2.1) + 1.5
+              )}s).`
+            : "Leader: turn OFF Bluetooth (use Speaker 0 ms). Hold bandmate's BT earbud 1–2 cm from Leader mic.";
         }
       } else {
         btAutoCalBtn.hidden = true;
@@ -4202,42 +4241,75 @@ async function runLeaderBtCalibration() {
 
   stopSyncCheckSequence();
 
-  const targetPeerId =
-    (btCalPeerSelect && btCalPeerSelect.value && bandSync.peers.has(btCalPeerSelect.value)
-      ? btCalPeerSelect.value
-      : Array.from(bandSync.peers.keys())[0]) || null;
-  if (!targetPeerId) return;
-  const targetName = bandSync.peers.get(targetPeerId)?.name || 'Bandmate';
+  const selectedPeerVal = btCalPeerSelect?.value || '';
+  const allPeers = Array.from(bandSync.peers.values());
+  let targets = [];
+  if (allPeers.length > 1 && selectedPeerVal === '__all__') {
+    targets = allPeers.slice(0, MAX_BT_BATCH_PEERS);
+  } else {
+    const picked =
+      allPeers.find((p) => p.id === selectedPeerVal) || allPeers[0];
+    if (picked) targets = [picked];
+  }
+  if (targets.length === 0) return;
 
   isCalibrating = true;
+  btCalActiveTargetCount = targets.length;
+  btCalErrorMap = new Map();
   if (btAutoCalBtn) btAutoCalBtn.disabled = true;
   if (btAutoCalStatus) {
     btAutoCalStatus.dataset.calibrated = '0';
-    btAutoCalStatus.textContent = `Opening Leader mic & preparing BT calibration for ${targetName}...`;
+    btAutoCalStatus.textContent =
+      targets.length > 1
+        ? `Opening Leader mic for ${targets.length} bandmates (keep earbuds clustered 1–3 cm from mic)...`
+        : `Opening Leader mic & preparing BT calibration for ${targets[0].name}...`;
   }
   engine.unlockAudio();
 
   let recorder = null;
+  let progressTimer = null;
   try {
     recorder = await engine.startMicCapture();
     const ambientStart = performance.now();
     await new Promise((r) => setTimeout(r, 340));
     const ambientEnd = performance.now();
 
-    const baseMasterMs = performance.now() + 700;
-    const leaderTimes = [baseMasterMs, baseMasterMs + 1150, baseMasterMs + 2300];
-    const followerTimes = [baseMasterMs + 550, baseMasterMs + 1700, baseMasterMs + 2850];
-
-    bandSync.sendBtCalibrationChirps(targetPeerId, followerTimes);
+    const baseMasterMs = performance.now() + 800;
+    const plan = buildLeaderBtBatchSchedule(targets, baseMasterMs);
     const leaderOffsetMs = bandSync.latencyOffsetMs;
-    leaderTimes.forEach((t) => engine.scheduleCalibrationChirp(t + leaderOffsetMs));
 
-    if (btAutoCalStatus) {
-      btAutoCalStatus.textContent = `Hold ${targetName}'s BT earbud 1–2 cm from this phone's mic (~3.5s)...`;
+    plan.targetPlans.forEach((tp) => {
+      bandSync.sendBtCalibrationChirps(tp.id, tp.times);
+    });
+    plan.leaderTimes.forEach((t) => engine.scheduleCalibrationChirp(t + leaderOffsetMs));
+
+    const updateProgressText = () => {
+      if (!btAutoCalStatus) return;
+      const now = performance.now();
+      if (!plan.isBatch) {
+        btAutoCalStatus.textContent = `Hold ${targets[0].name}'s BT earbud 1–2 cm from this phone's mic (~3.5s)...`;
+        return;
+      }
+      if (now < plan.leaderTimes[2] + 500) {
+        btAutoCalStatus.textContent = `Listening: Leader reference (1/${targets.length + 1})...`;
+        return;
+      }
+      for (let i = 0; i < plan.targetPlans.length; i++) {
+        const tp = plan.targetPlans[i];
+        if (now <= tp.times[2] + 520) {
+          btAutoCalStatus.textContent = `Listening: ${tp.name} (${i + 2}/${targets.length + 1})...`;
+          return;
+        }
+      }
+      btAutoCalStatus.textContent = 'Analyzing all earbuds...';
+    };
+    updateProgressText();
+    if (plan.isBatch) {
+      progressTimer = setInterval(updateProgressText, 350);
     }
 
     btCalAbortReason = '';
-    const waitMs = Math.max(450, followerTimes[2] + 540 - performance.now());
+    const waitMs = Math.max(450, plan.waitUntilMs - performance.now());
     await new Promise((resolve) => {
       const tid = setTimeout(() => {
         btCalAbortFn = null;
@@ -4249,6 +4321,10 @@ async function runLeaderBtCalibration() {
         resolve();
       };
     });
+    if (progressTimer) {
+      clearInterval(progressTimer);
+      progressTimer = null;
+    }
 
     if (btCalAbortReason) {
       recorder.stop();
@@ -4266,53 +4342,79 @@ async function runLeaderBtCalibration() {
     recorder = null;
 
     const noiseRms = computeAmbientRms(chunks, sampleRate, ambientStart + 40, ambientEnd);
-    const pairOffsets = [];
-
-    for (let k = 0; k < 3; k++) {
-      const heardL = detectChirpOnsetMs(
-        chunks,
-        sampleRate,
-        leaderTimes[k] - 60,
-        leaderTimes[k] + 420,
-        noiseRms
-      );
-      const heardF = detectChirpOnsetMs(
-        chunks,
-        sampleRate,
-        followerTimes[k] - 60,
-        followerTimes[k] + 520,
-        noiseRms
-      );
-      if (heardL !== null && heardF !== null) {
-        const delayL = heardL - leaderTimes[k];
-        const delayF = heardF - followerTimes[k];
-        pairOffsets.push(delayL - delayF);
+    const leaderDelays = [];
+    for (const lt of plan.leaderTimes) {
+      const heardL = detectChirpOnsetMs(chunks, sampleRate, lt - 60, lt + 420, noiseRms);
+      if (heardL !== null) {
+        leaderDelays.push(heardL - lt);
       }
     }
 
-    if (pairOffsets.length < 2) {
+    if (leaderDelays.length < 2) {
       if (btAutoCalStatus) {
-        btAutoCalStatus.textContent = `Could not detect ${targetName}'s earbud clicks. Hold the earbud closer to the mic (1–2 cm) and ensure ${targetName} tapped the screen to arm audio.`;
+        btAutoCalStatus.textContent =
+          'Could not detect Leader reference clicks cleanly. Move to a quieter spot and turn up Leader speaker.';
       }
-      showToast('BT calibration failed — earbud too quiet');
+      showToast('Leader reference clicks too quiet');
       return;
     }
 
-    const { median: medianMs, spread: spreadMs } = computeMedianAndSpread(pairOffsets);
-    const finalOffset = Math.max(-450, Math.min(450, Math.round(medianMs)));
+    const { median: leaderMedianDelay, spread: leaderSpread } = computeMedianAndSpread(leaderDelays);
+    const summaryParts = [];
+    let calibratedCount = 0;
 
-    bandSync.sendBtCalibrationResult(targetPeerId, {
-      offsetMs: finalOffset,
-      matchedCount: pairOffsets.length,
-      spreadMs,
-    });
+    for (const tp of plan.targetPlans) {
+      if (btCalErrorMap.has(tp.id)) {
+        summaryParts.push(`${tp.name}: ${btCalErrorMap.get(tp.id)}`);
+        continue;
+      }
+      const memberDelays = [];
+      for (const ft of tp.times) {
+        const heardF = detectChirpOnsetMs(chunks, sampleRate, ft - 60, ft + 520, noiseRms);
+        if (heardF !== null) {
+          memberDelays.push(heardF - ft);
+        }
+      }
+      if (memberDelays.length < 2) {
+        summaryParts.push(`${tp.name}: too quiet`);
+        continue;
+      }
+      const { median: memberMedianDelay, spread: memberSpread } = computeMedianAndSpread(memberDelays);
+      const finalOffset = Math.max(-450, Math.min(450, Math.round(leaderMedianDelay - memberMedianDelay)));
+      const spreadMs = Math.max(leaderSpread, memberSpread);
 
-    const sign = finalOffset > 0 ? '+' : '';
+      bandSync.sendBtCalibrationResult(tp.id, {
+        offsetMs: finalOffset,
+        matchedCount: memberDelays.length,
+        spreadMs,
+      });
+      const sign = finalOffset > 0 ? '+' : '';
+      summaryParts.push(`${tp.name} ${sign}${finalOffset}ms (${memberDelays.length}/3)`);
+      calibratedCount += 1;
+    }
+
+    if (calibratedCount === 0) {
+      if (btAutoCalStatus) {
+        btAutoCalStatus.textContent = plan.isBatch
+          ? `No earbuds detected (${summaryParts.join(' · ')}). Hold earbuds 1–3 cm from mic & arm audio first.`
+          : `Could not detect ${targets[0].name}'s earbud clicks. Hold the earbud closer to the mic (1–2 cm) and ensure ${targets[0].name} tapped Test & Arm BT Sound.`;
+      }
+      showToast('BT calibration failed — earbuds not detected');
+      return;
+    }
+
     if (btAutoCalStatus) {
       btAutoCalStatus.dataset.calibrated = '1';
-      btAutoCalStatus.textContent = `Sent to ${targetName}: ${sign}${finalOffset} ms (${pairOffsets.length}/3 pairs · spread ${spreadMs}ms)`;
+      btAutoCalStatus.textContent = plan.isBatch
+        ? `Batch (${calibratedCount}/${plan.targetPlans.length}): ${summaryParts.join(' · ')}`
+        : `Sent to ${summaryParts[0]}`;
     }
-    showToast(`${targetName} BT calibrated: ${sign}${finalOffset} ms`);
+    showToast(
+      plan.isBatch
+        ? `Calibrated ${calibratedCount}/${plan.targetPlans.length} bandmates`
+        : `Calibrated ${summaryParts[0]}`,
+      3200
+    );
   } catch (err) {
     if (btAutoCalStatus) {
       btAutoCalStatus.textContent =
@@ -4322,7 +4424,9 @@ async function runLeaderBtCalibration() {
     }
     showToast('Microphone unavailable for BT calibration');
   } finally {
+    if (progressTimer) clearInterval(progressTimer);
     btCalAbortFn = null;
+    btCalActiveTargetCount = 0;
     if (recorder) recorder.stop();
     isCalibrating = false;
     renderSyncUI(bandSync.getSnapshot());
@@ -4432,6 +4536,12 @@ async function runAcousticCalibration() {
 
 if (btAutoCalBtn) {
   btAutoCalBtn.addEventListener('click', runLeaderBtCalibration);
+}
+if (btCalPeerSelect) {
+  btCalPeerSelect.addEventListener('change', () => {
+    if (btAutoCalStatus) btAutoCalStatus.dataset.calibrated = '0';
+    renderSyncUI(bandSync.getSnapshot());
+  });
 }
 if (btArmTestBtn) {
   btArmTestBtn.addEventListener('click', async () => {

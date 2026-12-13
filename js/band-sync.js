@@ -23,6 +23,46 @@ const RECENT_ROOM_KEY = 'synctronome:lastRoom';
 const RECENT_ROOM_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_OFFSET_MS = 450;
 const MAX_CUSTOM_PROFILES = 12;
+export const MAX_BT_BATCH_PEERS = 8;
+
+export function buildLeaderBtBatchSchedule(peers, baseMasterMs) {
+  const list = Array.isArray(peers) ? peers.slice(0, MAX_BT_BATCH_PEERS) : [];
+  if (list.length <= 1) {
+    const leaderTimes = [baseMasterMs, baseMasterMs + 1150, baseMasterMs + 2300];
+    const targetPlans = list.map((p) => ({
+      id: p.id,
+      name: p.name || 'Bandmate',
+      times: [baseMasterMs + 550, baseMasterMs + 1700, baseMasterMs + 2850],
+    }));
+    const lastTime = targetPlans.length > 0 ? targetPlans[0].times[2] : leaderTimes[2];
+    return {
+      isBatch: false,
+      leaderTimes,
+      targetPlans,
+      waitUntilMs: lastTime + 540,
+    };
+  }
+
+  const slotMs = 700;
+  const chirpsPerMember = 3;
+  const memberWindowMs = slotMs * chirpsPerMember; // 2100ms
+  const leaderTimes = [baseMasterMs, baseMasterMs + slotMs, baseMasterMs + slotMs * 2];
+  const targetPlans = list.map((p, idx) => {
+    const mStart = baseMasterMs + (idx + 1) * memberWindowMs;
+    return {
+      id: p.id,
+      name: p.name || 'Bandmate',
+      times: [mStart, mStart + slotMs, mStart + slotMs * 2],
+    };
+  });
+  const lastPlan = targetPlans[targetPlans.length - 1];
+  return {
+    isBatch: true,
+    leaderTimes,
+    targetPlans,
+    waitUntilMs: lastPlan.times[2] + 540,
+  };
+}
 const PRESENCE_STALE_MS = 2 * 60 * 60 * 1000; // Ignore stale retained messages > 2h old
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

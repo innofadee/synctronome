@@ -2787,10 +2787,32 @@ function markBtDevicePromptHandled(deviceLabel, status, skipAll = false) {
   saveBtPromptState(promptState);
 }
 
+// Known Bluetooth protocol tags and popular wireless headphone/earbud/speaker models
+const BLUETOOTH_DEVICE_PATTERNS = [
+  /\b(bluetooth|a2dp|hfp|hands-free|tws|true\s*wireless|bt)\b/i,
+  /\b(airpods|earbuds|buds|headset)\b/i,
+  // Apple / Beats
+  /\b(powerbeats|beats\s*(fit|studio\s*buds|solo\s*buds|flex|x))\b/i,
+  // Sony
+  /\b(wh-\d+[a-z0-9]*|wf-\d+[a-z0-9]*|wi-\d+[a-z0-9]*|linkbuds|inzone\s*buds)\b/i,
+  // Google / Samsung / Huawei / Xiaomi / OPPO / OnePlus / Realme / Nothing
+  /\b(pixel\s*buds|galaxy\s*buds\d*|freebuds|freelace|redmi\s*buds|xiaomi\s*buds|mi\s*true\s*wireless|enco\s*(air|free|x\d*)|oneplus\s*buds|realme\s*buds|nothing\s*ear|cmf\s*buds)\b|\bear\s*\((?:\d+|a)\)/i,
+  // Bose
+  /\b(qc\s*\d+[a-z0-9]*|quietcomfort|soundlink|ultra\s*open|bose\s*(qc|quietcomfort|soundlink|sport|frames|ultra))\b/i,
+  // Soundcore / Anker
+  /\b(soundcore|liberty\s*(air|\d+[a-z0-9]*)|space\s*(a\d+|q\d+|one)|life\s*(q\d+|p\d+|a\d+)|sport\s*x\d*)\b/i,
+  // Shokz / AfterShokz
+  /\b(shokz|aftershokz|openrun|openfit|openmove|openswim)\b/i,
+  // Sennheiser / Audio-Technica / Technics / Shure / B&W / B&O
+  /\b(momentum|accentum|cx\s*(plus|true\s*wireless)|ath-[a-z0-9-]*bt[a-z0-9]*|ath-cks\d*tw[a-z0-9]*|ath-twx\d*|ath-sq\d*tw|eah-az\d+[a-z0-9]*|eah-a\d+|aonic|beoplay\s*(ex|eq|hx|h\d+|eleven)|px[78]\s*s?\d*|pi[5678]s?\d*)\b/i,
+  // JBL / Marshall / Jabra / Skullcandy / Edifier
+  /\b(jbl\s*(tour|live|tune|reflect|endurance|wave|vibe|flip|charge|go|clip|quantum\s*tws)|marshall\s*(motif|minor|major|monitor|emberton|middleton)|jabra\s*(elite|evolve|talk)|skullcandy|crusher\s*anc|edifier\s*(nb|w\d+nb|stax))\b/i,
+];
+
 function isLikelyBluetoothLabel(label) {
-  return /\b(bluetooth|airpods|buds|earbuds|headset|hands-free|a2dp|wh-\d+|wf-\d+|freebuds|galaxy\s*buds|powerbeats|beats|qc\d+|bose|jbl|marshall|sennheiser|momentum|soundcore)\b/i.test(
-    String(label || '')
-  );
+  const clean = String(label || '').trim();
+  if (!clean) return false;
+  return BLUETOOTH_DEVICE_PATTERNS.some((pattern) => pattern.test(clean));
 }
 
 function openBtSyncModal(deviceLabel) {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'synctronome-cache-v20';
+const CACHE_NAME = 'synctronome-cache-v21';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const ASSETS = [
   './js/audio-engine.js',
   './js/setlist.js',
   './js/band-sync.js',
+  './js/qr.js',
   './icons/icon.svg',
   './icons/icon-180.png',
   './icons/icon-192.png',

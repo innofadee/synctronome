@@ -19,6 +19,8 @@ const TOPIC_ROOT = 'synctronome-innofadee/v3';
 const NAME_STORAGE_KEY = 'synctronome:syncName';
 const OFFSET_STORAGE_KEY = 'synctronome:syncOffsetMs';
 const OFFSET_PROFILES_KEY = 'synctronome:syncOffsetProfiles';
+const RECENT_ROOM_KEY = 'synctronome:lastRoom';
+const RECENT_ROOM_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_OFFSET_MS = 300;
 const MAX_CUSTOM_PROFILES = 12;
 const PRESENCE_STALE_MS = 2 * 60 * 60 * 1000; // Ignore stale retained messages > 2h old
@@ -48,6 +50,32 @@ export function normalizeRoomCode(input) {
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, 8);
+}
+
+export function loadRecentRoomCode() {
+  try {
+    const raw = localStorage.getItem(RECENT_ROOM_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const code = normalizeRoomCode(parsed?.code);
+    const ts = Number(parsed?.ts || 0);
+    if (code.length >= 3 && Date.now() - ts <= RECENT_ROOM_TTL_MS) {
+      return code;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function saveRecentRoomCode(code) {
+  const clean = normalizeRoomCode(code);
+  if (clean.length < 3) return;
+  try {
+    localStorage.setItem(RECENT_ROOM_KEY, JSON.stringify({ code: clean, ts: Date.now() }));
+  } catch {
+    // ignore
+  }
 }
 
 export function loadSavedDisplayName() {
@@ -495,6 +523,7 @@ export class BandSyncClient {
     onOffsetChange,
     onRemoteSetlist,
     onCalibrationRequest,
+    onSyncCheck,
     getLocalStateSnapshot,
     getLiveTransportAnchor,
   } = {}) {
@@ -506,6 +535,7 @@ export class BandSyncClient {
     this.onOffsetChange = onOffsetChange || (() => {});
     this.onRemoteSetlist = onRemoteSetlist || (() => {});
     this.onCalibrationRequest = onCalibrationRequest || (() => {});
+    this.onSyncCheck = onSyncCheck || (() => {});
     this.getLocalStateSnapshot = getLocalStateSnapshot || (() => ({}));
     this.getLiveTransportAnchor = getLiveTransportAnchor || null;
 
@@ -842,6 +872,7 @@ export class BandSyncClient {
 
   async createRoom() {
     const code = generateRoomCode(4);
+    saveRecentRoomCode(code);
     await this._connect(code, true);
     return code;
   }
@@ -854,6 +885,7 @@ export class BandSyncClient {
       this._emitStatus();
       return false;
     }
+    saveRecentRoomCode(code);
     await this._connect(code, false);
     return this.isConnected;
   }
@@ -1404,6 +1436,25 @@ export class BandSyncClient {
         break;
       }
 
+      case 'sync-check': {
+        if (this.isLeader || peerId !== this.leaderId || !Array.isArray(msg.masterTimes)) return;
+        const sentMasterMs = typeof msg.sentMasterMs === 'number' ? msg.sentMasterMs : null;
+        const now = performance.now();
+        const localPerfTimes = msg.masterTimes
+          .filter((t) => typeof t === 'number')
+          .map((masterMs) => {
+            if (this.hasClockSync) {
+              return masterMs - this.clockOffsetMs + this.latencyOffsetMs;
+            }
+            const rel = sentMasterMs !== null ? masterMs - sentMasterMs : 600;
+            return now + rel - 90 + this.latencyOffsetMs;
+          });
+        if (localPerfTimes.length > 0) {
+          this.onSyncCheck({ localPerfTimes, calibrated: this.hasClockSync });
+        }
+        break;
+      }
+
       default:
         break;
     }
@@ -1660,6 +1711,21 @@ export class BandSyncClient {
     if (!this.isConnected || this.isLeader || !this.leaderId) return false;
     this._publishDirect(this.leaderId, { t: 'cal-chirps', masterTimes });
     return true;
+  }
+
+  // Leader triggers a 4-beat unison test pulse across all phones to verify alignment by ear
+  broadcastSyncCheck(count = 4, intervalMs = 650, leadMs = 750) {
+    if (!this.isConnected || !this.isLeader) return null;
+    const now = performance.now();
+    const startMasterMs = now + leadMs;
+    const masterTimes = Array.from({ length: count }, (_, i) => startMasterMs + i * intervalMs);
+    this._publishBroadcast({
+      t: 'sync-check',
+      leaderId: this.leaderId,
+      sentMasterMs: now,
+      masterTimes,
+    });
+    return masterTimes.map((t) => t + this.latencyOffsetMs);
   }
 
   resyncNow() {

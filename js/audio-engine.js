@@ -175,9 +175,31 @@ export const SOUND_VOICES = [
   { id: 'thump', name: 'Low Thump', tag: 'Sub Kick' },
 ];
 
+export function getPatternGridSubdivisions(patternId, beatsPerBar = 4) {
+  switch (patternId) {
+    case 'triplet':
+    case 'swing':
+      return 3;
+    case 'quintuplet':
+      return 5;
+    case 'sextuplet':
+      return 6;
+    case 'sixteenth':
+    case 'dotted_8_16':
+    case 'sixteenth_dotted_8':
+    case 'gallop':
+    case 'rev_gallop':
+      return 4;
+    default:
+      // Quarter, Eighth, Offbeat: default 4 sub-steps per beat (16-step meter in 4/4)
+      return beatsPerBar > 6 ? 2 : 4;
+  }
+}
+
 export class MetronomeEngine {
-  constructor({ onBeat, onAudioStateChange } = {}) {
+  constructor({ onBeat, onStep, onAudioStateChange } = {}) {
     this.onBeat = onBeat || (() => {});
+    this.onStep = onStep || (() => {});
     this.onAudioStateChange = onAudioStateChange || (() => {});
 
     this.bpm = 120;
@@ -189,6 +211,8 @@ export class MetronomeEngine {
     this.volume = 0.85;
     // 0.0 (flat dynamics) to 1.0 (maximum strong-accent punch)
     this.accentPower = 0.7;
+    // Automatically subtract browser-reported hardware audio output latency
+    this.autoHwLatencyComp = true;
 
     this.isPlaying = false;
     this.audioCtx = null;
@@ -206,6 +230,9 @@ export class MetronomeEngine {
     this.fallbackTimerId = null;
     this.rafId = null;
     this.visualQueue = [];
+    this.beatTimeline = [];
+    this.activeVisualBeat = null;
+    this._lastStepKey = '';
 
     this.silentAudioEl = null;
     this.silentAudioUrl = null;
@@ -257,6 +284,27 @@ export class MetronomeEngine {
   getAudioTime() {
     const ctx = this.ensureAudioContext();
     return ctx.currentTime;
+  }
+
+  // Browser-reported hardware audio pipeline latency (baseLatency + outputLatency) in ms
+  getHardwareLatencyMs() {
+    if (!this.audioCtx) return 0;
+    const base = Number.isFinite(this.audioCtx.baseLatency) && this.audioCtx.baseLatency > 0
+      ? this.audioCtx.baseLatency
+      : 0;
+    const out = Number.isFinite(this.audioCtx.outputLatency) && this.audioCtx.outputLatency > 0
+      ? this.audioCtx.outputLatency
+      : 0;
+    const totalMs = Math.round((base + out) * 1000);
+    return Math.max(0, Math.min(350, totalMs));
+  }
+
+  getAppliedHardwareLatencyMs() {
+    return this.autoHwLatencyComp ? this.getHardwareLatencyMs() : 0;
+  }
+
+  setAutoHardwareLatency(enabled) {
+    this.autoHwLatencyComp = Boolean(enabled);
   }
 
   // Maps AudioContext render clock <-> performance.now() deterministically (no HAL warmup jumps)
@@ -436,6 +484,9 @@ export class MetronomeEngine {
 
     this.isPlaying = true;
     this.visualQueue = [];
+    this.beatTimeline = [];
+    this.activeVisualBeat = null;
+    this._lastStepKey = '';
     this.lastScheduledBeatTime = -Infinity;
 
     const beatDur = 60.0 / this.bpm;
@@ -522,6 +573,9 @@ export class MetronomeEngine {
       this.rafId = null;
     }
     this.visualQueue = [];
+    this.beatTimeline = [];
+    this.activeVisualBeat = null;
+    this._lastStepKey = '';
     this.lastScheduledBeatTime = -Infinity;
   }
 
@@ -593,17 +647,19 @@ export class MetronomeEngine {
     this._triggerSound('strong', 1.0, t);
   }
 
-  // Schedule a crisp metronome click at an exact performance.now() timestamp for tap calibration
+  // Schedule a crisp metronome click at an exact acoustic performance.now() timestamp for tap calibration
   scheduleCalibrationBeat(targetPerfMs, isAccent = false) {
     const ctx = this.ensureAudioContext();
-    const audioTime = Math.max(ctx.currentTime + 0.015, this.perfToAudioTime(targetPerfMs));
+    const hwMs = this.getAppliedHardwareLatencyMs();
+    const audioTime = Math.max(ctx.currentTime + 0.015, this.perfToAudioTime(targetPerfMs - hwMs));
     this._triggerSound(isAccent ? 'strong' : 'normal', isAccent ? 1.0 : 0.82, audioTime);
   }
 
-  // Schedule a crisp high-frequency calibration pulse at an exact performance.now() timestamp
+  // Schedule a crisp high-frequency calibration pulse at an exact acoustic performance.now() timestamp
   scheduleCalibrationChirp(targetPerfMs) {
     const ctx = this.ensureAudioContext();
-    const audioTime = Math.max(ctx.currentTime + 0.015, this.perfToAudioTime(targetPerfMs));
+    const hwMs = this.getAppliedHardwareLatencyMs();
+    const audioTime = Math.max(ctx.currentTime + 0.015, this.perfToAudioTime(targetPerfMs - hwMs));
 
     const osc = ctx.createOscillator();
     const env = ctx.createGain();
@@ -732,18 +788,28 @@ export class MetronomeEngine {
   _scheduleBeat(beatIndex, beatStartTime, beatDur) {
     const accentLevel = this.accents[beatIndex] ?? 1;
     const pattern = RHYTHM_PATTERNS[this.patternId] || RHYTHM_PATTERNS.quarter;
+    const visualDelaySec = this.getAppliedHardwareLatencyMs() / 1000;
+
+    this.beatTimeline.push({
+      beatIndex,
+      startTime: beatStartTime + visualDelaySec,
+      beatDur,
+    });
+    if (this.beatTimeline.length > 24) {
+      this.beatTimeline.shift();
+    }
 
     pattern.steps.forEach((step, subIndex) => {
       const time = beatStartTime + step.offset * beatDur;
 
-      // Always emit visual cue for the primary beat pulse
+      // Always emit visual cue for the primary beat pulse (aligned to acoustic output time)
       if (subIndex === 0 || step.kind !== 'silentBeat') {
         this.visualQueue.push({
           beatIndex,
           subIndex,
           isMainBeat: subIndex === 0,
           accentLevel,
-          time,
+          time: time + visualDelaySec,
         });
       }
 
@@ -797,6 +863,37 @@ export class MetronomeEngine {
 
       if (latestDue) {
         this.onBeat(latestDue);
+      }
+
+      // Advance active beat timeline entry for continuous subdivision / 16-step counter
+      while (
+        this.beatTimeline.length > 0 &&
+        this.beatTimeline[0].startTime <= now + 0.008
+      ) {
+        this.activeVisualBeat = this.beatTimeline.shift();
+      }
+
+      if (this.activeVisualBeat) {
+        const { beatIndex, startTime, beatDur } = this.activeVisualBeat;
+        if (beatDur > 0 && now + 0.008 >= startTime) {
+          const subPerBeat = getPatternGridSubdivisions(this.patternId, this.beatsPerBar);
+          const frac = Math.max(0, Math.min(0.9999, (now - startTime) / beatDur));
+          const subIndex = Math.floor(frac * subPerBeat);
+          const clampedBeat = ((beatIndex % this.beatsPerBar) + this.beatsPerBar) % this.beatsPerBar;
+          const totalSteps = this.beatsPerBar * subPerBeat;
+          const globalStep = clampedBeat * subPerBeat + subIndex;
+          const stepKey = `${clampedBeat}:${subIndex}:${totalSteps}`;
+          if (stepKey !== this._lastStepKey) {
+            this._lastStepKey = stepKey;
+            this.onStep({
+              beatIndex: clampedBeat,
+              subIndex,
+              subPerBeat,
+              totalSteps,
+              globalStep,
+            });
+          }
+        }
       }
 
       this.rafId = requestAnimationFrame(tick);

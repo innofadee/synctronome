@@ -288,6 +288,7 @@ function loadState() {
     keepAwake: true,
     autoHwLatency: true,
     showStepMeter: true,
+    stageRampBars: 0,
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -310,6 +311,11 @@ function loadState() {
       keepAwake: p.keepAwake !== false,
       autoHwLatency: p.autoHwLatency !== false,
       showStepMeter: p.showStepMeter !== false,
+      stageRampBars: [0, 1, 2].includes(Number(p.stageRampBars))
+        ? Number(p.stageRampBars)
+        : p.stageRamp
+        ? 1
+        : 0,
     };
   } catch {
     return defaults;
@@ -331,6 +337,7 @@ function savePreferences(state) {
         keepAwake: state.keepAwake,
         autoHwLatency: state.autoHwLatency,
         showStepMeter: state.showStepMeter,
+        stageRampBars: state.stageRampBars,
       })
     );
   } catch {
@@ -388,6 +395,7 @@ const stageFlashLabel = document.getElementById('stageFlashLabel');
 const stageStepMeterWrap = document.getElementById('stageStepMeterWrap');
 const stageStepMeterEl = document.getElementById('stageStepMeter');
 const stageStepMeterBtn = document.getElementById('stageStepMeterBtn');
+const stageRampButtons = document.querySelectorAll('#stageRampGroup [data-ramp-bars]');
 const stageSetlistName = document.getElementById('stageSetlistName');
 const stageSyncPill = document.getElementById('stageSyncPill');
 const stagePagesViewport = document.getElementById('stagePagesViewport');
@@ -515,6 +523,9 @@ const tapCalDots = document.getElementById('tapCalDots');
 const tapCalPad = document.getElementById('tapCalPad');
 const tapCalCancelBtn = document.getElementById('tapCalCancelBtn');
 const tapCalResult = document.getElementById('tapCalResult');
+const earMatchCard = document.getElementById('earMatchCard');
+const earMatchBtn = document.getElementById('earMatchBtn');
+const earMatchStatus = document.getElementById('earMatchStatus');
 const autoCalCard = document.getElementById('autoCalCard');
 const autoCalibrateBtn = document.getElementById('autoCalibrateBtn');
 const autoCalibrateStatus = document.getElementById('autoCalibrateStatus');
@@ -580,6 +591,9 @@ let stagePageScrollRaf = null;
 let countInTimerId = null;
 let countInToken = 0;
 let countInPadIdx = -1;
+let pendingTransitionSongIdx = -1;
+let syncCheckTimers = [];
+let isEarMatchActive = false;
 let pulseTimerId = null;
 let flashTimerId = null;
 let toastTimerId = null;
@@ -697,7 +711,7 @@ function triggerScreenFlash(accentLevel) {
   }, 65);
 }
 
-function handleBeatVisual({ beatIndex, isMainBeat, accentLevel }) {
+function handleBeatVisual({ beatIndex, isMainBeat, accentLevel, bpm }) {
   beatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
   stageBeatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
 
@@ -712,6 +726,11 @@ function handleBeatVisual({ beatIndex, isMainBeat, accentLevel }) {
 
   if (isMainBeat) {
     stageBeatNum.textContent = String(beatIndex + 1);
+    if (typeof bpm === 'number' && engine.activeRamp) {
+      state.bpm = bpm;
+      bpmValue.textContent = String(bpm);
+      stageBpmValue.textContent = String(bpm);
+    }
   }
 
   if (isMainBeat && accentLevel > 0) {
@@ -767,30 +786,64 @@ function acousticPerfToAudioTime(acousticPerfMs) {
   return engine.perfToAudioTime(acousticPerfMs - engine.getAppliedHardwareLatencyMs());
 }
 
-async function playSyncCheckSequence(localPerfTimes, label = 'Playing 4-beat Sync Check...') {
+function stopSyncCheckSequence() {
+  syncCheckTimers.forEach((id) => clearTimeout(id));
+  syncCheckTimers = [];
+  isEarMatchActive = false;
+  if (!engine.isPlaying) {
+    beatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
+  }
+  if (earMatchBtn) {
+    earMatchBtn.textContent = 'Start Ear-Match Loop (16 Beats)';
+    earMatchBtn.classList.remove('is-active');
+  }
+}
+
+async function playSyncCheckSequence(
+  localPerfTimes,
+  label = 'Playing 4-beat Sync Check...',
+  { isLoop = false } = {}
+) {
+  stopSyncCheckSequence();
   engine.unlockAudio();
   await engine.ensureRunning(160);
+  if (isLoop) {
+    isEarMatchActive = true;
+    if (earMatchBtn) {
+      earMatchBtn.textContent = 'Stop Ear-Match Loop';
+      earMatchBtn.classList.add('is-active');
+    }
+  }
   const now = performance.now();
-  localPerfTimes.forEach((t, idx) => {
-    if (typeof t !== 'number' || t < now - 40) return;
-    const isAccent = idx === 0;
+  const validTimes = localPerfTimes.filter((t) => typeof t === 'number' && t >= now - 40);
+  validTimes.forEach((t, idx) => {
+    const isAccent = idx % 4 === 0;
     engine.scheduleCalibrationBeat(t, isAccent);
     const delayMs = Math.max(0, t - performance.now());
-    setTimeout(() => {
-      if (engine.isPlaying) return;
+    const tid = setTimeout(() => {
+      if (engine.isPlaying || (isLoop && !isEarMatchActive)) return;
       handleBeatVisual({
         beatIndex: idx % state.beatsPerBar,
         isMainBeat: true,
         accentLevel: isAccent ? 3 : 1,
       });
-      if (idx === localPerfTimes.length - 1) {
-        setTimeout(() => {
+      if (idx === validTimes.length - 1) {
+        const endTid = setTimeout(() => {
           if (!engine.isPlaying) {
             beatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
           }
+          if (isLoop) {
+            isEarMatchActive = false;
+            if (earMatchBtn) {
+              earMatchBtn.textContent = 'Start Ear-Match Loop (16 Beats)';
+              earMatchBtn.classList.remove('is-active');
+            }
+          }
         }, 260);
+        syncCheckTimers.push(endTid);
       }
     }, delayMs);
+    syncCheckTimers.push(tid);
   });
   showToast(label, 2600);
 }
@@ -817,10 +870,58 @@ function handleAudioStateChange(audioState) {
   renderSyncUI(bandSync.getSnapshot());
 }
 
+function handleTempoTransitionEvent({ phase, startBpm, targetBpm, meta }) {
+  if (phase === 'started') {
+    pendingTransitionSongIdx = -1;
+    if (meta && typeof meta.songIdx === 'number' && !meta.fromRemote) {
+      const sl = getActiveSetlist();
+      const song = sl?.songs?.[meta.songIdx];
+      if (song) {
+        activeSongIndex = meta.songIdx;
+        syncedSongTitle = '';
+        state.beatsPerBar = song.beatsPerBar;
+        state.accents = song.accents.slice();
+        state.patternId = song.patternId;
+        state.sound = song.sound;
+        state.accentPower = song.accentPower;
+      }
+    } else if (meta?.fromRemote && meta.remoteState) {
+      applyRemoteSyncState(meta.remoteState);
+    }
+    state.bpm = Math.round(startBpm);
+    renderBeatsCount();
+    renderPattern();
+    renderSound();
+    renderVolumeAndPower();
+    renderSongBar();
+    renderSetlistUI();
+    if (isStageMode) {
+      updateStageActivePad({ scroll: true });
+      if (stageTempoMarking) {
+        stageTempoMarking.textContent = `RAMP → ${targetBpm}`;
+        stageTempoMarking.classList.add('is-ramping');
+      }
+    }
+  } else if (phase === 'completed') {
+    pendingTransitionSongIdx = -1;
+    state.bpm = Math.round(targetBpm);
+    if (stageTempoMarking) stageTempoMarking.classList.remove('is-ramping');
+    renderBpm();
+    renderSongBar();
+    if (isStageMode) {
+      updateStageActivePad({ scroll: false });
+    }
+    if (bandSync.isLeader && !meta?.fromRemote) {
+      emitLeaderStateNow();
+    }
+  }
+}
+
 const engine = new MetronomeEngine({
   onBeat: handleBeatVisual,
   onStep: handleStepVisual,
   onAudioStateChange: handleAudioStateChange,
+  onTempoTransition: handleTempoTransitionEvent,
 });
 
 // ============================================================================
@@ -839,9 +940,10 @@ function getCurrentSyncStateSnapshot() {
 }
 
 function applyRemoteSyncState(remote) {
-  if (!remote || typeof remote !== 'object') return;
+  if (!remote || typeof remote !== 'object') return false;
   let bpmChanged = false;
-  let beatsChanged = false;
+  let barBeatsChanged = false;
+  let accentsChanged = false;
   let patternChanged = false;
   let songChanged = false;
 
@@ -856,7 +958,7 @@ function applyRemoteSyncState(remote) {
     const nextBeats = Math.max(1, Math.min(12, Math.round(remote.beatsPerBar)));
     if (nextBeats !== state.beatsPerBar) {
       state.beatsPerBar = nextBeats;
-      beatsChanged = true;
+      barBeatsChanged = true;
     }
   }
   if (Array.isArray(remote.accents)) {
@@ -869,7 +971,7 @@ function applyRemoteSyncState(remote) {
       nextAccents.some((v, i) => v !== state.accents[i])
     ) {
       state.accents = nextAccents;
-      beatsChanged = true;
+      accentsChanged = true;
     }
   }
   if (remote.patternId && RHYTHM_PATTERNS[remote.patternId]) {
@@ -883,14 +985,14 @@ function applyRemoteSyncState(remote) {
     songChanged = true;
   }
 
-  if (bpmChanged || beatsChanged || patternChanged) {
+  if (bpmChanged || barBeatsChanged || accentsChanged || patternChanged) {
     syncEngineWithState();
   }
   if (bpmChanged) renderBpm();
-  if (beatsChanged) renderBeatsCount();
+  if (barBeatsChanged || accentsChanged) renderBeatsCount();
   if (patternChanged) renderPattern();
   if (songChanged) renderSongBar();
-  return bpmChanged || beatsChanged;
+  return bpmChanged || barBeatsChanged;
 }
 
 const bandSync = new BandSyncClient({
@@ -923,15 +1025,41 @@ const bandSync = new BandSyncClient({
     const timingChanged = remoteState ? applyRemoteSyncState(remoteState) : false;
     syncEngineWithState();
     const targetAudioTime = acousticPerfToAudioTime(localPerfMs);
-    if (!engine.isPlaying || timingChanged) {
+    if (!engine.isPlaying) {
       if (tapCalState.active) stopTapCalibration({ cancelled: true });
       engine.startAt(targetAudioTime, anchorBeat || 0, anchorBeat || 0);
       requestWakeLock();
       renderPlayState();
+    } else if (timingChanged) {
+      engine.reanchorRunning(targetAudioTime, anchorBeat || 0);
     } else {
       const errMs = engine.syncPhase(targetAudioTime, anchorBeat || 0);
       bandSync.setLastPhaseErrorMs(errMs);
     }
+  },
+  onRemoteRamp: ({ localPerfStart, startAbsBeat, startBpm, targetBpm, totalBeats, state: remoteState }) => {
+    if (tapCalState.active) stopTapCalibration({ cancelled: true });
+    const startAudioTime = acousticPerfToAudioTime(localPerfStart);
+    if (!engine.isPlaying) {
+      if (remoteState) applyRemoteSyncState(remoteState);
+      syncEngineWithState();
+      engine.startAt(startAudioTime, startAbsBeat, startAbsBeat);
+      requestWakeLock();
+      renderPlayState();
+      return;
+    }
+    engine.queueBarTransition({
+      startAudioTime,
+      startAbsBeat,
+      startBpm,
+      bpm: targetBpm,
+      beatsPerBar: remoteState?.beatsPerBar || state.beatsPerBar,
+      totalBeats,
+      accents: remoteState?.accents || state.accents,
+      patternId: remoteState?.patternId || state.patternId,
+      sound: remoteState?.sound || state.sound,
+      meta: { fromRemote: true, remoteState },
+    });
   },
   onOffsetChange: (newOffsetMs) => {
     engine.setLatencyOffsetMs(newOffsetMs);
@@ -965,9 +1093,18 @@ const bandSync = new BandSyncClient({
     });
     showToast('Playing calibration clicks...', 2500);
   },
-  onSyncCheck: ({ localPerfTimes }) => {
+  onSyncCheck: ({ localPerfTimes, loop }) => {
     if (engine.isPlaying || tapCalState.active || isCalibrating) return;
-    playSyncCheckSequence(localPerfTimes, 'Sync Check: listen for unison clicks');
+    playSyncCheckSequence(
+      localPerfTimes,
+      loop
+        ? 'Ear-Match Loop: adjust offset until clicks align'
+        : 'Sync Check: listen for unison clicks',
+      { isLoop: Boolean(loop) }
+    );
+  },
+  onSyncCheckStop: () => {
+    stopSyncCheckSequence();
   },
 });
 
@@ -1162,11 +1299,17 @@ function buildStepMeterInto(
 function renderTapCalStepMeter() {
   tapCalStepCellEls = buildStepMeterInto(
     tapCalStepMeterEl,
-    4,
+    2,
     new Set([0]),
-    4,
-    [3, 1, 1, 1]
+    TAP_CAL_CYCLE_BEATS,
+    [1, 1, 3, 1, 1, 1, 1, 1]
   );
+  if (tapCalStepMeterEl) {
+    const groups = tapCalStepMeterEl.querySelectorAll('.step-beat-group');
+    groups.forEach((group, idx) => {
+      group.classList.toggle('is-ready-beat', idx < TAP_CAL_READY_BEATS);
+    });
+  }
 }
 
 function renderStepMeter() {
@@ -1182,11 +1325,7 @@ function renderStepMeter() {
 
   stepCellEls = buildStepMeterInto(stepMeterEl, subPerBeat, hitSubs);
   stageStepCellEls = buildStepMeterInto(stageStepMeterEl, subPerBeat, hitSubs);
-  if (tapCalState.active) {
-    renderTapCalStepMeter();
-  } else {
-    tapCalStepCellEls = buildStepMeterInto(tapCalStepMeterEl, subPerBeat, hitSubs);
-  }
+  renderTapCalStepMeter();
 }
 
 function renderStepMeterVisibility() {
@@ -1212,6 +1351,25 @@ function renderStepMeterVisibility() {
 function setShowStepMeter(enabled) {
   state.showStepMeter = Boolean(enabled);
   renderStepMeterVisibility();
+  savePreferences(state);
+}
+
+function renderStageRamp() {
+  if (!stageRampButtons || stageRampButtons.length === 0) return;
+  const bars = [0, 1, 2].includes(Number(state.stageRampBars))
+    ? Number(state.stageRampBars)
+    : 0;
+  stageRampButtons.forEach((btn) => {
+    const active = Number(btn.dataset.rampBars) === bars;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+
+function setStageRampBars(bars) {
+  const clean = [0, 1, 2].includes(Number(bars)) ? Number(bars) : 0;
+  state.stageRampBars = clean;
+  renderStageRamp();
   savePreferences(state);
 }
 
@@ -1337,6 +1495,8 @@ function renderPlayState() {
   }
 
   if (!playing) {
+    pendingTransitionSongIdx = -1;
+    if (stageTempoMarking) stageTempoMarking.classList.remove('is-ramping');
     brandDot.classList.remove('is-pulse');
     bpmValue.classList.remove('is-tick');
     flashOverlay.classList.remove('is-flash-strong', 'is-flash-beat');
@@ -1452,6 +1612,7 @@ function setBeatsPerBar(next, customAccents = null) {
 }
 
 async function startFromBeatOne() {
+  stopSyncCheckSequence();
   syncEngineWithState();
   engine.unlockAudio();
   isStartingPlay = true;
@@ -1509,6 +1670,58 @@ async function togglePlay() {
   }
 
   await startFromBeatOne();
+}
+
+function transitionToSongInStage(songIdx) {
+  if (guardFollowerControl() || isStartingPlay) return;
+  const sl = getActiveSetlist();
+  if (!sl || songIdx < 0 || songIdx >= sl.songs.length) return;
+  if (!engine.isPlaying) {
+    loadSongAtIndex(songIdx, { restartIfPlaying: false, broadcast: true });
+    return;
+  }
+  const song = sl.songs[songIdx];
+  const rampBars = state.stageRampBars === 2 ? 2 : 1;
+  pendingTransitionSongIdx = songIdx;
+  updateStageActivePad({ scroll: true });
+
+  const boundary = engine.queueBarTransition({
+    bpm: song.bpm,
+    beatsPerBar: song.beatsPerBar,
+    rampBars,
+    accents: song.accents.slice(),
+    patternId: song.patternId,
+    sound: song.sound,
+    accentPower: song.accentPower / 100,
+    meta: { songIdx, songTitle: song.title },
+  });
+
+  if (stageTempoMarking) {
+    stageTempoMarking.textContent = `NEXT BAR → ${song.bpm} (${rampBars}B)`;
+    stageTempoMarking.classList.add('is-ramping');
+  }
+
+  if (bandSync.isLeader && boundary) {
+    const startMasterMs =
+      boundary.perfMs + engine.getAppliedHardwareLatencyMs() - bandSync.latencyOffsetMs;
+    bandSync.broadcastRamp(
+      {
+        bpm: song.bpm,
+        beatsPerBar: song.beatsPerBar,
+        accents: song.accents.slice(),
+        patternId: song.patternId,
+        sound: song.sound,
+        songTitle: song.title,
+      },
+      {
+        startMasterMs,
+        startAbsBeat: boundary.absoluteBeat,
+        startBpm: state.bpm,
+        targetBpm: song.bpm,
+        totalBeats: song.beatsPerBar * rampBars,
+      }
+    );
+  }
 }
 
 async function restartFromBeatOne(pulseEl = null) {
@@ -2086,6 +2299,10 @@ function renderStageModePages() {
           renderPlayState();
           return;
         }
+        if (state.stageRampBars > 0 && engine.isPlaying) {
+          transitionToSongInStage(globalIdx);
+          return;
+        }
         loadSongAtIndex(globalIdx, { broadcast: false });
         await restartFromBeatOne();
       });
@@ -2128,6 +2345,7 @@ function updateStageActivePad({ scroll = true } = {}) {
     pad.classList.toggle('is-current', isCurrent);
     pad.classList.toggle('is-playing', isCurrent && playing);
     pad.classList.toggle('is-countin', idx === countInPadIdx);
+    pad.classList.toggle('is-transition-target', idx === pendingTransitionSongIdx);
   });
 
   stagePrevSongBtn.disabled = total <= 1;
@@ -2530,6 +2748,19 @@ function renderSyncUI(snap) {
     tapCalBtn.disabled = isCalibrating || tapCalState.active;
   }
 
+  if (earMatchCard && earMatchBtn) {
+    earMatchCard.hidden = !connected;
+    if (connected) {
+      earMatchBtn.hidden = !snap.isLeader;
+      earMatchBtn.disabled = engine.isPlaying || tapCalState.active || isCalibrating;
+      if (earMatchStatus) {
+        earMatchStatus.textContent = snap.isLeader
+          ? 'Plays 16 unison clicks so Bluetooth bandmates can nudge -20/-5/+5/+20 until any double-click disappears.'
+          : 'Ask Band Leader to start Ear-Match Loop (or play a song) and nudge -20/-5/+5/+20 above until clicks align.';
+      }
+    }
+  }
+
   if (autoCalCard && autoCalibrateBtn) {
     const showMicCal = connected && !snap.isLeader;
     autoCalCard.hidden = !showMicCal;
@@ -2580,6 +2811,18 @@ if (stageStepMeterBtn) {
   });
 }
 
+stageRampButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const bars = Number(btn.dataset.rampBars);
+    setStageRampBars(bars);
+    const msg =
+      bars === 0
+        ? 'Tempo Ramp: 0 bars (Instant switch)'
+        : `Tempo Ramp: ${bars} bar${bars > 1 ? 's' : ''}`;
+    showToast(msg, 1800);
+  });
+});
+
 if (stepMeterToggle) {
   stepMeterToggle.addEventListener('change', () => {
     setShowStepMeter(stepMeterToggle.checked);
@@ -2615,7 +2858,11 @@ stagePrevSongBtn.addEventListener('click', () => {
     activeSongIndex >= 0
       ? (activeSongIndex - 1 + sl.songs.length) % sl.songs.length
       : 0;
-  loadSongAtIndex(prev, { restartIfPlaying: true });
+  if (state.stageRampBars > 0 && engine.isPlaying && !isFollowerLocked()) {
+    transitionToSongInStage(prev);
+  } else {
+    loadSongAtIndex(prev, { restartIfPlaying: true });
+  }
 });
 
 stageNextSongBtn.addEventListener('click', () => {
@@ -2623,7 +2870,11 @@ stageNextSongBtn.addEventListener('click', () => {
   if (!sl || sl.songs.length === 0) return;
   const next =
     activeSongIndex >= 0 ? (activeSongIndex + 1) % sl.songs.length : 0;
-  loadSongAtIndex(next, { restartIfPlaying: true });
+  if (state.stageRampBars > 0 && engine.isPlaying && !isFollowerLocked()) {
+    transitionToSongInStage(next);
+  } else {
+    loadSongAtIndex(next, { restartIfPlaying: true });
+  }
 });
 
 const openSyncSheet = (tab = 'room') => {
@@ -2695,9 +2946,29 @@ if (syncCheckBtn) {
       showToast('Stop the metronome first to run Sync Check');
       return;
     }
-    const localTimes = bandSync.broadcastSyncCheck(4, 650, bandSync.isP2pActive ? 420 : 750);
+    const localTimes = bandSync.broadcastSyncCheck(4, 650, bandSync.isP2pActive ? 420 : 750, false);
     if (localTimes) {
       playSyncCheckSequence(localTimes, 'Sync Check: 4 unison clicks sent to band');
+    }
+  });
+}
+
+if (earMatchBtn) {
+  earMatchBtn.addEventListener('click', () => {
+    if (!bandSync.isLeader) return;
+    if (isEarMatchActive) {
+      stopSyncCheckSequence();
+      bandSync.broadcastSyncCheckStop();
+      showToast('Ear-Match Loop stopped');
+      return;
+    }
+    if (engine.isPlaying || tapCalState.active || isCalibrating) {
+      showToast('Stop the metronome first to run Ear-Match');
+      return;
+    }
+    const localTimes = bandSync.broadcastSyncCheck(16, 750, bandSync.isP2pActive ? 380 : 720, true);
+    if (localTimes) {
+      playSyncCheckSequence(localTimes, 'Ear-Match Loop: nudge offset until clicks align', { isLoop: true });
     }
   });
 }
@@ -3189,10 +3460,12 @@ resyncNowBtn.addEventListener('click', () => {
   showToast('Re-syncing clock & phase...');
 });
 
-const TAP_CAL_INTERVAL_MS = 750; // 80 BPM: ±375ms window safely accommodates Bluetooth latency
-const TAP_CAL_COUNT_IN_BEATS = 2;
+const TAP_CAL_INTERVAL_MS = 750; // 80 BPM: ±360ms window safely accommodates Bluetooth latency
+const TAP_CAL_READY_BEATS = 2;
 const TAP_CAL_TARGET_TAPS = 6;
-const TAP_CAL_MAX_BEATS = 16;
+const TAP_CAL_CYCLE_BEATS = TAP_CAL_READY_BEATS + TAP_CAL_TARGET_TAPS; // 8 beats per loop (2 ready + 6 tap)
+const TAP_CAL_MAX_CYCLES = 4;
+const TAP_CAL_MAX_BEATS = TAP_CAL_CYCLE_BEATS * TAP_CAL_MAX_CYCLES;
 
 function renderOffsetProfilesUI(snap) {
   if (!offsetProfileGroup) return;
@@ -3585,7 +3858,7 @@ function stopTapCalibration({ cancelled = false } = {}) {
     tapCalBtn.disabled = isCalibrating;
   }
   if (cancelled && tapCalStatus) {
-    tapCalStatus.textContent = 'Listen to the clicks (2 count-in beats), then tap the pad on each beat.';
+    tapCalStatus.textContent = '2 Ready beats, then tap on beats 1–6 (loops automatically).';
   }
 }
 
@@ -3596,6 +3869,15 @@ function computeMedianAndSpread(values) {
     sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
   const spread = Math.round(sorted[sorted.length - 1] - sorted[0]);
   return { median, spread };
+}
+
+function computeFilteredMedianAndSpread(values, maxDeviationMs = 85) {
+  if (values.length === 0) return { median: 0, spread: 0, usedCount: 0 };
+  const initial = computeMedianAndSpread(values);
+  const filtered = values.filter((v) => Math.abs(v - initial.median) <= maxDeviationMs);
+  const active = filtered.length >= 4 ? filtered : values;
+  const result = computeMedianAndSpread(active);
+  return { ...result, usedCount: active.length };
 }
 
 async function startTapCalibration() {
@@ -3610,6 +3892,7 @@ async function startTapCalibration() {
       return;
     }
   }
+  stopSyncCheckSequence();
 
   engine.unlockAudio();
   await engine.ensureRunning(150);
@@ -3631,7 +3914,7 @@ async function startTapCalibration() {
   if (tapCalBtn) tapCalBtn.hidden = true;
   if (tapCalPanel) tapCalPanel.hidden = false;
   if (tapCalStatus) {
-    tapCalStatus.textContent = 'Count-in (2 beats)... Listen closely and tap on each click you hear.';
+    tapCalStatus.textContent = 'Ready (1/2)... Listen, then tap on beats 1–6';
   }
   if (tapCalCard || tapCalPanel) {
     requestAnimationFrame(() => {
@@ -3639,18 +3922,27 @@ async function startTapCalibration() {
     });
   }
 
+  const totalCycleSteps = TAP_CAL_CYCLE_BEATS * 2;
   const updateTapCalVisual = () => {
     if (!tapCalState.active) return;
     const now = performance.now();
     const elapsedMs = now - tapCalState.startPerfMs;
     if (elapsedMs >= 0) {
-      const subStep = Math.floor((elapsedMs / TAP_CAL_INTERVAL_MS) * 4);
-      const globalStep = subStep % 16;
+      const subStep = Math.floor((elapsedMs / TAP_CAL_INTERVAL_MS) * 2);
+      const globalStep = subStep % totalCycleSteps;
       if (globalStep !== tapCalState.lastVisualStep) {
         tapCalState.lastVisualStep = globalStep;
         for (let i = 0; i < tapCalStepCellEls.length; i++) {
           tapCalStepCellEls[i].classList.toggle('is-current', i === globalStep);
           tapCalStepCellEls[i].classList.toggle('is-passed', i < globalStep);
+        }
+        const cycleBeat = Math.floor(globalStep / 2);
+        if (tapCalStatus) {
+          if (cycleBeat < TAP_CAL_READY_BEATS) {
+            tapCalStatus.textContent = `Ready (${cycleBeat + 1}/${TAP_CAL_READY_BEATS})... Get ready to tap (${tapCalState.tapErrorsMs.length}/${TAP_CAL_TARGET_TAPS})`;
+          } else {
+            tapCalStatus.textContent = `Tap beats 1–6 (${tapCalState.tapErrorsMs.length}/${TAP_CAL_TARGET_TAPS})`;
+          }
         }
       }
     }
@@ -3667,23 +3959,17 @@ async function startTapCalibration() {
       tapCalState.beatPerfTimes[tapCalState.scheduledCount] <= now + 180
     ) {
       const idx = tapCalState.scheduledCount;
-      engine.scheduleCalibrationBeat(tapCalState.beatPerfTimes[idx], idx % 4 === 0);
+      const cycleBeat = idx % TAP_CAL_CYCLE_BEATS;
+      const isStrongTapOne = cycleBeat === TAP_CAL_READY_BEATS;
+      engine.scheduleCalibrationBeat(tapCalState.beatPerfTimes[idx], isStrongTapOne);
       tapCalState.scheduledCount += 1;
-    }
-
-    if (
-      now >= tapCalState.beatPerfTimes[TAP_CAL_COUNT_IN_BEATS] - 260 &&
-      tapCalState.tapErrorsMs.length === 0 &&
-      tapCalStatus
-    ) {
-      tapCalStatus.textContent = `Tap the pad on each beat (0/${TAP_CAL_TARGET_TAPS})`;
     }
 
     const lastBeatMs = tapCalState.beatPerfTimes[TAP_CAL_MAX_BEATS - 1];
     if (now > lastBeatMs + 420) {
       stopTapCalibration({ cancelled: true });
       if (tapCalResult) {
-        tapCalResult.textContent = 'Not enough taps recorded — try tapping steadily on each beat.';
+        tapCalResult.textContent = 'Not enough taps recorded — try tapping steadily on beats 1–6.';
       }
       showToast('Calibration timed out — try again');
     }
@@ -3699,19 +3985,12 @@ function handleTapCalPadDown(e) {
   if (tapCalPad) tapCalPad.classList.add('is-pressed');
   if (!tapCalState.active) return;
 
-  const firstTapBeatMs = tapCalState.beatPerfTimes[TAP_CAL_COUNT_IN_BEATS];
   const matchWindowMs = TAP_CAL_INTERVAL_MS * 0.48;
-  if (tapPerfMs < firstTapBeatMs - matchWindowMs) {
-    if (tapCalStatus) {
-      tapCalStatus.textContent = 'Wait for the 2 count-in beats, then tap on beat 3!';
-    }
-    return;
-  }
-
   let bestIdx = -1;
   let bestAbsErr = Infinity;
   let bestDiff = 0;
-  for (let i = TAP_CAL_COUNT_IN_BEATS; i < TAP_CAL_MAX_BEATS; i++) {
+
+  for (let i = 0; i < TAP_CAL_MAX_BEATS; i++) {
     const diff = tapPerfMs - tapCalState.beatPerfTimes[i];
     const absErr = Math.abs(diff);
     if (absErr <= matchWindowMs && absErr < bestAbsErr) {
@@ -3721,7 +4000,17 @@ function handleTapCalPadDown(e) {
     }
   }
 
-  if (bestIdx === -1 || tapCalState.matchedBeatIndices.has(bestIdx)) {
+  if (bestIdx === -1) return;
+
+  const cycleBeat = bestIdx % TAP_CAL_CYCLE_BEATS;
+  if (cycleBeat < TAP_CAL_READY_BEATS) {
+    if (tapCalStatus) {
+      tapCalStatus.textContent = `Ready beat — wait and tap on beats 1–6 (${tapCalState.tapErrorsMs.length}/${TAP_CAL_TARGET_TAPS})`;
+    }
+    return;
+  }
+
+  if (tapCalState.matchedBeatIndices.has(bestIdx)) {
     return;
   }
 
@@ -3731,12 +4020,12 @@ function handleTapCalPadDown(e) {
   renderTapCalDots(count);
 
   if (tapCalStatus) {
-    tapCalStatus.textContent = `Tap the pad on each beat (${count}/${TAP_CAL_TARGET_TAPS})`;
+    tapCalStatus.textContent = `Tap beats 1–6 (${count}/${TAP_CAL_TARGET_TAPS})`;
   }
 
   if (count >= TAP_CAL_TARGET_TAPS) {
-    const { median, spread } = computeMedianAndSpread(tapCalState.tapErrorsMs);
-    const finalOffset = Math.max(-300, Math.min(300, Math.round(-median)));
+    const { median, spread, usedCount } = computeFilteredMedianAndSpread(tapCalState.tapErrorsMs);
+    const finalOffset = Math.max(-450, Math.min(450, Math.round(-median)));
     const activeName = bandSync.getSnapshot().activeOffsetProfile?.name || 'Profile';
 
     stopTapCalibration();
@@ -3746,8 +4035,10 @@ function handleTapCalPadDown(e) {
     }
 
     const sign = finalOffset > 0 ? '+' : '';
+    const outlierNote =
+      usedCount < TAP_CAL_TARGET_TAPS ? ` (${usedCount}/${TAP_CAL_TARGET_TAPS} kept)` : '';
     if (tapCalResult) {
-      tapCalResult.textContent = `Calibrated "${activeName}": ${sign}${finalOffset} ms (${TAP_CAL_TARGET_TAPS} taps · spread ${spread}ms)`;
+      tapCalResult.textContent = `Calibrated "${activeName}": ${sign}${finalOffset} ms${outlierNote} · spread ${spread}ms. Nudge ±5ms above if needed.`;
     }
     showToast(`Calibrated "${activeName}": ${sign}${finalOffset} ms`);
   }
@@ -3910,7 +4201,7 @@ async function runAcousticCalibration() {
     }
 
     const { median: medianMs, spread: spreadMs } = computeMedianAndSpread(pairOffsets);
-    const finalOffset = Math.max(-300, Math.min(300, Math.round(medianMs)));
+    const finalOffset = Math.max(-450, Math.min(450, Math.round(medianMs)));
 
     bandSync.setLatencyOffsetMs(finalOffset);
     autoCalibrateStatus.dataset.calibrated = '1';
@@ -4089,6 +4380,7 @@ renderSound();
 renderVolumeAndPower();
 renderFlashMode();
 renderStepMeterVisibility();
+renderStageRamp();
 renderStageLock();
 renderSetlistUI();
 renderSongBar();

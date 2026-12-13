@@ -197,10 +197,11 @@ export function getPatternGridSubdivisions(patternId, beatsPerBar = 4) {
 }
 
 export class MetronomeEngine {
-  constructor({ onBeat, onStep, onAudioStateChange } = {}) {
+  constructor({ onBeat, onStep, onAudioStateChange, onTempoTransition } = {}) {
     this.onBeat = onBeat || (() => {});
     this.onStep = onStep || (() => {});
     this.onAudioStateChange = onAudioStateChange || (() => {});
+    this.onTempoTransition = onTempoTransition || (() => {});
 
     this.bpm = 120;
     this.beatsPerBar = 4;
@@ -239,6 +240,13 @@ export class MetronomeEngine {
     this.silentAudioEl = null;
     this.silentAudioUrl = null;
     this.keepAliveInRoom = false;
+
+    // Smoothed AudioContext.currentTime <-> performance.now() offset (reduces render-quantum jitter)
+    this._smoothedAudioOffsetSec = null;
+
+    // 1-bar tempo ramp transition state (Stage Mode)
+    this.pendingTransition = null;
+    this.activeRamp = null;
   }
 
   ensureAudioContext() {
@@ -246,6 +254,9 @@ export class MetronomeEngine {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.audioCtx = new AudioCtx({ latencyHint: 'interactive' });
       this.audioCtx.addEventListener('statechange', () => {
+        if (this.audioCtx && this.audioCtx.state !== 'running') {
+          this._smoothedAudioOffsetSec = null;
+        }
         this.onAudioStateChange(this.audioCtx ? this.audioCtx.state : 'closed');
       });
 
@@ -311,19 +322,41 @@ export class MetronomeEngine {
 
   setLatencyOffsetMs(ms) {
     const n = Number(ms);
-    this.latencyOffsetMs = Number.isFinite(n) ? Math.max(-300, Math.min(300, n)) : 0;
+    this.latencyOffsetMs = Number.isFinite(n) ? Math.max(-450, Math.min(450, n)) : 0;
   }
 
   getVisualDelaySec() {
     return (this.getAppliedHardwareLatencyMs() - this.latencyOffsetMs) / 1000;
   }
 
-  // Maps AudioContext render clock <-> performance.now() deterministically (no HAL warmup jumps)
+  // Maps AudioContext render clock <-> performance.now() with render-quantum smoothing
   _getClockAnchor() {
     const ctx = this.ensureAudioContext();
+    const nowPerf = performance.now();
+    const nowAudio = ctx.currentTime;
+    if (ctx.state !== 'running' || nowAudio <= 0) {
+      this._smoothedAudioOffsetSec = null;
+      return {
+        audioTime: nowAudio,
+        perfTime: nowPerf,
+      };
+    }
+
+    const sampleOffsetSec = nowAudio - nowPerf / 1000;
+    if (
+      this._smoothedAudioOffsetSec === null ||
+      Math.abs(sampleOffsetSec - this._smoothedAudioOffsetSec) > 0.045
+    ) {
+      this._smoothedAudioOffsetSec = sampleOffsetSec;
+    } else {
+      const err = sampleOffsetSec - this._smoothedAudioOffsetSec;
+      const alpha = Math.abs(err) < 0.025 ? 0.16 : 0.35;
+      this._smoothedAudioOffsetSec += err * alpha;
+    }
+
     return {
-      audioTime: ctx.currentTime,
-      perfTime: performance.now(),
+      audioTime: nowPerf / 1000 + this._smoothedAudioOffsetSec,
+      perfTime: nowPerf,
     };
   }
 
@@ -358,6 +391,7 @@ export class MetronomeEngine {
     ) {
       await new Promise((resolve) => setTimeout(resolve, 15));
     }
+    this._smoothedAudioOffsetSec = null;
     this.onAudioStateChange(ctx.state);
     return ctx.state === 'running';
   }
@@ -499,6 +533,8 @@ export class MetronomeEngine {
     this.activeVisualBeat = null;
     this._lastStepKey = '';
     this.lastScheduledBeatTime = -Infinity;
+    this.pendingTransition = null;
+    this.activeRamp = null;
 
     const beatDur = 60.0 / this.bpm;
     let absBeat = Number.isFinite(absoluteBeat) ? Math.round(absoluteBeat) : Math.round(startBeat);
@@ -527,9 +563,31 @@ export class MetronomeEngine {
     this.onAudioStateChange(ctx.state);
   }
 
-  // Smoothly phase-lock running metronome to Leader's beat grid (or snap if >35ms / wrong beat)
+  // Re-align running metronome to a new BPM/meter anchor without clearing scheduled beats (prevents double clicks)
+  reanchorRunning(anchorAudioTime, anchorAbsoluteBeat = 0) {
+    if (!this.isPlaying || !this.audioCtx) return;
+    if (this.activeRamp || this.pendingTransition) return;
+    const now = this.audioCtx.currentTime;
+    const beatDur = 60.0 / this.bpm;
+    if (!Number.isFinite(anchorAudioTime) || !Number.isFinite(beatDur) || beatDur <= 0) {
+      return;
+    }
+
+    const minSafeTime = Math.max(now + 0.025, this.lastScheduledBeatTime + beatDur * 0.45);
+    const kFuture = Math.ceil((minSafeTime - anchorAudioTime) / beatDur);
+    const snappedTime = anchorAudioTime + kFuture * beatDur;
+    const snappedAbsBeat = Math.round(anchorAbsoluteBeat) + kFuture;
+
+    this.nextBeatTime = snappedTime;
+    this.absoluteBeat = snappedAbsBeat;
+    this.currentBeat =
+      ((snappedAbsBeat % this.beatsPerBar) + this.beatsPerBar) % this.beatsPerBar;
+  }
+
+  // Smoothly phase-lock running metronome to Leader's beat grid (or snap if >45ms / wrong beat)
   syncPhase(anchorAudioTime, anchorAbsoluteBeat = 0) {
     if (!this.isPlaying || !this.audioCtx) return 0;
+    if (this.activeRamp || this.pendingTransition) return 0;
     const now = this.audioCtx.currentTime;
     const beatDur = 60.0 / this.bpm;
     if (!Number.isFinite(anchorAudioTime) || !Number.isFinite(beatDur) || beatDur <= 0) {
@@ -572,9 +630,125 @@ export class MetronomeEngine {
     return Math.round(errSec * 1000);
   }
 
+  // Predict the AudioContext timestamp & absoluteBeat of the next bar boundary (for 1-bar Stage Ramp)
+  getNextBarBoundary(minLeadSec = 0.03) {
+    if (!this.isPlaying || !this.audioCtx) return null;
+    const now = this.audioCtx.currentTime;
+    const beatDur = 60.0 / this.bpm;
+    const barBeats = Math.max(1, this.beatsPerBar);
+    let beatsUntilBar = (barBeats - this.currentBeat) % barBeats;
+    let barAudioTime = this.nextBeatTime + beatsUntilBar * beatDur;
+    let barAbsBeat = this.absoluteBeat + beatsUntilBar;
+
+    if (barAudioTime < now + minLeadSec) {
+      barAudioTime += barBeats * beatDur;
+      barAbsBeat += barBeats;
+    }
+    return {
+      audioTime: barAudioTime,
+      perfMs: this.audioTimeToPerf(barAudioTime),
+      absoluteBeat: barAbsBeat,
+    };
+  }
+
+  // Queue a 1-bar or 2-bar smooth tempo transition at the next bar boundary (or exact targetAbsBeat from Leader)
+  queueBarTransition(config) {
+    if (!this.isPlaying || !this.audioCtx || !config) return null;
+    const targetBpm = Math.max(20, Math.min(300, Math.round(config.bpm)));
+    const targetBeatsPerBar = Math.max(1, Math.min(12, Math.round(config.beatsPerBar || this.beatsPerBar)));
+    const targetAccents = Array.isArray(config.accents)
+      ? config.accents.slice(0, targetBeatsPerBar)
+      : this.accents.slice(0, targetBeatsPerBar);
+    const startBpm = this.activeRamp ? Math.round(this.activeRamp.targetBpm) : this.bpm;
+    const rampBars = Math.max(1, Math.min(2, Math.round(config.rampBars || 1)));
+    const totalBeats = Number.isFinite(config.totalBeats)
+      ? Math.max(1, Math.round(config.totalBeats))
+      : targetBeatsPerBar * rampBars;
+
+    let boundary;
+    if (
+      Number.isFinite(config.startAudioTime) &&
+      Number.isFinite(config.startAbsBeat)
+    ) {
+      boundary = {
+        audioTime: config.startAudioTime,
+        perfMs: this.audioTimeToPerf(config.startAudioTime),
+        absoluteBeat: Math.round(config.startAbsBeat),
+      };
+      // If a Follower receives the ramp slightly after bar start, align nextBeatTime gracefully
+      const now = this.audioCtx.currentTime;
+      if (boundary.audioTime <= this.nextBeatTime - 0.02 && boundary.audioTime > now - 3.0) {
+        const minSafe = Math.max(now + 0.015, this.lastScheduledBeatTime + 0.08);
+        const startTime = boundary.audioTime;
+        let t = startTime;
+        let stepIdx = 0;
+        const effectiveStartBpm = Number.isFinite(config.startBpm) ? config.startBpm : startBpm;
+        while (stepIdx < totalBeats && t < minSafe) {
+          const frac = (stepIdx + 1) / totalBeats;
+          const b = effectiveStartBpm + (targetBpm - effectiveStartBpm) * frac;
+          t += 60.0 / b;
+          stepIdx += 1;
+        }
+        this.pendingTransition = null;
+        this.setBeatsPerBar(targetBeatsPerBar);
+        this.setAccents(targetAccents);
+        if (config.patternId) this.setPattern(config.patternId);
+        if (config.sound) this.setSound(config.sound);
+        if (typeof config.accentPower === 'number') this.setAccentPower(config.accentPower);
+
+        if (stepIdx >= totalBeats) {
+          this.setBpm(targetBpm);
+          this.activeRamp = null;
+          this.nextBeatTime = t;
+          this.absoluteBeat = boundary.absoluteBeat + stepIdx;
+          this.currentBeat = 0;
+          this.onTempoTransition({ phase: 'completed', targetBpm, meta: config.meta || null });
+          return boundary;
+        }
+
+        this.nextBeatTime = t;
+        this.absoluteBeat = boundary.absoluteBeat + stepIdx;
+        this.currentBeat = stepIdx % this.beatsPerBar;
+        this.activeRamp = {
+          startBpm: effectiveStartBpm,
+          targetBpm,
+          totalBeats,
+          stepIndex: stepIdx,
+          meta: config.meta || null,
+        };
+        this.onTempoTransition({
+          phase: 'started',
+          startBpm: effectiveStartBpm,
+          targetBpm,
+          totalBeats,
+          meta: config.meta || null,
+        });
+        return boundary;
+      }
+    } else {
+      boundary = this.getNextBarBoundary(0.03);
+    }
+
+    this.pendingTransition = {
+      startBpm: Number.isFinite(config.startBpm) ? config.startBpm : startBpm,
+      bpm: targetBpm,
+      beatsPerBar: targetBeatsPerBar,
+      accents: targetAccents,
+      patternId: config.patternId || this.patternId,
+      sound: config.sound || this.sound,
+      accentPower: typeof config.accentPower === 'number' ? config.accentPower : this.accentPower,
+      targetAbsBeat: boundary ? boundary.absoluteBeat : null,
+      totalBeats,
+      meta: config.meta || null,
+    };
+    return boundary;
+  }
+
   stop() {
     if (!this.isPlaying) return;
     this.isPlaying = false;
+    this.pendingTransition = null;
+    this.activeRamp = null;
     this._stopClock();
     if (!this.keepAliveInRoom) {
       this._stopSilentIOSAudio();
@@ -714,50 +888,121 @@ export class MetronomeEngine {
     hp.type = 'highpass';
     hp.frequency.value = 1100;
 
-    const bufferSize = 512;
-    const processor = ctx.createScriptProcessor(bufferSize, 1, 1);
-    const zeroGain = ctx.createGain();
-    zeroGain.gain.value = 0;
-
     const sampleRate = ctx.sampleRate || 48000;
-    const blockDurMs = (bufferSize / sampleRate) * 1000;
     const chunks = [];
-    let timelineEndMs = null;
+    let streamCleanup = null;
 
-    processor.onaudioprocess = (ev) => {
-      const nowPerf = performance.now();
-      if (timelineEndMs === null) {
-        timelineEndMs = nowPerf;
-      } else {
-        timelineEndMs += blockDurMs;
-        // Gently track real hardware sample clock while rejecting JS event-loop jitter
-        timelineEndMs += (nowPerf - timelineEndMs) * 0.15;
+    // Prefer AudioWorkletNode for sample-accurate audio-thread timestamps without main-thread jitter
+    if (ctx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+      try {
+        const workletCode = `
+          class MicCaptureProcessor extends AudioWorkletProcessor {
+            process(inputs) {
+              const input = inputs[0];
+              if (input && input[0] && input[0].length > 0) {
+                const copy = new Float32Array(input[0]);
+                this.port.postMessage({ audioTime: currentTime, samples: copy }, [copy.buffer]);
+              }
+              return true;
+            }
+          }
+          registerProcessor('synctronome-mic-capture', MicCaptureProcessor);
+        `;
+        const blob = new Blob([workletCode], { type: 'application/javascript' });
+        const url = URL.createObjectURL(blob);
+        try {
+          await ctx.audioWorklet.addModule(url);
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+
+        const workletNode = new AudioWorkletNode(ctx, 'synctronome-mic-capture', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          channelCount: 1,
+        });
+        const zeroGain = ctx.createGain();
+        zeroGain.gain.value = 0;
+
+        workletNode.port.onmessage = (ev) => {
+          const { audioTime, samples } = ev.data || {};
+          if (!samples) return;
+          const endAudioTime = audioTime + samples.length / sampleRate;
+          chunks.push({
+            endPerfMs: this.audioTimeToPerf(endAudioTime),
+            samples,
+          });
+        };
+
+        source.connect(hp);
+        hp.connect(workletNode);
+        workletNode.connect(zeroGain);
+        zeroGain.connect(ctx.destination);
+
+        streamCleanup = () => {
+          try {
+            workletNode.port.onmessage = null;
+            workletNode.disconnect();
+            zeroGain.disconnect();
+          } catch {
+            // ignore
+          }
+        };
+      } catch {
+        streamCleanup = null;
       }
-      const input = ev.inputBuffer.getChannelData(0);
-      chunks.push({
-        endPerfMs: timelineEndMs,
-        samples: new Float32Array(input),
-      });
-    };
+    }
 
-    source.connect(hp);
-    hp.connect(processor);
-    processor.connect(zeroGain);
-    zeroGain.connect(ctx.destination);
+    if (!streamCleanup) {
+      const bufferSize = 512;
+      const processor = ctx.createScriptProcessor(bufferSize, 1, 1);
+      const zeroGain = ctx.createGain();
+      zeroGain.gain.value = 0;
+      const blockDurMs = (bufferSize / sampleRate) * 1000;
+      let timelineEndMs = null;
+
+      processor.onaudioprocess = (ev) => {
+        const nowPerf = performance.now();
+        if (timelineEndMs === null) {
+          timelineEndMs = nowPerf;
+        } else {
+          timelineEndMs += blockDurMs;
+          timelineEndMs += (nowPerf - timelineEndMs) * 0.15;
+        }
+        const input = ev.inputBuffer.getChannelData(0);
+        chunks.push({
+          endPerfMs: timelineEndMs,
+          samples: new Float32Array(input),
+        });
+      };
+
+      source.connect(hp);
+      hp.connect(processor);
+      processor.connect(zeroGain);
+      zeroGain.connect(ctx.destination);
+
+      streamCleanup = () => {
+        try {
+          processor.onaudioprocess = null;
+          processor.disconnect();
+          zeroGain.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+    }
 
     return {
       sampleRate,
       getChunks: () => chunks,
       stop: () => {
         try {
-          processor.onaudioprocess = null;
           source.disconnect();
           hp.disconnect();
-          processor.disconnect();
-          zeroGain.disconnect();
         } catch {
           // ignore
         }
+        streamCleanup();
         stream.getTracks().forEach((t) => {
           try {
             t.stop();
@@ -777,10 +1022,10 @@ export class MetronomeEngine {
     }
 
     const now = this.audioCtx.currentTime;
-    const beatDur = 60.0 / this.bpm;
-    if (this.nextBeatTime < now - 0.05) {
-      const skipped = Math.ceil((now + 0.025 - this.nextBeatTime) / beatDur);
-      this.nextBeatTime += skipped * beatDur;
+    const initialBeatDur = 60.0 / this.bpm;
+    if (this.nextBeatTime < now - 0.05 && !this.activeRamp && !this.pendingTransition) {
+      const skipped = Math.ceil((now + 0.025 - this.nextBeatTime) / initialBeatDur);
+      this.nextBeatTime += skipped * initialBeatDur;
       this.absoluteBeat += skipped;
       this.currentBeat =
         ((this.absoluteBeat % this.beatsPerBar) + this.beatsPerBar) % this.beatsPerBar;
@@ -791,16 +1036,83 @@ export class MetronomeEngine {
       Math.max(0, -this.getVisualDelaySec()) + 0.06
     );
     while (this.nextBeatTime < now + effectiveLookahead) {
-      this._scheduleBeat(this.currentBeat, this.nextBeatTime, beatDur);
+      if (this.pendingTransition) {
+        const hitTargetBeat =
+          Number.isFinite(this.pendingTransition.targetAbsBeat)
+            ? this.absoluteBeat >= this.pendingTransition.targetAbsBeat
+            : this.currentBeat === 0;
+        if (hitTargetBeat) {
+          const nextCfg = this.pendingTransition;
+          this.pendingTransition = null;
+          const startBpm = Number.isFinite(nextCfg.startBpm) ? nextCfg.startBpm : this.bpm;
+          this.setBeatsPerBar(nextCfg.beatsPerBar);
+          this.setAccents(nextCfg.accents);
+          this.setPattern(nextCfg.patternId);
+          this.setSound(nextCfg.sound);
+          this.setAccentPower(nextCfg.accentPower);
+          this.currentBeat = 0;
+
+          if (startBpm !== nextCfg.bpm) {
+            this.activeRamp = {
+              startBpm,
+              targetBpm: nextCfg.bpm,
+              totalBeats: nextCfg.totalBeats,
+              stepIndex: 0,
+              meta: nextCfg.meta || null,
+            };
+            this.onTempoTransition({
+              phase: 'started',
+              startBpm,
+              targetBpm: nextCfg.bpm,
+              totalBeats: nextCfg.totalBeats,
+              meta: nextCfg.meta || null,
+            });
+          } else {
+            this.setBpm(nextCfg.bpm);
+            this.activeRamp = null;
+            this.onTempoTransition({
+              phase: 'completed',
+              targetBpm: nextCfg.bpm,
+              meta: nextCfg.meta || null,
+            });
+          }
+        }
+      }
+
+      let stepBpm = this.bpm;
+      if (this.activeRamp) {
+        const frac = (this.activeRamp.stepIndex + 1) / this.activeRamp.totalBeats;
+        stepBpm =
+          this.activeRamp.startBpm +
+          (this.activeRamp.targetBpm - this.activeRamp.startBpm) * frac;
+        this.bpm = Math.max(20, Math.min(300, Math.round(stepBpm)));
+      }
+      const stepBeatDur = 60.0 / stepBpm;
+
+      this._scheduleBeat(this.currentBeat, this.nextBeatTime, stepBeatDur, Math.round(stepBpm));
       this.lastScheduledBeatTime = this.nextBeatTime;
-      this.nextBeatTime += beatDur;
+      this.nextBeatTime += stepBeatDur;
       this.absoluteBeat += 1;
       this.currentBeat =
         ((this.absoluteBeat % this.beatsPerBar) + this.beatsPerBar) % this.beatsPerBar;
+
+      if (this.activeRamp) {
+        this.activeRamp.stepIndex += 1;
+        if (this.activeRamp.stepIndex >= this.activeRamp.totalBeats) {
+          this.bpm = this.activeRamp.targetBpm;
+          const doneMeta = this.activeRamp.meta;
+          this.activeRamp = null;
+          this.onTempoTransition({
+            phase: 'completed',
+            targetBpm: this.bpm,
+            meta: doneMeta || null,
+          });
+        }
+      }
     }
   }
 
-  _scheduleBeat(beatIndex, beatStartTime, beatDur) {
+  _scheduleBeat(beatIndex, beatStartTime, beatDur, scheduledBpm = this.bpm) {
     const accentLevel = this.accents[beatIndex] ?? 1;
     const pattern = RHYTHM_PATTERNS[this.patternId] || RHYTHM_PATTERNS.quarter;
 
@@ -823,6 +1135,7 @@ export class MetronomeEngine {
           subIndex,
           isMainBeat: subIndex === 0,
           accentLevel,
+          bpm: scheduledBpm,
           audioTime: time,
         });
       }

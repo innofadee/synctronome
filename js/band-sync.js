@@ -21,7 +21,7 @@ const OFFSET_STORAGE_KEY = 'synctronome:syncOffsetMs';
 const OFFSET_PROFILES_KEY = 'synctronome:syncOffsetProfiles';
 const RECENT_ROOM_KEY = 'synctronome:lastRoom';
 const RECENT_ROOM_TTL_MS = 12 * 60 * 60 * 1000;
-const MAX_OFFSET_MS = 300;
+const MAX_OFFSET_MS = 450;
 const MAX_CUSTOM_PROFILES = 12;
 const PRESENCE_STALE_MS = 2 * 60 * 60 * 1000; // Ignore stale retained messages > 2h old
 
@@ -556,6 +556,8 @@ export class BandSyncClient {
     onRemoteSetlist,
     onCalibrationRequest,
     onSyncCheck,
+    onSyncCheckStop,
+    onRemoteRamp,
     getLocalStateSnapshot,
     getLiveTransportAnchor,
   } = {}) {
@@ -568,6 +570,8 @@ export class BandSyncClient {
     this.onRemoteSetlist = onRemoteSetlist || (() => {});
     this.onCalibrationRequest = onCalibrationRequest || (() => {});
     this.onSyncCheck = onSyncCheck || (() => {});
+    this.onSyncCheckStop = onSyncCheckStop || (() => {});
+    this.onRemoteRamp = onRemoteRamp || (() => {});
     this.getLocalStateSnapshot = getLocalStateSnapshot || (() => ({}));
     this.getLiveTransportAnchor = getLiveTransportAnchor || null;
 
@@ -592,10 +596,15 @@ export class BandSyncClient {
     this.leaderId = null;
     this.leaderEpoch = 0;
     this.peers = new Map(); // peerId -> { id, name, lastSeenWall }
-    this.rtcPeers = new Map(); // peerId -> { pc, ctrlChannel, clockChannel, connId, pendingIce, retryTimer }
+    this.rtcPeers = new Map(); // peerId -> { pc, ctrlChannel, clockChannel, connId, pendingIce, ntpResetDone }
+    this._rtcRetryCount = 0;
+    this._rtcRetryTimerId = null;
 
-    // NTP clock offset estimation: masterPerfNow = localPerfNow + clockOffsetMs
+    // NTP clock offset + crystal skew estimation: masterPerfNow = localPerfNow + getEffectiveClockOffsetMs()
     this.clockOffsetMs = 0;
+    this.clockOffsetBaseMs = 0;
+    this.clockOffsetBasePerfMs = 0;
+    this.clockSkewRate = 0; // dimensionless slope (ms per ms), bounded to +/-500ppm
     this.hasClockSync = false;
     this.bestRttMs = null;
     this.clockJitterMs = null;
@@ -1163,6 +1172,7 @@ export class BandSyncClient {
 
   _onLeaderLeft() {
     this._stopNtpLoop();
+    this._clearRtcRetry();
     this._closeAllRtc();
     this.bestRttMs = null;
     this.clockJitterMs = null;
@@ -1364,17 +1374,17 @@ export class BandSyncClient {
         const now = performance.now();
 
         this.ntpSamples.push({ rtt, offset, ts: now });
-        // Drop samples older than 90s once we have enough recent history
-        if (this.ntpSamples.length > 8) {
-          const fresh = this.ntpSamples.filter((s) => now - s.ts <= 90000);
+        // Sliding 30s window keeps estimates responsive to crystal drift while retaining >= 6 samples
+        if (this.ntpSamples.length > 6) {
+          const fresh = this.ntpSamples.filter((s) => now - s.ts <= 30000);
           if (fresh.length >= 6) {
             this.ntpSamples = fresh;
           }
         }
-        // Keep max 24 samples by evicting the highest-RTT outlier (preserving cleanest low-RTT samples)
+        // Keep max 24 samples by evicting the highest-RTT outlier (including oldest index 0)
         if (this.ntpSamples.length > 24) {
           let worstIdx = 0;
-          for (let i = 1; i < this.ntpSamples.length - 1; i++) {
+          for (let i = 1; i < this.ntpSamples.length; i++) {
             if (this.ntpSamples[i].rtt > this.ntpSamples[worstIdx].rtt) {
               worstIdx = i;
             }
@@ -1390,15 +1400,63 @@ export class BandSyncClient {
         const sorted = [...this.ntpSamples].sort((a, b) => a.rtt - b.rtt);
         const minRtt = sorted[0].rtt;
         const tolerance = this.isP2pActive ? 6 : 22;
-        const clean = sorted.filter((s) => s.rtt <= minRtt + tolerance).slice(0, 5);
-        const avgOffset = clean.reduce((acc, s) => acc + s.offset, 0) / clean.length;
+        const clean = sorted.filter((s) => s.rtt <= minRtt + tolerance).slice(0, 8);
+        const cleanByTime = [...clean].sort((a, b) => a.ts - b.ts);
+
+        let baseOffset;
+        let baseTs = now;
+        let skewRate = 0;
+        const spanMs =
+          cleanByTime.length >= 2
+            ? cleanByTime[cleanByTime.length - 1].ts - cleanByTime[0].ts
+            : 0;
+
+        if (cleanByTime.length >= 4 && spanMs >= 6000) {
+          // Linear regression anchored at latest sample ts to track crystal skew (+/-500ppm clamp)
+          baseTs = cleanByTime[cleanByTime.length - 1].ts;
+          let sumX = 0;
+          let sumY = 0;
+          for (const s of cleanByTime) {
+            sumX += s.ts - baseTs;
+            sumY += s.offset;
+          }
+          const meanX = sumX / cleanByTime.length;
+          const meanY = sumY / cleanByTime.length;
+          let num = 0;
+          let den = 0;
+          for (const s of cleanByTime) {
+            const dx = s.ts - baseTs - meanX;
+            num += dx * (s.offset - meanY);
+            den += dx * dx;
+          }
+          const rawSlope = den > 0 ? num / den : 0;
+          skewRate = Math.max(-0.0005, Math.min(0.0005, rawSlope));
+          baseOffset = meanY - skewRate * meanX;
+        } else {
+          // Short burst: RTT + recency weighted average
+          let weightedSum = 0;
+          let totalW = 0;
+          for (let i = 0; i < cleanByTime.length; i++) {
+            const s = cleanByTime[i];
+            const recency = cleanByTime.length > 1 ? i / (cleanByTime.length - 1) : 1;
+            const w = (0.5 + 0.5 * recency) / (1 + Math.max(0, s.rtt - minRtt));
+            weightedSum += s.offset * w;
+            totalW += w;
+          }
+          baseOffset = totalW > 0 ? weightedSum / totalW : cleanByTime[0].offset;
+        }
+
+        const effectiveOffset = baseOffset + skewRate * (now - baseTs);
         const spread =
           clean.length > 1
             ? Math.round((clean[clean.length - 1].rtt - clean[0].rtt) / 2)
             : Math.max(1, Math.round(minRtt * 0.1));
 
         const wasClockSynced = this.hasClockSync;
-        this.clockOffsetMs = avgOffset;
+        this.clockOffsetBaseMs = baseOffset;
+        this.clockOffsetBasePerfMs = baseTs;
+        this.clockSkewRate = skewRate;
+        this.clockOffsetMs = effectiveOffset;
         this.hasClockSync = true;
         this.bestRttMs = Math.round(minRtt / 2);
         this.clockJitterMs = spread;
@@ -1472,18 +1530,49 @@ export class BandSyncClient {
         if (this.isLeader || peerId !== this.leaderId || !Array.isArray(msg.masterTimes)) return;
         const sentMasterMs = typeof msg.sentMasterMs === 'number' ? msg.sentMasterMs : null;
         const now = performance.now();
+        const effectiveOffset = this.getEffectiveClockOffsetMs(now);
         const localPerfTimes = msg.masterTimes
           .filter((t) => typeof t === 'number')
           .map((masterMs) => {
             if (this.hasClockSync) {
-              return masterMs - this.clockOffsetMs + this.latencyOffsetMs;
+              return masterMs - effectiveOffset + this.latencyOffsetMs;
             }
             const rel = sentMasterMs !== null ? masterMs - sentMasterMs : 600;
             return now + rel - 90 + this.latencyOffsetMs;
           });
         if (localPerfTimes.length > 0) {
-          this.onSyncCheck({ localPerfTimes, calibrated: this.hasClockSync });
+          this.onSyncCheck({
+            localPerfTimes,
+            calibrated: this.hasClockSync,
+            loop: Boolean(msg.loop),
+          });
         }
+        break;
+      }
+
+      case 'sync-check-stop': {
+        if (this.isLeader || peerId !== this.leaderId) return;
+        this.onSyncCheckStop();
+        break;
+      }
+
+      case 'ramp': {
+        this._maybeAdoptLeader(msg.leaderId, msg.leaderEpoch);
+        if (peerId !== this.leaderId || this.isLeader || !msg.ramp) return;
+        const startMasterMs = Number(msg.ramp.startMasterMs);
+        const now = performance.now();
+        const effectiveOffset = this.getEffectiveClockOffsetMs(now);
+        const localPerfStart = this.hasClockSync
+          ? startMasterMs - effectiveOffset + this.latencyOffsetMs
+          : now + (startMasterMs - (msg.ramp.sentMasterMs || now)) - 90 + this.latencyOffsetMs;
+        this.onRemoteRamp({
+          localPerfStart,
+          startAbsBeat: Number(msg.ramp.startAbsBeat || 0),
+          startBpm: Number(msg.ramp.startBpm),
+          targetBpm: Number(msg.ramp.targetBpm),
+          totalBeats: Number(msg.ramp.totalBeats || 4),
+          state: msg.state || null,
+        });
         break;
       }
 
@@ -1548,14 +1637,21 @@ export class BandSyncClient {
     });
   }
 
+  getEffectiveClockOffsetMs(atPerfMs = performance.now()) {
+    if (!this.hasClockSync) return 0;
+    const dt = Math.max(-30000, Math.min(30000, atPerfMs - this.clockOffsetBasePerfMs));
+    return this.clockOffsetBaseMs + this.clockSkewRate * dt;
+  }
+
   transportToLocalAnchor(transport) {
     if (!transport || !transport.isPlaying || typeof transport.anchorMasterMs !== 'number') {
       return null;
     }
     const anchorBeat = Number(transport.anchorBeat || 0);
     if (this.hasClockSync) {
+      const effectiveOffset = this.getEffectiveClockOffsetMs(performance.now());
       return {
-        localPerfMs: transport.anchorMasterMs - this.clockOffsetMs + this.latencyOffsetMs,
+        localPerfMs: transport.anchorMasterMs - effectiveOffset + this.latencyOffsetMs,
         anchorBeat,
         calibrated: true,
       };
@@ -1579,6 +1675,7 @@ export class BandSyncClient {
     this._stopNtpLoop();
     this._stopLeaderHeartbeat();
     this._stopPresenceRefresh();
+    this._clearRtcRetry();
     this._closeAllRtc();
 
     if (this.mqtt && this.mqtt.connected && this.topicPrefix) {
@@ -1745,8 +1842,8 @@ export class BandSyncClient {
     return true;
   }
 
-  // Leader triggers a 4-beat unison test pulse across all phones to verify alignment by ear
-  broadcastSyncCheck(count = 4, intervalMs = 650, leadMs = 750) {
+  // Leader triggers a unison test pulse sequence (4-beat check or longer Ear-Match loop)
+  broadcastSyncCheck(count = 4, intervalMs = 650, leadMs = 750, loop = false) {
     if (!this.isConnected || !this.isLeader) return null;
     const now = performance.now();
     const startMasterMs = now + leadMs;
@@ -1756,13 +1853,44 @@ export class BandSyncClient {
       leaderId: this.leaderId,
       sentMasterMs: now,
       masterTimes,
+      loop: Boolean(loop),
     });
     return masterTimes.map((t) => t + this.latencyOffsetMs);
+  }
+
+  broadcastSyncCheckStop() {
+    if (!this.isConnected || !this.isLeader) return;
+    this._publishBroadcast({
+      t: 'sync-check-stop',
+      leaderId: this.leaderId,
+    });
+  }
+
+  broadcastRamp(stateSnapshot, { startMasterMs, startAbsBeat, startBpm, targetBpm, totalBeats }) {
+    if (!this.isConnected || !this.isLeader) return;
+    const now = performance.now();
+    this._publishBroadcast({
+      t: 'ramp',
+      leaderId: this.leaderId,
+      leaderEpoch: this.leaderEpoch,
+      state: stateSnapshot,
+      ramp: {
+        startMasterMs,
+        startAbsBeat: Math.round(startAbsBeat || 0),
+        startBpm,
+        targetBpm,
+        totalBeats,
+        sentMasterMs: now,
+      },
+    });
+    this._publishRetainedRoomState();
   }
 
   resyncNow() {
     if (!this.isConnected || this.isLeader || !this.leaderId) return;
     if (!this.isP2pActive) {
+      this._rtcRetryCount = 0;
+      this._clearRtcRetry();
       this._initiateRtcToLeader(this.leaderId);
     }
     this._resetNtp();
@@ -1773,6 +1901,9 @@ export class BandSyncClient {
   _resetNtp() {
     this.ntpSamples = [];
     this.clockOffsetMs = 0;
+    this.clockOffsetBaseMs = 0;
+    this.clockOffsetBasePerfMs = performance.now();
+    this.clockSkewRate = 0;
     this.hasClockSync = false;
     this.bestRttMs = null;
     this.clockJitterMs = null;
@@ -1837,9 +1968,14 @@ export class BandSyncClient {
 
     channel.onopen = () => {
       if (!this.isLeader && peerId === this.leaderId) {
-        // Discard noisy cloud-relay samples and lock onto ~2-8ms P2P clock immediately
-        this._resetNtp();
-        this._startNtpSync(12, 95);
+        this._rtcRetryCount = 0;
+        this._clearRtcRetry();
+        // Reset noisy cloud-relay samples once per WebRTC connection (avoid double-reset when both ctrl & clock open)
+        if (!entry.ntpResetDone) {
+          entry.ntpResetDone = true;
+          this._resetNtp();
+          this._startNtpSync(12, 95);
+        }
       }
       this._emitStatus();
     };
@@ -1860,10 +1996,29 @@ export class BandSyncClient {
     };
   }
 
+  _clearRtcRetry() {
+    if (this._rtcRetryTimerId !== null) {
+      clearTimeout(this._rtcRetryTimerId);
+      this._rtcRetryTimerId = null;
+    }
+  }
+
+  _scheduleRtcRetry(leaderId) {
+    if (this.isLeader || !this.isConnected || this.leaderId !== leaderId) return;
+    if (this._rtcRetryCount >= 3 || this._rtcRetryTimerId !== null) return;
+    const delayMs = Math.min(20000, 3000 * Math.pow(2, this._rtcRetryCount));
+    this._rtcRetryCount += 1;
+    this._rtcRetryTimerId = setTimeout(() => {
+      this._rtcRetryTimerId = null;
+      if (!this.isLeader && this.isConnected && this.leaderId === leaderId && !this.isP2pActive) {
+        this._initiateRtcToLeader(leaderId);
+      }
+    }, delayMs);
+  }
+
   _closeRtcPeer(peerId) {
     const entry = this.rtcPeers.get(peerId);
     if (!entry) return;
-    clearTimeout(entry.retryTimer);
     try {
       entry.clockChannel?.close();
       entry.ctrlChannel?.close();
@@ -1875,6 +2030,7 @@ export class BandSyncClient {
   }
 
   _closeAllRtc() {
+    this._clearRtcRetry();
     for (const peerId of Array.from(this.rtcPeers.keys())) {
       this._closeRtcPeer(peerId);
     }
@@ -1899,7 +2055,7 @@ export class BandSyncClient {
       clockChannel: null,
       connId,
       pendingIce: [],
-      retryTimer: null,
+      ntpResetDone: false,
     };
     this.rtcPeers.set(leaderId, entry);
 
@@ -1923,6 +2079,7 @@ export class BandSyncClient {
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         this._closeRtcPeer(leaderId);
         this._emitStatus();
+        this._scheduleRtcRetry(leaderId);
       }
     };
 
@@ -1937,6 +2094,7 @@ export class BandSyncClient {
       });
     } catch {
       this._closeRtcPeer(leaderId);
+      this._scheduleRtcRetry(leaderId);
     }
   }
 
@@ -1952,7 +2110,7 @@ export class BandSyncClient {
       clockChannel: null,
       connId,
       pendingIce: [],
-      retryTimer: null,
+      ntpResetDone: false,
     };
     this.rtcPeers.set(peerId, entry);
 

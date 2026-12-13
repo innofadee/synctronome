@@ -273,6 +273,15 @@
         <span class="stage-setlist-name" id="stageSetlistName">My Setlist</span>
         <button class="stage-sync-pill" id="stageSyncPill" type="button" aria-label="Open Band Sync Settings" hidden>LEADER</button>
       </div>
+
+      <div class="stage-bar-right">
+        <div class="stage-ramp-group" id="stageRampGroup" role="group" aria-label="Tempo Ramp Bars (0, 1, or 2)" title="Tempo transition bars when switching songs">
+          <span class="stage-ramp-label" aria-hidden="true">Ramp</span>
+          <button class="stage-ramp-opt is-active" type="button" data-ramp-bars="0" aria-pressed="true" aria-label="0 bar transition (Instant)">0</button>
+          <button class="stage-ramp-opt" type="button" data-ramp-bars="1" aria-pressed="false" aria-label="1 bar tempo ramp">1</button>
+          <button class="stage-ramp-opt" type="button" data-ramp-bars="2" aria-pressed="false" aria-label="2 bar tempo ramp">2</button>
+        </div>
+      </div>
     </div>
 
     <div class="stage-pages-viewport" id="stagePagesViewport"></div>
@@ -677,24 +686,12 @@
           </div>
         </div>
 
-        <!-- TAB 2: Listener Profiles, Hardware Latency & Calibration -->
+        <!-- TAB 2: Bluetooth-First Listener Profiles & Calibration -->
         <div class="sync-tab-panel" id="syncCalTab" role="tabpanel" hidden>
-          <!-- Auto Hardware Audio Output Latency Compensation -->
-          <div class="sheet-group sheet-toggle-row hw-latency-row">
-            <div>
-              <div class="sheet-label">AUTO HARDWARE LATENCY</div>
-              <div class="sheet-desc" id="hwLatencyDesc">Compensates phone audio buffer automatically</div>
-            </div>
-            <label class="switch">
-              <input type="checkbox" id="autoHwLatencyToggle" checked />
-              <span class="switch-track"></span>
-            </label>
-          </div>
-
-          <!-- Per-Device Listener Profiles, Offset & Calibration (available standalone and in-room) -->
+          <!-- Per-Device Listener Profiles, Offset & Calibration (Bluetooth-First, available standalone and in-room) -->
           <div class="sheet-group" id="syncOffsetGroup">
             <div class="sheet-row">
-              <label class="sheet-label" for="syncOffsetSlider">LISTENER PROFILE &amp; SYNC OFFSET</label>
+              <label class="sheet-label" for="syncOffsetSlider">BLUETOOTH &amp; LISTENER OFFSET</label>
               <div class="offset-readout">
                 <span class="sheet-value" id="syncOffsetValue">0 ms</span>
                 <button class="tiny-reset-btn" id="resetOffsetBtn" type="button">Reset</button>
@@ -711,11 +708,11 @@
             </div>
             <p class="sync-note" id="outputDeviceDetectNote"></p>
 
-            <input type="range" id="syncOffsetSlider" class="bpm-slider" min="-300" max="300" step="1" value="0" />
+            <input type="range" id="syncOffsetSlider" class="bpm-slider" min="-450" max="450" step="1" value="0" />
             <div class="slider-scale" aria-hidden="true">
-              <span>-300ms (Earlier)</span>
+              <span>-450ms (Earlier)</span>
               <span>0ms</span>
-              <span>+300ms (Later)</span>
+              <span>+450ms (Later)</span>
             </div>
 
             <div class="offset-nudge-row" id="offsetNudgeRow" role="group" aria-label="Fine Offset Nudge">
@@ -727,17 +724,21 @@
               <button class="offset-nudge-btn" type="button" data-offset-delta="20">+20</button>
             </div>
 
-            <!-- Tap-to-Beat Self Calibration (Bluetooth & Wired Headphones, no mic required) -->
+            <!-- Tap-to-Beat Self Calibration (Primary for Bluetooth & Wired Headphones) -->
             <div class="auto-cal-card" id="tapCalCard">
-              <div class="tap-cal-step-wrap" id="tapCalStepWrap" aria-label="Calibration 16-Step Visual Cue">
+              <div class="tap-cal-legend" aria-hidden="true">
+                <span class="tap-cal-tag is-ready">2 READY</span>
+                <span class="tap-cal-tag is-tap">6 TAP · LOOP</span>
+              </div>
+              <div class="tap-cal-step-wrap" id="tapCalStepWrap" aria-label="Calibration 8-Beat Visual Cue (2 Ready + 6 Tap)">
                 <div class="step-meter" id="tapCalStepMeter" role="presentation"></div>
               </div>
               <button class="primary-pill-btn primary-pill-btn--full" id="tapCalBtn" type="button">
-                Tap-to-Beat Calibrate (Headphones)
+                Tap-to-Beat Calibrate (Bluetooth / Headphones)
               </button>
               <div class="tap-cal-panel" id="tapCalPanel" hidden>
                 <p class="sync-note tap-cal-status" id="tapCalStatus">
-                  Listen to the clicks (2 count-in beats), then tap the pad on each beat.
+                  2 Ready beats, then tap on beats 1–6 (loops automatically).
                 </p>
                 <div class="tap-cal-dots" id="tapCalDots" aria-hidden="true"></div>
                 <button class="tap-cal-pad" id="tapCalPad" type="button">
@@ -748,19 +749,46 @@
                 </button>
               </div>
               <p class="sync-note" id="tapCalResult">
-                Measures your own Bluetooth or wired earphone delay without using the mic — works for both Band Leader &amp; Followers.
+                Primary calibration for Bluetooth earphones (2 ready + 6 tap loop). Includes human tap timing — use the nudge buttons above if you still hear a slight echo.
               </p>
             </div>
 
-            <div class="auto-cal-card" id="autoCalCard">
-              <button class="primary-pill-btn primary-pill-btn--full" id="autoCalibrateBtn" type="button">
-                Auto Calibrate (Mic)
+            <!-- Live Ear-Match Loop (Zero human-reaction bias when matching Leader speaker by ear) -->
+            <div class="auto-cal-card" id="earMatchCard" hidden>
+              <button class="secondary-pill-btn secondary-pill-btn--full" id="earMatchBtn" type="button">
+                Start Ear-Match Loop (16 Beats)
               </button>
-              <p class="sync-note" id="autoCalibrateStatus">
-                Put both phones side-by-side (speakers on, metronome stopped), then tap Auto Calibrate on the Follower phone.
+              <p class="sync-note" id="earMatchStatus">
+                Plays repeating unison beats across Leader &amp; Band so Bluetooth users can nudge -20/-5/+5/+20 until any double-click disappears.
               </p>
             </div>
           </div>
+
+          <!-- Secondary / Advanced: Phone Speakers Mic Auto-Cal & Hardware Latency -->
+          <details class="secondary-cal-details" id="secondaryCalDetails">
+            <summary class="secondary-cal-summary">Phone Speaker &amp; Hardware Latency (Secondary)</summary>
+            <div class="secondary-cal-body">
+              <div class="sheet-group sheet-toggle-row hw-latency-row">
+                <div>
+                  <div class="sheet-label">AUTO HARDWARE LATENCY</div>
+                  <div class="sheet-desc" id="hwLatencyDesc">Compensates phone audio buffer automatically</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="autoHwLatencyToggle" checked />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+
+              <div class="auto-cal-card" id="autoCalCard">
+                <button class="secondary-pill-btn secondary-pill-btn--full" id="autoCalibrateBtn" type="button">
+                  Auto Calibrate (Phone Speakers + Mic)
+                </button>
+                <p class="sync-note" id="autoCalibrateStatus">
+                  For open phone speakers only (not headphones): put both phones side-by-side, metronome stopped, then tap Auto Calibrate on the Follower phone.
+                </p>
+              </div>
+            </div>
+          </details>
         </div>
       </div>
     </div>

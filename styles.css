@@ -3137,7 +3137,8 @@ button:active:not(:disabled) {
   flex-shrink: 0;
 }
 
-.stage-bar-left {
+.stage-bar-left,
+.stage-bar-right {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3164,11 +3165,72 @@ button:active:not(:disabled) {
   color: var(--accent-bright);
 }
 
+.stage-ramp-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 2px 3px 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  border: 1.5px solid var(--border-strong);
+}
+
+.stage-ramp-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-right: 3px;
+}
+
+.stage-ramp-opt {
+  min-width: 26px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  background: transparent;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.stage-ramp-opt.is-active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+@media (max-width: 400px) {
+  .stage-flash-btn {
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  .stage-ramp-group {
+    padding: 2px 3px 2px 6px;
+  }
+
+  .stage-ramp-label {
+    font-size: 10px;
+    margin-right: 2px;
+  }
+
+  .stage-ramp-opt {
+    min-width: 23px;
+    padding: 0 5px;
+    font-size: 11px;
+  }
+}
+
 .stage-setlist-meta {
+  flex: 1 1 0;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   min-width: 0;
+  text-align: center;
 }
 
 .stage-setlist-name {
@@ -3468,6 +3530,93 @@ button:active:not(:disabled) {
   font-weight: 700;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.tap-cal-legend {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.tap-cal-tag {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  background: var(--surface);
+}
+
+.tap-cal-tag.is-tap {
+  color: var(--accent-bright);
+  border-color: rgba(var(--flash-rgb), 0.45);
+  background: rgba(var(--flash-rgb), 0.14);
+}
+
+.tap-cal-step-wrap .step-beat-group.is-ready-beat {
+  opacity: 0.58;
+}
+
+.tap-cal-step-wrap .step-beat-group.is-ready-beat .step-cell.is-current {
+  background: var(--text-muted);
+  border-color: var(--text);
+  box-shadow: none;
+}
+
+.secondary-cal-details {
+  margin-top: 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  overflow: hidden;
+}
+
+.secondary-cal-summary {
+  padding: 12px 14px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.secondary-cal-summary::-webkit-details-marker {
+  display: none;
+}
+
+.secondary-cal-summary::after {
+  content: '▾';
+  font-size: 13px;
+  transition: transform 0.15s ease;
+}
+
+.secondary-cal-details[open] .secondary-cal-summary::after {
+  transform: rotate(180deg);
+}
+
+.secondary-cal-body {
+  padding: 0 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stage-tempo-marking.is-ramping {
+  color: var(--accent-bright);
+  font-weight: 800;
+}
+
+.stage-pad.is-transition-target {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(var(--flash-rgb), 0.35);
 }
 
 @media (orientation: landscape) and (min-width: 560px) {

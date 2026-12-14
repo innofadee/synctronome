@@ -27,7 +27,7 @@
     <div class="launch-splash-inner">
       <img class="launch-splash-icon" src="./icons/icon.svg" alt="Synctronome" width="92" height="92" />
       <div class="launch-splash-name">SYNCTRONOME</div>
-      <div class="launch-splash-sub" id="launchSplashSub">PRECISION BAND METRONOME · v4.0.0</div>
+      <div class="launch-splash-sub" id="launchSplashSub">PRECISION BAND METRONOME · v4.1.0</div>
     </div>
   </div>
 
@@ -41,7 +41,7 @@
         <div class="brand">
           <span class="brand-dot" id="brandDot" aria-hidden="true"></span>
           <span class="brand-name">SYNCTRONOME</span>
-          <span class="brand-version" id="appVersionBadge">v4.0.0</span>
+          <span class="brand-version" id="appVersionBadge">v4.1.0</span>
         </div>
 
         <div class="topbar-actions">
@@ -52,7 +52,7 @@
               <rect x="3" y="13.5" width="7.5" height="7.5" rx="2"></rect>
               <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"></rect>
             </svg>
-            <span>STAGE</span>
+            <span data-i18n="topbar.stage">STAGE</span>
           </button>
 
           <button class="chip-btn" id="openSetlistBtn" type="button" aria-label="Open Setlist">
@@ -64,7 +64,7 @@
               <line x1="3" y1="12" x2="3.01" y2="12"></line>
               <line x1="3" y1="18" x2="3.01" y2="18"></line>
             </svg>
-            <span>LIST</span>
+            <span data-i18n="topbar.list">LIST</span>
           </button>
 
           <button class="icon-chip" id="openSettingsBtn" type="button" aria-label="Sound and Visual Settings" title="Sound & Visuals">
@@ -109,7 +109,7 @@
         <span class="song-title" id="activeSongTitle">Song Title</span>
         <span class="song-pos" id="activeSongPos">1 / 4</span>
       </div>
-      <button class="song-save-btn" id="saveSongBtn" type="button" aria-label="Save changes to current song" hidden>Save</button>
+      <button class="song-save-btn" id="saveSongBtn" type="button" aria-label="Save changes to current song" data-i18n="main.save" hidden>Save</button>
       <button class="song-clear-btn" id="clearSongBtn" type="button" aria-label="Close Song Bar">✕</button>
     </div>
 
@@ -123,9 +123,9 @@
           <div class="step-meter" id="stepMeter" role="presentation"></div>
         </div>
         <div class="beat-footer">
-          <span class="beat-hint">Tap beat: Strong · Accent · Normal · Mute</span>
+          <span class="beat-hint" data-i18n="main.tapBeatHint">Tap beat: Strong · Accent · Normal · Mute</span>
           <div class="beat-footer-pills">
-            <button class="step-toggle-pill is-active" id="toggleStepMeterBtn" type="button" aria-pressed="true" title="Toggle step breakdown meter">Steps</button>
+            <button class="step-toggle-pill is-active" id="toggleStepMeterBtn" type="button" aria-pressed="true" title="Toggle step breakdown meter" data-i18n="main.steps">Steps</button>
             <button class="sound-pill" id="currentSoundPill" type="button" aria-label="Change Sound Voice" title="Tap to change sound voice">Woodblock</button>
           </div>
         </div>
@@ -141,7 +141,7 @@
         <div class="bpm-hero-row" id="bpmHeroRow">
           <button class="side-song-btn" id="prevSongBtn" type="button" aria-label="Previous Song" hidden>
             <span class="side-song-arrow" aria-hidden="true">‹</span>
-            <span class="side-song-label">PREV</span>
+            <span class="side-song-label" data-i18n="main.prev">PREV</span>
           </button>
 
           <button class="bpm-display-wrap" id="bpmDisplayWrap" type="button" aria-label="Tap BPM to restart Beat 1" title="Tap to restart from Beat 1">
@@ -151,7 +151,7 @@
 
           <button class="side-song-btn" id="nextSongBtn" type="button" aria-label="Next Song" hidden>
             <span class="side-song-arrow" aria-hidden="true">›</span>
-            <span class="side-song-label">NEXT</span>
+            <span class="side-song-label" data-i18n="main.next">NEXT</span>
           </button>
         </div>
 
@@ -186,7 +186,7 @@
       <!-- Rhythm Controls -->
       <section class="rhythm-section" aria-label="Time Signature and Rhythm">
         <div class="control-card">
-          <span class="control-label">BEATS</span>
+          <span class="control-label" data-i18n="main.beats">BEATS</span>
           <div class="beats-stepper">
             <button class="mini-btn" id="beatsDecBtn" type="button" aria-label="Decrease beats">−</button>
             <span class="beats-count" id="beatsCount">4</span>
@@ -196,7 +196,7 @@
 
         <div class="control-card control-card--wide">
           <div class="control-label-row">
-            <span class="control-label">RHYTHM</span>
+            <span class="control-label" data-i18n="main.rhythm">RHYTHM</span>
             <span class="control-active-tag" id="currentPatternTag">Quarter</span>
           </div>
           <div class="sub-group" id="quickRhythmGroup">
@@ -213,7 +213,7 @@
     <!-- Bottom Action Dock -->
     <footer class="dock">
       <button class="tap-btn" id="tapBtn" type="button" aria-label="Tap Tempo">
-        <span class="tap-title">TAP</span>
+        <span class="tap-title" data-i18n="main.tap">TAP</span>
       </button>
 
       <button class="play-btn" id="playBtn" type="button" aria-label="Start or Stop Metronome" aria-pressed="false">
@@ -233,7 +233,7 @@
     <header class="stage-top">
       <div class="stage-top-meta">
         <button class="stage-bpm-trigger" id="stageBpmTrigger" type="button" aria-label="Tap BPM to restart Beat 1" title="Tap to restart from Beat 1">
-          <span class="stage-meta-pill">TEMPO (BPM)</span>
+          <span class="stage-meta-pill" data-i18n="stage.tempoBpm">TEMPO (BPM)</span>
           <div class="stage-bpm-row">
             <span class="stage-bpm-value" id="stageBpmValue">120</span>
             <span class="stage-tempo-marking" id="stageTempoMarking">Allegro</span>
@@ -242,11 +242,11 @@
 
         <div class="stage-info-cols">
           <div class="stage-info-cell">
-            <span class="stage-meta-pill">T.S.</span>
+            <span class="stage-meta-pill" data-i18n="stage.ts">T.S.</span>
             <span class="stage-ts-value" id="stageTsValue">4/4</span>
           </div>
           <div class="stage-info-cell">
-            <span class="stage-meta-pill">SUB DIV.</span>
+            <span class="stage-meta-pill" data-i18n="stage.subdiv">SUB DIV.</span>
             <span class="stage-sub-value" id="stageSubValue">Quarter</span>
           </div>
         </div>
@@ -255,7 +255,7 @@
       <div class="stage-beat-row">
         <div class="stage-beat-grid" id="stageBeatGrid" aria-label="Stage Beat Indicator"></div>
         <div class="stage-beat-readout" id="stageBeatReadout" aria-live="off">
-          <span class="stage-beat-readout-label">BEAT</span>
+          <span class="stage-beat-readout-label" data-i18n="stage.beat">BEAT</span>
           <span class="stage-beat-num" id="stageBeatNum">—</span>
         </div>
       </div>
@@ -282,25 +282,25 @@
           </button>
 
           <button class="stage-flash-btn is-active" id="stageStepMeterBtn" type="button" aria-pressed="true" aria-label="Toggle Step Breakdown Meter" title="Toggle Step Breakdown Meter">
-            <span>Steps</span>
+            <span data-i18n="stage.steps">Steps</span>
           </button>
         </div>
       </div>
 
       <div class="stage-controls-row">
         <div class="stage-ramp-group stage-cue-group" id="stageCueGroup" role="group" aria-label="Stage Voice Cues">
-          <span class="stage-ramp-label" aria-hidden="true">Cues</span>
-          <button class="stage-ramp-opt is-active" type="button" data-stage-cue-mode="off" aria-pressed="true">Off</button>
-          <button class="stage-ramp-opt" type="button" data-stage-cue-mode="on" aria-pressed="false">On</button>
+          <span class="stage-ramp-label" aria-hidden="true" data-i18n="stage.cues">Cues</span>
+          <button class="stage-ramp-opt is-active" type="button" data-stage-cue-mode="off" aria-pressed="true" data-i18n="stage.off">Off</button>
+          <button class="stage-ramp-opt" type="button" data-stage-cue-mode="on" aria-pressed="false" data-i18n="stage.on">On</button>
         </div>
 
         <div class="stage-ramp-group" id="stageRampGroup" role="group" aria-label="Tempo Ramp Bars (0, 1, 2, or 4)" title="Tempo transition bars when switching songs">
-          <span class="stage-ramp-label" aria-hidden="true">Ramp</span>
+          <span class="stage-ramp-label" aria-hidden="true" data-i18n="stage.ramp">Ramp</span>
           <button class="stage-ramp-opt is-active" type="button" data-ramp-bars="0" aria-pressed="true" aria-label="0 bar transition (Instant)">0</button>
           <button class="stage-ramp-opt" type="button" data-ramp-bars="1" aria-pressed="false" aria-label="1 bar tempo ramp">1</button>
           <button class="stage-ramp-opt" type="button" data-ramp-bars="2" aria-pressed="false" aria-label="2 bar tempo ramp">2</button>
           <button class="stage-ramp-opt" type="button" data-ramp-bars="4" aria-pressed="false" aria-label="4 bar tempo ramp">4</button>
-          <span class="stage-ramp-unit" aria-hidden="true">bar</span>
+          <span class="stage-ramp-unit" aria-hidden="true" data-i18n="stage.bar">bar</span>
         </div>
       </div>
     </div>
@@ -319,29 +319,29 @@
 
         <div class="stage-songs-cols" id="stageSongsCols">
           <div class="stage-song-col-wrap" id="stageSongColWrap1">
-            <div class="stage-scroll-hint is-up" aria-hidden="true">▲ MORE</div>
+            <div class="stage-scroll-hint is-up" aria-hidden="true" data-i18n="stage.moreUp">▲ MORE</div>
             <div class="stage-song-col" id="stageSongsCol1" aria-label="Song column 1"></div>
-            <div class="stage-scroll-hint is-down" aria-hidden="true">▼ SCROLL</div>
+            <div class="stage-scroll-hint is-down" aria-hidden="true" data-i18n="stage.scrollDown">▼ SCROLL</div>
           </div>
 
           <div class="stage-song-col-wrap" id="stageSongColWrap2">
-            <div class="stage-scroll-hint is-up" aria-hidden="true">▲ MORE</div>
+            <div class="stage-scroll-hint is-up" aria-hidden="true" data-i18n="stage.moreUp">▲ MORE</div>
             <div class="stage-song-col" id="stageSongsCol2" aria-label="Song column 2"></div>
-            <div class="stage-scroll-hint is-down" aria-hidden="true">▼ SCROLL</div>
+            <div class="stage-scroll-hint is-down" aria-hidden="true" data-i18n="stage.scrollDown">▼ SCROLL</div>
           </div>
         </div>
 
         <div class="stage-empty" id="stageEmptyState" hidden>
-          <p>No songs in this setlist yet.</p>
-          <button class="primary-pill-btn" id="stageEmptyAddBtn" type="button">Add Songs in Setlist</button>
+          <p data-i18n="stage.noSongs">No songs in this setlist yet.</p>
+          <button class="primary-pill-btn" id="stageEmptyAddBtn" type="button" data-i18n="stage.addSongsBtn">Add Songs in Setlist</button>
         </div>
       </div>
 
       <section class="stage-cue-deck" id="stageLiveCues" aria-label="Live Music Director Cues" hidden>
         <div class="stage-cue-col stage-cue-col--now" id="stageCueNowCol" role="group" aria-label="Instant section cues">
           <button class="stage-cue-col-toggle" id="stageCueNowToggleBtn" type="button" aria-expanded="true" aria-label="Collapse NOW cues">
-            <span class="stage-cue-col-head">NOW</span>
-            <span class="stage-cue-col-hint">Instant</span>
+            <span class="stage-cue-col-head" data-i18n="stage.now">NOW</span>
+            <span class="stage-cue-col-hint" data-i18n="stage.nowHint">Instant</span>
             <span class="stage-cue-chevron" aria-hidden="true">▾</span>
           </button>
           <div class="stage-cue-grid" id="stageCueNowGrid">
@@ -365,8 +365,8 @@
 
         <div class="stage-cue-col stage-cue-col--bar" id="stageCueBarCol" role="group" aria-label="Next bar counted section cues">
           <button class="stage-cue-col-toggle" id="stageCueBarToggleBtn" type="button" aria-expanded="true" aria-label="Collapse NEXT BAR cues">
-            <span class="stage-cue-col-head">NEXT BAR</span>
-            <span class="stage-cue-col-hint">Count 2-3-4</span>
+            <span class="stage-cue-col-head" data-i18n="stage.nextBar">NEXT BAR</span>
+            <span class="stage-cue-col-hint" id="stageCueBarHint">Count 2-3-4</span>
             <span class="stage-cue-chevron" aria-hidden="true">▾</span>
           </button>
           <div class="stage-cue-grid" id="stageCueBarGrid">
@@ -398,7 +398,7 @@
     <footer class="stage-footer">
       <button class="stage-nav-btn" id="stagePrevSongBtn" type="button" aria-label="Previous Song">
         <span class="stage-nav-arrow" aria-hidden="true">‹</span>
-        <span class="stage-nav-text">PREV</span>
+        <span class="stage-nav-text" data-i18n="main.prev">PREV</span>
       </button>
 
       <button class="stage-exit-btn" id="stageExitBtn" type="button" aria-label="Exit Stage Mode">
@@ -407,11 +407,11 @@
           <polyline points="16 17 21 12 16 7"></polyline>
           <line x1="21" y1="12" x2="9" y2="12"></line>
         </svg>
-        <span class="stage-exit-text">EXIT</span>
+        <span class="stage-exit-text" data-i18n="stage.exit">EXIT</span>
       </button>
 
       <button class="stage-nav-btn" id="stageNextSongBtn" type="button" aria-label="Next Song">
-        <span class="stage-nav-text">NEXT</span>
+        <span class="stage-nav-text" data-i18n="main.next">NEXT</span>
         <span class="stage-nav-arrow" aria-hidden="true">›</span>
       </button>
     </footer>
@@ -422,15 +422,25 @@
     <div class="sheet sheet--full" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="sheet-header">
-        <h2 class="sheet-title" id="settingsTitle">Tone &amp; Visuals</h2>
+        <h2 class="sheet-title" id="settingsTitle" data-i18n="settings.title">Tone &amp; Visuals</h2>
         <button class="close-btn" data-close-sheet="settingsBackdrop" type="button" aria-label="Close">✕</button>
       </div>
 
       <div class="sheet-body">
+        <!-- Language -->
+        <div class="sheet-group">
+          <label class="sheet-label" data-i18n="settings.language">LANGUAGE / 語言</label>
+          <div class="segment-group segment-group--lg" id="langGroup" role="group" aria-label="Language">
+            <button class="segment-btn is-active" type="button" data-lang="auto" data-i18n="lang.auto">Auto</button>
+            <button class="segment-btn" type="button" data-lang="en">English</button>
+            <button class="segment-btn" type="button" data-lang="zh-HK">繁體中文</button>
+          </div>
+        </div>
+
         <!-- Volume -->
         <div class="sheet-group">
           <div class="sheet-row">
-            <label class="sheet-label" for="volumeSlider">VOLUME</label>
+            <label class="sheet-label" for="volumeSlider" data-i18n="settings.volume">VOLUME</label>
             <span class="sheet-value" id="volumeValue">85%</span>
           </div>
           <input type="range" id="volumeSlider" class="bpm-slider" min="0" max="100" value="85" />
@@ -439,50 +449,50 @@
         <!-- Accent Power -->
         <div class="sheet-group">
           <div class="sheet-row">
-            <label class="sheet-label" for="accentPowerSlider">ACCENT POWER (STRESS)</label>
+            <label class="sheet-label" for="accentPowerSlider" data-i18n="settings.accentPower">ACCENT POWER (STRESS)</label>
             <span class="sheet-value" id="accentPowerValue">70%</span>
           </div>
           <input type="range" id="accentPowerSlider" class="bpm-slider" min="0" max="100" value="70" />
           <div class="slider-scale" aria-hidden="true">
-            <span>Flat</span>
-            <span>Balanced</span>
-            <span>Max Punch</span>
+            <span data-i18n="settings.flat">Flat</span>
+            <span data-i18n="settings.balanced">Balanced</span>
+            <span data-i18n="settings.maxPunch">Max Punch</span>
           </div>
         </div>
 
         <!-- Screen Flash -->
         <div class="sheet-group">
-          <label class="sheet-label">SCREEN FLASH</label>
+          <label class="sheet-label" data-i18n="settings.flash">SCREEN FLASH</label>
           <div class="segment-group" id="flashModeGroup">
-            <button class="segment-btn is-active" type="button" data-flash="off">Off</button>
-            <button class="segment-btn" type="button" data-flash="accent">Accent</button>
-            <button class="segment-btn" type="button" data-flash="all">All Beats</button>
+            <button class="segment-btn is-active" type="button" data-flash="off" data-i18n="settings.flashOff">Off</button>
+            <button class="segment-btn" type="button" data-flash="accent" data-i18n="settings.flashAccent">Accent</button>
+            <button class="segment-btn" type="button" data-flash="all" data-i18n="settings.flashAll">All Beats</button>
           </div>
         </div>
 
         <!-- Color Theme -->
         <div class="sheet-group">
-          <label class="sheet-label">COLOR THEME</label>
+          <label class="sheet-label" data-i18n="settings.theme">COLOR THEME</label>
           <div class="theme-row" id="themeGroup">
             <button class="theme-swatch is-active" type="button" data-theme="amber">
               <span class="swatch-dot" style="background: #f59e0b"></span>
-              <span>Amber</span>
+              <span data-i18n="settings.themeAmber">Amber</span>
             </button>
             <button class="theme-swatch" type="button" data-theme="cyan">
               <span class="swatch-dot" style="background: #06b6d4"></span>
-              <span>Cyan</span>
+              <span data-i18n="settings.themeCyan">Cyan</span>
             </button>
             <button class="theme-swatch" type="button" data-theme="crimson">
               <span class="swatch-dot" style="background: #ef4444"></span>
-              <span>Crimson</span>
+              <span data-i18n="settings.themeCrimson">Crimson</span>
             </button>
             <button class="theme-swatch" type="button" data-theme="mint">
               <span class="swatch-dot" style="background: #10b981"></span>
-              <span>Mint</span>
+              <span data-i18n="settings.themeMint">Mint</span>
             </button>
             <button class="theme-swatch" type="button" data-theme="light">
               <span class="swatch-dot swatch-dot--light" style="background: #f8fafc"></span>
-              <span>Light</span>
+              <span data-i18n="settings.themeLight">Light</span>
             </button>
             <button class="theme-swatch" type="button" data-theme="catppuccin-latte">
               <span class="swatch-dot swatch-dot--light" style="background: linear-gradient(135deg, #eff1f5 45%, #8839ef 55%)"></span>
@@ -503,7 +513,7 @@
             <div class="theme-custom-row">
               <button class="theme-swatch theme-swatch--custom" id="customThemeBtn" type="button" data-theme="custom">
                 <span class="swatch-dot" id="customSwatchDot" style="background: #a855f7"></span>
-                <span>Auto Custom</span>
+                <span data-i18n="settings.themeCustom">Auto Custom</span>
               </button>
               <span class="custom-color-hex" id="customAccentHex">#A855F7</span>
               <button class="custom-mode-btn" id="customThemeModeBtn" type="button" aria-label="Toggle auto theme dark or light base">
@@ -521,31 +531,24 @@
           </div>
         </div>
 
-        <!-- Stage Transition Verbal Cues -->
+        <!-- Stage Voice Choice -->
         <div class="sheet-group">
           <div class="sheet-row">
-            <label class="sheet-label">STAGE VOICE CUES</label>
-            <button class="tiny-reset-btn" id="previewCueBtn" type="button">Preview</button>
+            <label class="sheet-label" data-i18n="settings.voice">STAGE VOICE</label>
+            <button class="tiny-reset-btn" id="previewCueBtn" type="button" data-i18n="settings.preview">Preview</button>
           </div>
-          <div class="segmented" id="cueModeGroup" role="group" aria-label="Stage Voice Cues">
-            <button class="segment-btn is-active" type="button" data-cue-mode="off">Off</button>
-            <button class="segment-btn" type="button" data-cue-mode="on">On</button>
+          <div class="segment-group segment-group--2 segment-group--lg" id="cueVoiceGroup" role="group" aria-label="Cue Voice Gender">
+            <button class="segment-btn is-active" type="button" data-cue-voice="female" data-i18n="settings.voiceFemale">Female</button>
+            <button class="segment-btn" type="button" data-cue-voice="male" data-i18n="settings.voiceMale">Male</button>
           </div>
-          <div class="sheet-subrow">
-            <span class="sheet-sublabel">VOICE</span>
-            <div class="segmented segmented--compact" id="cueVoiceGroup" role="group" aria-label="Cue Voice Gender">
-              <button class="segment-btn is-active" type="button" data-cue-voice="female">Female</button>
-              <button class="segment-btn" type="button" data-cue-voice="male">Male</button>
-            </div>
-          </div>
-          <div class="sheet-desc">Count-in on new start, multi-bar ramp cues (Ready 2-3-4, Bars 3-4, 1-2-3-4), &amp; live MD cues.</div>
+          <div class="sheet-desc" data-i18n="settings.voiceDesc">Select voice for Stage Mode cues (toggle On/Off directly inside Stage Mode).</div>
         </div>
 
         <!-- Step Meter Visibility -->
         <div class="sheet-group sheet-toggle-row">
           <div>
-            <div class="sheet-label">SHOW STEP METER</div>
-            <div class="sheet-desc">Subdivision breakdown bar in main &amp; stage views</div>
+            <div class="sheet-label" data-i18n="settings.showStepMeter">SHOW STEP METER</div>
+            <div class="sheet-desc" data-i18n="settings.showStepMeterDesc">Subdivision breakdown bar in main &amp; stage views</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="stepMeterToggle" checked />
@@ -556,8 +559,8 @@
         <!-- Wake Lock -->
         <div class="sheet-group sheet-toggle-row">
           <div>
-            <div class="sheet-label">KEEP SCREEN AWAKE</div>
-            <div class="sheet-desc">Prevent auto-lock while playing</div>
+            <div class="sheet-label" data-i18n="settings.keepAwake">KEEP SCREEN AWAKE</div>
+            <div class="sheet-desc" data-i18n="settings.keepAwakeDesc">Prevent auto-lock while playing</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="wakeLockToggle" checked />
@@ -567,7 +570,7 @@
 
         <div class="sheet-credit">
           <img class="credit-logo" src="./icons/icon.svg" alt="" width="18" height="18" />
-          <span>Synctronome <span id="creditVersionText">v4.0.0</span> · by innofadee</span>
+          <span>Synctronome <span id="creditVersionText">v4.1.0</span> · by innofadee</span>
         </div>
       </div>
     </div>
@@ -578,18 +581,18 @@
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="rhythmTitle">
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="sheet-header">
-        <h2 class="sheet-title" id="rhythmTitle">Rhythm & Meter</h2>
+        <h2 class="sheet-title" id="rhythmTitle" data-i18n="rhythm.title">Rhythm & Meter</h2>
         <button class="close-btn" data-close-sheet="rhythmBackdrop" type="button" aria-label="Close">✕</button>
       </div>
 
       <div class="sheet-body">
         <div class="sheet-group">
-          <label class="sheet-label">RHYTHM PATTERNS (12)</label>
+          <label class="sheet-label" data-i18n="rhythm.patterns">RHYTHM PATTERNS (12)</label>
           <div class="pattern-grid" id="patternGrid"></div>
         </div>
 
         <div class="sheet-group">
-          <label class="sheet-label">QUICK METER PRESETS</label>
+          <label class="sheet-label" data-i18n="rhythm.presets">QUICK METER PRESETS</label>
           <div class="preset-row" id="presetRow">
             <button class="preset-btn" type="button" data-beats="2" data-pattern="quarter" data-accents="3,1">2/4</button>
             <button class="preset-btn" type="button" data-beats="3" data-pattern="quarter" data-accents="3,1,1">3/4</button>
@@ -610,7 +613,7 @@
     <div class="sheet sheet--tall" role="dialog" aria-modal="true" aria-labelledby="setlistTitle">
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="sheet-header">
-        <h2 class="sheet-title" id="setlistTitle">Setlists</h2>
+        <h2 class="sheet-title" id="setlistTitle" data-i18n="setlist.title">Setlists</h2>
         <button class="close-btn" data-close-sheet="setlistBackdrop" type="button" aria-label="Close">✕</button>
       </div>
 
@@ -618,9 +621,9 @@
         <!-- Setlist Picker Row -->
         <div class="setlist-toolbar">
           <select class="select-input" id="setlistSelect" aria-label="Select Setlist"></select>
-          <button class="small-action-btn" id="newSetlistBtn" type="button">+ New</button>
-          <button class="small-action-btn" id="renameSetlistBtn" type="button">Rename</button>
-          <button class="small-action-btn small-action-btn--danger" id="deleteSetlistBtn" type="button">Del</button>
+          <button class="small-action-btn" id="newSetlistBtn" type="button" data-i18n="setlist.new">+ New</button>
+          <button class="small-action-btn" id="renameSetlistBtn" type="button" data-i18n="setlist.rename">Rename</button>
+          <button class="small-action-btn small-action-btn--danger" id="deleteSetlistBtn" type="button" data-i18n="setlist.del">Del</button>
         </div>
 
         <!-- Save Current Tempo as Song -->
@@ -630,16 +633,17 @@
             class="text-input"
             id="newSongTitleInput"
             placeholder="New song title (saves current BPM & rhythm)"
+            data-i18n-placeholder="setlist.newSongPlaceholder"
             maxlength="60"
             autocomplete="off"
           />
-          <button class="primary-pill-btn" type="submit">Add</button>
+          <button class="primary-pill-btn" type="submit" data-i18n="setlist.add">Add</button>
         </form>
 
         <!-- Update Currently Loaded Song -->
         <div class="update-song-banner" id="updateSongBanner" hidden>
           <div class="update-song-info">
-            <span class="update-song-label">LOADED SONG</span>
+            <span class="update-song-label" data-i18n="setlist.loadedSong">LOADED SONG</span>
             <span class="update-song-name" id="updateSongName">Song Title</span>
           </div>
           <button class="primary-pill-btn update-song-btn" id="updateActiveSongBtn" type="button">
@@ -652,10 +656,10 @@
 
         <!-- Share & Backup Actions -->
         <div class="setlist-footer">
-          <button class="primary-pill-btn primary-pill-btn--full" id="shareSetlistBtn" type="button">Share Setlist Link</button>
+          <button class="primary-pill-btn primary-pill-btn--full" id="shareSetlistBtn" type="button" data-i18n="setlist.shareLink">Share Setlist Link</button>
           <div class="setlist-io-row">
-            <button class="secondary-pill-btn" id="exportSetlistBtn" type="button">Export JSON</button>
-            <button class="secondary-pill-btn" id="importSetlistBtn" type="button">Import JSON</button>
+            <button class="secondary-pill-btn" id="exportSetlistBtn" type="button" data-i18n="setlist.exportJson">Export JSON</button>
+            <button class="secondary-pill-btn" id="importSetlistBtn" type="button" data-i18n="setlist.importJson">Import JSON</button>
             <input type="file" id="importFileInput" accept="application/json,.json" hidden />
           </div>
         </div>
@@ -668,7 +672,7 @@
     <div class="sheet sheet--full" role="dialog" aria-modal="true" aria-labelledby="syncTitle">
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="sheet-header">
-        <h2 class="sheet-title" id="syncTitle">BandRoom</h2>
+        <h2 class="sheet-title" id="syncTitle" data-i18n="band.title">BandRoom</h2>
         <button class="close-btn" data-close-sheet="syncBackdrop" type="button" aria-label="Close">✕</button>
       </div>
 
@@ -677,29 +681,29 @@
         <section class="sync-rundown-section" id="syncStepRoom">
           <div class="sync-section-head">
             <span class="sync-step-num">1</span>
-            <span class="sync-section-title">Room &amp; Band</span>
+            <span class="sync-section-title" data-i18n="band.step1">Room &amp; Band</span>
           </div>
 
           <div class="sheet-group">
-            <label class="sheet-label" for="syncNameInput">YOUR NAME / INSTRUMENT</label>
-            <input type="text" class="text-input" id="syncNameInput" maxlength="20" placeholder="e.g. Drums, Guitar" autocomplete="off" />
+            <label class="sheet-label" for="syncNameInput" data-i18n="band.yourName">YOUR NAME / INSTRUMENT</label>
+            <input type="text" class="text-input" id="syncNameInput" maxlength="20" placeholder="e.g. Drums, Guitar" data-i18n-placeholder="band.namePlaceholder" autocomplete="off" />
           </div>
 
           <!-- Disconnected Controls -->
           <div class="sync-panel" id="syncDisconnectedPanel">
             <div class="rejoin-banner" id="rejoinRoomBanner" hidden>
               <div class="rejoin-banner-copy">
-                <span class="rejoin-label">RECENT ROOM</span>
+                <span class="rejoin-label" data-i18n="band.recentRoom">RECENT ROOM</span>
                 <span class="rejoin-code" id="rejoinRoomCode">ABCD</span>
               </div>
-              <button class="primary-pill-btn rejoin-btn" id="rejoinRoomBtn" type="button">Rejoin</button>
+              <button class="primary-pill-btn rejoin-btn" id="rejoinRoomBtn" type="button" data-i18n="band.rejoin">Rejoin</button>
             </div>
 
-            <button class="primary-pill-btn primary-pill-btn--full" id="createRoomBtn" type="button">
+            <button class="primary-pill-btn primary-pill-btn--full" id="createRoomBtn" type="button" data-i18n="band.createRoom">
               Create Room (Band Leader)
             </button>
 
-            <div class="divider-label"><span>OR JOIN EXISTING ROOM</span></div>
+            <div class="divider-label"><span data-i18n="band.orJoin">OR JOIN EXISTING ROOM</span></div>
 
             <button class="secondary-pill-btn secondary-pill-btn--full scan-qr-btn" id="scanQrJoinBtn" type="button">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -712,7 +716,7 @@
                 <rect x="7" y="13" width="4" height="4" rx="0.5"></rect>
                 <path d="M13 13h4v4h-2"></path>
               </svg>
-              <span>Scan Leader QR Code</span>
+              <span data-i18n="band.scanQr">Scan Leader QR Code</span>
             </button>
 
             <form class="join-room-form" id="joinRoomForm">
@@ -721,14 +725,15 @@
                 class="text-input text-input--code"
                 id="joinRoomInput"
                 placeholder="CODE"
+                data-i18n-placeholder="band.codePlaceholder"
                 maxlength="8"
                 autocomplete="off"
                 autocapitalize="characters"
               />
-              <button class="secondary-pill-btn" id="joinRoomBtn" type="submit">Join &amp; Arm</button>
+              <button class="secondary-pill-btn" id="joinRoomBtn" type="submit" data-i18n="band.joinArm">Join &amp; Arm</button>
             </form>
 
-            <p class="sync-note">
+            <p class="sync-note" data-i18n="band.joinNote">
               Bandmates can scan the Leader's QR code with their phone camera, or enter the room code manually as backup.
             </p>
           </div>
@@ -740,33 +745,33 @@
           <div class="sync-panel" id="syncConnectedPanel" hidden>
             <div class="room-card">
               <div>
-                <div class="room-card-label">ROOM CODE</div>
+                <div class="room-card-label" data-i18n="band.roomCode">ROOM CODE</div>
                 <div class="room-code-display" id="roomCodeDisplay">ABCD</div>
               </div>
               <div class="room-card-actions">
-                <button class="small-action-btn" id="toggleQrBtn" type="button" aria-expanded="false">QR Code</button>
-                <button class="small-action-btn" id="copyRoomLinkBtn" type="button">Invite</button>
-                <button class="small-action-btn small-action-btn--danger" id="leaveRoomBtn" type="button">Leave</button>
+                <button class="small-action-btn" id="toggleQrBtn" type="button" aria-expanded="false" data-i18n="band.qrBtn">QR Code</button>
+                <button class="small-action-btn" id="copyRoomLinkBtn" type="button" data-i18n="band.invite">Invite</button>
+                <button class="small-action-btn small-action-btn--danger" id="leaveRoomBtn" type="button" data-i18n="band.leave">Leave</button>
               </div>
             </div>
 
             <!-- Room QR Code (auto-expanded on room creation) -->
             <div class="room-qr-card" id="roomQrCard" hidden>
               <div class="room-qr-svg" id="roomQrSvg"></div>
-              <p class="sync-note room-qr-hint">Bandmates: scan QR to join room <strong id="roomQrCodeText">ABCD</strong> &amp; receive your active setlist.</p>
+              <p class="sync-note room-qr-hint"><span data-i18n="band.qrHintBefore">Bandmates: scan QR to join room</span> <strong id="roomQrCodeText">ABCD</strong> <span data-i18n="band.qrHintAfter">&amp; receive your active setlist.</span></p>
             </div>
 
             <div class="role-banner" id="roleBanner">
               <span id="roleBannerText">You are the Band Leader</span>
               <div class="role-banner-actions">
-                <button class="small-action-btn" id="resyncNowBtn" type="button" hidden>Re-Sync</button>
+                <button class="small-action-btn" id="resyncNowBtn" type="button" data-i18n="band.resync" hidden>Re-Sync</button>
                 <button class="small-action-btn" id="claimLeaderBtn" type="button" hidden>Take Leader</button>
               </div>
             </div>
 
             <div class="sheet-group">
               <div class="sheet-row">
-                <label class="sheet-label">BANDMATES</label>
+                <label class="sheet-label" data-i18n="band.bandmates">BANDMATES</label>
                 <span class="sheet-value" id="syncRttLabel">Synced</span>
               </div>
               <div class="peer-list" id="peerList"></div>
@@ -778,15 +783,15 @@
         <section class="sync-rundown-section" id="syncStepCalibrate">
           <div class="sync-section-head">
             <span class="sync-step-num">2</span>
-            <span class="sync-section-title">TweetSync &amp; Latency</span>
+            <span class="sync-section-title" data-i18n="band.step2">TweetSync &amp; Latency</span>
             <button class="tweet-help-btn" id="tweetSyncHelpBtn" type="button" aria-label="How TweetSync works" title="How TweetSync works">?</button>
           </div>
 
           <!-- Primary: Leader-Mic TweetSync (BT Earbuds or Room Speakers) -->
           <div class="auto-cal-card" id="btAutoCalCard" hidden>
             <div class="bt-cal-mode-row" id="btCalModeRow" role="group" aria-label="TweetSync Target Output" hidden>
-              <button class="bt-cal-mode-btn is-active" type="button" data-tweet-mode="bt" aria-pressed="true">BT Earbuds</button>
-              <button class="bt-cal-mode-btn" type="button" data-tweet-mode="speaker" aria-pressed="false">Room Speakers</button>
+              <button class="bt-cal-mode-btn is-active" type="button" data-tweet-mode="bt" aria-pressed="true" data-i18n="band.btEarbuds">BT Earbuds</button>
+              <button class="bt-cal-mode-btn" type="button" data-tweet-mode="speaker" aria-pressed="false" data-i18n="band.roomSpeakers">Room Speakers</button>
             </div>
             <div class="bt-cal-guide" id="btCalGuide" aria-label="Bluetooth earphone calibration visual guide">
               <svg class="bt-cal-svg" viewBox="0 0 280 98" role="img" aria-label="Hold wireless earphones 1 to 3 centimeters from Leader phone bottom microphone">
@@ -794,12 +799,12 @@
                 <rect x="16" y="10" width="48" height="78" rx="9" class="bt-svg-phone" />
                 <rect x="21" y="16" width="38" height="58" rx="4" class="bt-svg-screen" />
                 <rect x="33" y="12.5" width="14" height="2" rx="1" class="bt-svg-grille" />
-                <text x="40" y="34" text-anchor="middle" class="bt-svg-title">LEADER</text>
-                <text x="40" y="47" text-anchor="middle" class="bt-svg-sub">BT OFF</text>
+                <text x="40" y="34" text-anchor="middle" class="bt-svg-title" data-i18n="band.svgLeader">LEADER</text>
+                <text x="40" y="47" text-anchor="middle" class="bt-svg-sub" data-i18n="band.svgBtOff">BT OFF</text>
                 <text x="40" y="58" text-anchor="middle" class="bt-svg-sub">0 ms</text>
                 <circle cx="40" cy="80.5" r="4" class="bt-svg-mic" />
                 <circle cx="40" cy="80.5" r="8.5" class="bt-svg-mic-ring" />
-                <text x="40" y="95" text-anchor="middle" class="bt-svg-caption">MIC + SPK</text>
+                <text x="40" y="95" text-anchor="middle" class="bt-svg-caption" data-i18n="band.svgMicSpk">MIC + SPK</text>
 
                 <!-- Distance Indicator -->
                 <line x1="68" y1="22" x2="144" y2="22" class="bt-svg-dist-line" />
@@ -833,24 +838,24 @@
                   <circle cx="197" cy="56" r="1.4" class="bt-svg-sensor" />
                 </g>
 
-                <text x="241" y="49" text-anchor="middle" class="bt-svg-title">EARPHONES</text>
-                <text x="241" y="61" text-anchor="middle" class="bt-svg-sub">Out of ear</text>
-                <text x="241" y="72" text-anchor="middle" class="bt-svg-sub">Face mic</text>
+                <text x="241" y="49" text-anchor="middle" class="bt-svg-title" data-i18n="band.svgEarphones">EARPHONES</text>
+                <text x="241" y="61" text-anchor="middle" class="bt-svg-sub" data-i18n="band.svgOutEar">Out of ear</text>
+                <text x="241" y="72" text-anchor="middle" class="bt-svg-sub" data-i18n="band.svgFaceMic">Face mic</text>
               </svg>
               <div class="bt-cal-steps">
-                <span class="bt-cal-step-pill"><b>1</b> Leader BT OFF</span>
-                <span class="bt-cal-step-pill"><b>2</b> Members Arm</span>
-                <span class="bt-cal-step-pill"><b>3</b> Hold 1–3 cm</span>
+                <span class="bt-cal-step-pill"><b>1</b> <span data-i18n="band.step1Pill">Leader BT OFF</span></span>
+                <span class="bt-cal-step-pill"><b>2</b> <span data-i18n="band.step2Pill">Members Arm</span></span>
+                <span class="bt-cal-step-pill"><b>3</b> <span data-i18n="band.step3Pill">Hold 1–3 cm</span></span>
               </div>
             </div>
             <div class="bt-cal-peer-row" id="btCalPeerRow" hidden>
-              <label class="sheet-label" for="btCalPeerSelect">BANDMATE</label>
+              <label class="sheet-label" for="btCalPeerSelect" data-i18n="band.bandmate">BANDMATE</label>
               <select class="bt-cal-select" id="btCalPeerSelect"></select>
             </div>
             <button class="primary-pill-btn primary-pill-btn--full" id="btAutoCalBtn" type="button">
               TweetSync · BT Earbuds (Leader Mic)
             </button>
-            <button class="secondary-pill-btn secondary-pill-btn--full" id="btArmTestBtn" type="button" hidden>
+            <button class="secondary-pill-btn secondary-pill-btn--full" id="btArmTestBtn" type="button" data-i18n="band.testArmBt" hidden>
               Test &amp; Arm BT Sound
             </button>
             <p class="sync-note" id="btAutoCalStatus">
@@ -861,36 +866,36 @@
           <!-- Listener Profile & Fine Offset Controls (Always accessible) -->
           <div class="sheet-group" id="syncOffsetGroup">
             <div class="sheet-row">
-              <label class="sheet-label" for="syncOffsetSlider">LISTENER PROFILE &amp; FINE OFFSET</label>
+              <label class="sheet-label" for="syncOffsetSlider" data-i18n="band.profileOffset">LISTENER PROFILE &amp; FINE OFFSET</label>
               <div class="offset-readout">
                 <span class="sheet-value" id="syncOffsetValue">0 ms</span>
-                <button class="tiny-reset-btn" id="resetOffsetBtn" type="button">Reset</button>
+                <button class="tiny-reset-btn" id="resetOffsetBtn" type="button" data-i18n="band.reset">Reset</button>
               </div>
             </div>
 
             <div class="profile-chip-list" id="offsetProfileGroup" role="group" aria-label="Listener Output Profiles"></div>
 
             <div class="profile-actions-row">
-              <button class="small-action-btn" id="addOffsetProfileBtn" type="button">+ New Profile</button>
-              <button class="small-action-btn" id="renameOffsetProfileBtn" type="button" hidden>Rename</button>
-              <button class="small-action-btn small-action-btn--danger" id="deleteOffsetProfileBtn" type="button" hidden>Delete</button>
-              <button class="small-action-btn" id="linkOutputDeviceBtn" type="button" hidden>Link Output</button>
+              <button class="small-action-btn" id="addOffsetProfileBtn" type="button" data-i18n="band.newProfile">+ New Profile</button>
+              <button class="small-action-btn" id="renameOffsetProfileBtn" type="button" data-i18n="setlist.rename" hidden>Rename</button>
+              <button class="small-action-btn small-action-btn--danger" id="deleteOffsetProfileBtn" type="button" data-i18n="band.delete" hidden>Delete</button>
+              <button class="small-action-btn" id="linkOutputDeviceBtn" type="button" data-i18n="band.linkOutput" hidden>Link Output</button>
             </div>
             <p class="sync-note" id="outputDeviceDetectNote"></p>
 
             <div class="leader-bt-reminder" id="leaderBtReminder" hidden>
               <p class="sync-note leader-bt-reminder-text" id="leaderBtReminderText"></p>
               <div class="leader-bt-reminder-actions">
-                <button class="small-action-btn" id="leaderBtActionBtn" type="button">8-Tap Calibrate</button>
-                <button class="tiny-reset-btn" id="leaderBtDismissBtn" type="button">Dismiss</button>
+                <button class="small-action-btn" id="leaderBtActionBtn" type="button" data-i18n="band.cal8Tap">8-Tap Calibrate</button>
+                <button class="tiny-reset-btn" id="leaderBtDismissBtn" type="button" data-i18n="band.dismiss">Dismiss</button>
               </div>
             </div>
 
             <input type="range" id="syncOffsetSlider" class="bpm-slider" min="-450" max="450" step="1" value="0" />
             <div class="slider-scale" aria-hidden="true">
-              <span>-450ms (Earlier)</span>
+              <span data-i18n="band.earlier">-450ms (Earlier)</span>
               <span>0ms</span>
-              <span>+450ms (Later)</span>
+              <span data-i18n="band.later">+450ms (Later)</span>
             </div>
 
             <div class="offset-nudge-row" id="offsetNudgeRow" role="group" aria-label="Fine Offset Nudge">
@@ -908,15 +913,15 @@
         <section class="sync-rundown-section" id="syncStepSetlist" hidden>
           <div class="sync-section-head">
             <span class="sync-step-num">3</span>
-            <span class="sync-section-title">Setlist &amp; Stage</span>
+            <span class="sync-section-title" data-i18n="band.step3">Setlist &amp; Stage</span>
           </div>
           <div class="sync-stage-actions">
-            <button class="primary-pill-btn primary-pill-btn--full" id="pushSetlistRoomBtn" type="button">
+            <button class="primary-pill-btn primary-pill-btn--full" id="pushSetlistRoomBtn" type="button" data-i18n="band.sendSetlist">
               Send Setlist to Band
             </button>
             <div class="sync-stage-subactions">
-              <button class="secondary-pill-btn" id="syncOpenSetlistBtn" type="button">Edit Setlist</button>
-              <button class="secondary-pill-btn" id="syncGoStageBtn" type="button">Stage Mode</button>
+              <button class="secondary-pill-btn" id="syncOpenSetlistBtn" type="button" data-i18n="band.editSetlist">Edit Setlist</button>
+              <button class="secondary-pill-btn" id="syncGoStageBtn" type="button" data-i18n="band.stageMode">Stage Mode</button>
             </div>
           </div>
         </section>
@@ -929,6 +934,7 @@
             type="button"
             aria-expanded="false"
             aria-controls="secondaryCalBody"
+            data-i18n="band.advancedToggle"
           >
             Advanced &amp; Manual Calibration
           </button>
@@ -936,20 +942,20 @@
             <!-- Tap-to-Beat Manual Calibration (for solo BT use) -->
             <div class="auto-cal-card" id="tapCalCard">
               <div class="tap-cal-head">
-                <span class="sheet-label">TAP-TO-BEAT (MANUAL / SOLO)</span>
+                <span class="sheet-label" data-i18n="band.tapBeatTitle">TAP-TO-BEAT (MANUAL / SOLO)</span>
                 <div class="tap-cal-head-right">
                   <span class="tap-cal-test-dot" id="tapCalTestDot" aria-hidden="true"></span>
                   <span class="tap-cal-live-est" id="tapCalLiveEst" hidden>—</span>
                 </div>
               </div>
-              <p class="sync-note" id="tapCalResult">
+              <p class="sync-note" id="tapCalResult" data-i18n="band.tapBeatDesc">
                 Listen to the clicks (ignore screen flashes) and tap 8 times (2 bars) in time with the sound you hear.
               </p>
               <div class="tap-cal-actions" id="tapCalActions">
-                <button class="secondary-pill-btn" id="tapCalBtn" type="button">
+                <button class="secondary-pill-btn" id="tapCalBtn" type="button" data-i18n="band.startTapCal">
                   Start Tap Calibration
                 </button>
-                <button class="secondary-pill-btn" id="tapCalTestBtn" type="button">
+                <button class="secondary-pill-btn" id="tapCalTestBtn" type="button" data-i18n="band.test4Beats">
                   Test 4 Beats
                 </button>
               </div>
@@ -960,10 +966,10 @@
                 <div class="tap-cal-progress-row">
                   <div class="tap-cal-dots" id="tapCalDots" aria-hidden="true"></div>
                 </div>
-                <button class="tap-cal-pad is-countin" id="tapCalPad" type="button">
+                <button class="tap-cal-pad is-countin" id="tapCalPad" type="button" data-i18n="band.listen">
                   LISTEN...
                 </button>
-                <button class="secondary-pill-btn secondary-pill-btn--full" id="tapCalCancelBtn" type="button">
+                <button class="secondary-pill-btn secondary-pill-btn--full" id="tapCalCancelBtn" type="button" data-i18n="band.cancel">
                   Cancel
                 </button>
               </div>
@@ -971,18 +977,18 @@
 
             <!-- Ear-Match Loop -->
             <div class="auto-cal-card" id="earMatchCard" hidden>
-              <button class="secondary-pill-btn secondary-pill-btn--full" id="earMatchBtn" type="button">
+              <button class="secondary-pill-btn secondary-pill-btn--full" id="earMatchBtn" type="button" data-i18n="band.earMatchBtn">
                 Start Ear-Match Loop (16 Beats)
               </button>
-              <p class="sync-note" id="earMatchStatus">
+              <p class="sync-note" id="earMatchStatus" data-i18n="band.earMatchDesc">
                 Plays 16 unison clicks so Bluetooth bandmates can nudge -20/-5/+5/+20 by ear.
               </p>
             </div>
 
             <!-- TweetSync: Phone Speakers + Mic Calibration -->
             <div class="auto-cal-card" id="autoCalCard">
-              <span class="sheet-label">TWEETSYNC · SPEAKERS + MIC</span>
-              <button class="secondary-pill-btn secondary-pill-btn--full" id="autoCalibrateBtn" type="button">
+              <span class="sheet-label" data-i18n="band.tweetSpkTitle">TWEETSYNC · SPEAKERS + MIC</span>
+              <button class="secondary-pill-btn secondary-pill-btn--full" id="autoCalibrateBtn" type="button" data-i18n="band.tweetSpkBtn">
                 TweetSync · Room Speakers + Mic
               </button>
               <p class="sync-note" id="autoCalibrateStatus">
@@ -993,8 +999,8 @@
             <!-- Auto Hardware Audio Output Latency Compensation -->
             <div class="sheet-group sheet-toggle-row hw-latency-row">
               <div>
-                <div class="sheet-label">AUTO HARDWARE LATENCY</div>
-                <div class="sheet-desc" id="hwLatencyDesc">Compensates phone audio buffer automatically</div>
+                <div class="sheet-label" data-i18n="band.autoHw">AUTO HARDWARE LATENCY</div>
+                <div class="sheet-desc" id="hwLatencyDesc" data-i18n="band.autoHwDesc">Compensates phone audio buffer automatically</div>
               </div>
               <label class="switch">
                 <input type="checkbox" id="autoHwLatencyToggle" checked />
@@ -1005,24 +1011,24 @@
             <!-- Live Sync Quality Diagnostics -->
             <div class="sync-quality-card" id="syncQualityCard" hidden>
               <div class="sync-quality-top">
-                <span class="sheet-label">SYNC HEALTH</span>
+                <span class="sheet-label" data-i18n="band.syncHealth">SYNC HEALTH</span>
                 <span class="sync-quality-badge" id="syncQualityBadge">READY</span>
               </div>
               <div class="sync-quality-metrics">
                 <div class="sync-metric">
-                  <span class="sync-metric-k">LINK</span>
+                  <span class="sync-metric-k" data-i18n="band.link">LINK</span>
                   <span class="sync-metric-v" id="syncMetricLink">Cloud</span>
                 </div>
                 <div class="sync-metric">
-                  <span class="sync-metric-k">DELAY</span>
+                  <span class="sync-metric-k" data-i18n="band.delay">DELAY</span>
                   <span class="sync-metric-v" id="syncMetricRtt">—</span>
                 </div>
                 <div class="sync-metric">
-                  <span class="sync-metric-k">JITTER</span>
+                  <span class="sync-metric-k" data-i18n="band.jitter">JITTER</span>
                   <span class="sync-metric-v" id="syncMetricJitter">—</span>
                 </div>
                 <div class="sync-metric">
-                  <span class="sync-metric-k">HW COMP</span>
+                  <span class="sync-metric-k" data-i18n="band.hwComp">HW COMP</span>
                   <span class="sync-metric-v" id="syncMetricHw">0ms</span>
                 </div>
               </div>
@@ -1037,15 +1043,15 @@
   <div class="sheet-backdrop" id="qrScannerBackdrop" hidden>
     <div class="modal-card modal-card--scanner" role="dialog" aria-modal="true" aria-labelledby="qrScannerTitle">
       <div class="sound-modal-head">
-        <h3 class="sheet-title" id="qrScannerTitle">Scan Room QR</h3>
+        <h3 class="sheet-title" id="qrScannerTitle" data-i18n="qr.title">Scan Room QR</h3>
         <button class="close-btn" id="closeQrScannerBtn" type="button" aria-label="Close">✕</button>
       </div>
       <div class="qr-scanner-viewport">
         <video class="qr-scanner-video" id="qrScannerVideo" playsinline muted autoplay></video>
         <div class="qr-scanner-reticle" aria-hidden="true"></div>
       </div>
-      <p class="sync-note qr-scanner-status" id="qrScannerStatus">Point camera at Band Leader's QR code...</p>
-      <button class="secondary-pill-btn secondary-pill-btn--full" id="cancelQrScannerBtn" type="button">
+      <p class="sync-note qr-scanner-status" id="qrScannerStatus" data-i18n="qr.status">Point camera at Band Leader's QR code...</p>
+      <button class="secondary-pill-btn secondary-pill-btn--full" id="cancelQrScannerBtn" type="button" data-i18n="band.cancel">
         Cancel
       </button>
     </div>
@@ -1055,7 +1061,7 @@
   <div class="sheet-backdrop" id="soundModalBackdrop" hidden>
     <div class="modal-card modal-card--sound" role="dialog" aria-modal="true" aria-labelledby="soundModalTitle">
       <div class="sound-modal-head">
-        <h3 class="sheet-title" id="soundModalTitle">Sound Voice</h3>
+        <h3 class="sheet-title" id="soundModalTitle" data-i18n="sound.title">Sound Voice</h3>
         <button class="close-btn" id="closeSoundModalBtn" type="button" aria-label="Close">✕</button>
       </div>
       <div class="sound-grid" id="soundGrid"></div>
@@ -1065,11 +1071,11 @@
   <!-- Shared Setlist Import Confirmation Modal -->
   <div class="sheet-backdrop" id="importModalBackdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
-      <h3 class="sheet-title" id="importModalTitle">Import Shared Setlist?</h3>
+      <h3 class="sheet-title" id="importModalTitle" data-i18n="import.title">Import Shared Setlist?</h3>
       <p class="modal-desc" id="importModalDesc">Received "Friday Gig" (6 songs).</p>
       <div class="modal-actions">
-        <button class="secondary-pill-btn" id="cancelImportBtn" type="button">Cancel</button>
-        <button class="primary-pill-btn" id="confirmImportBtn" type="button">Import & Open</button>
+        <button class="secondary-pill-btn" id="cancelImportBtn" type="button" data-i18n="band.cancel">Cancel</button>
+        <button class="primary-pill-btn" id="confirmImportBtn" type="button" data-i18n="import.confirm">Import & Open</button>
       </div>
     </div>
   </div>
@@ -1077,13 +1083,13 @@
   <!-- Unsaved Song Changes Confirmation Modal -->
   <div class="sheet-backdrop" id="unsavedModalBackdrop" hidden>
     <div class="modal-card modal-card--unsaved" role="dialog" aria-modal="true" aria-labelledby="unsavedModalTitle">
-      <h3 class="sheet-title" id="unsavedModalTitle">Unsaved Song Changes</h3>
-      <p class="modal-desc" id="unsavedModalDesc">Save changes before leaving this song?</p>
+      <h3 class="sheet-title" id="unsavedModalTitle" data-i18n="unsaved.title">Unsaved Song Changes</h3>
+      <p class="modal-desc" id="unsavedModalDesc" data-i18n="unsaved.descDefault">Save changes before leaving this song?</p>
       <div class="modal-actions modal-actions--stack">
-        <button class="primary-pill-btn" id="unsavedSaveBtn" type="button">Save &amp; Continue</button>
+        <button class="primary-pill-btn" id="unsavedSaveBtn" type="button" data-i18n="unsaved.saveContinue">Save &amp; Continue</button>
         <div class="modal-actions">
-          <button class="secondary-pill-btn" id="unsavedDiscardBtn" type="button">Discard</button>
-          <button class="secondary-pill-btn" id="unsavedCancelBtn" type="button">Cancel</button>
+          <button class="secondary-pill-btn" id="unsavedDiscardBtn" type="button" data-i18n="unsaved.discard">Discard</button>
+          <button class="secondary-pill-btn" id="unsavedCancelBtn" type="button" data-i18n="band.cancel">Cancel</button>
         </div>
       </div>
     </div>
@@ -1095,40 +1101,40 @@
       <div class="sound-modal-head">
         <div class="tweet-guide-brand">
           <img class="brand-logo" src="./icons/icon.svg" alt="" width="24" height="24" />
-          <span class="tweet-guide-badge">TWEETSYNC GUIDE</span>
+          <span class="tweet-guide-badge" data-i18n="guide.badge">TWEETSYNC GUIDE</span>
         </div>
         <button class="close-btn" id="closeTweetGuideBtn" type="button" aria-label="Close">✕</button>
       </div>
-      <h3 class="sheet-title" id="tweetSyncGuideTitle">Lock Every Earphone &amp; Phone to Beat 1</h3>
-      <p class="modal-desc">
+      <h3 class="sheet-title" id="tweetSyncGuideTitle" data-i18n="guide.title">Lock Every Earphone &amp; Phone to Beat 1</h3>
+      <p class="modal-desc" data-i18n-html="guide.introHtml">
         Bluetooth earphones add <strong>150–250 ms</strong> of wireless delay, and different phones' speakers vary too. <strong>TweetSync</strong> fixes this automatically in ~3 seconds.
       </p>
       <div class="tweet-guide-list">
         <div class="tweet-guide-item">
           <span class="tweet-guide-num">1</span>
           <div>
-            <strong>How TweetSync Works</strong>
-            <p class="sync-note">Phones emit short high-pitched acoustic "tweets" into one mic to measure true speaker &amp; Bluetooth delay down to the millisecond.</p>
+            <strong data-i18n="guide.step1Title">How TweetSync Works</strong>
+            <p class="sync-note" data-i18n="guide.step1Desc">Phones emit short high-pitched acoustic "tweets" into one mic to measure true speaker &amp; Bluetooth delay down to the millisecond.</p>
           </div>
         </div>
         <div class="tweet-guide-item">
           <span class="tweet-guide-num">2</span>
           <div>
-            <strong>Band Leader + Members</strong>
-            <p class="sync-note">Leader turns OFF Bluetooth (0 ms speaker). Bandmates hold earbuds 1–3 cm from Leader's mic (or place speaker phones side-by-side) and tap <strong>TweetSync</strong>.</p>
+            <strong data-i18n="guide.step2Title">Band Leader + Members</strong>
+            <p class="sync-note" data-i18n-html="guide.step2DescHtml">Leader turns OFF Bluetooth (0 ms speaker). Bandmates hold earbuds 1–3 cm from Leader's mic (or place speaker phones side-by-side) and tap <strong>TweetSync</strong>.</p>
           </div>
         </div>
         <div class="tweet-guide-item">
           <span class="tweet-guide-num">3</span>
           <div>
-            <strong>Solo or Leader on Bluetooth</strong>
-            <p class="sync-note">Open <strong>Advanced &amp; Manual Calibration</strong> in SYNC to run <strong>8-Tap Calibration</strong> + <strong>Test 4 Beats</strong> for your own earphones.</p>
+            <strong data-i18n="guide.step3Title">Solo or Leader on Bluetooth</strong>
+            <p class="sync-note" data-i18n-html="guide.step3DescHtml">Open <strong>Advanced &amp; Manual Calibration</strong> in SYNC to run <strong>8-Tap Calibration</strong> + <strong>Test 4 Beats</strong> for your own earphones.</p>
           </div>
         </div>
       </div>
       <div class="modal-actions">
-        <button class="secondary-pill-btn" id="tweetGuideOpenSyncBtn" type="button">Open TweetSync</button>
-        <button class="primary-pill-btn" id="tweetGuideGotItBtn" type="button">Got It</button>
+        <button class="secondary-pill-btn" id="tweetGuideOpenSyncBtn" type="button" data-i18n="guide.openSync">Open TweetSync</button>
+        <button class="primary-pill-btn" id="tweetGuideGotItBtn" type="button" data-i18n="guide.gotIt">Got It</button>
       </div>
     </div>
   </div>

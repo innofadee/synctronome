@@ -1,9 +1,10 @@
-const CACHE_NAME = 'synctronome-cache-v48';
+const CACHE_NAME = 'synctronome-cache-v50';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './manifest.webmanifest',
+  './js/i18n.js',
   './js/app.js',
   './js/audio-engine.js',
   './js/setlist.js',

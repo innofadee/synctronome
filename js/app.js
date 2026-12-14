@@ -26,8 +26,16 @@ import {
   normalizeRoomCode,
 } from './band-sync.js';
 import { renderQrSvg } from './qr.js';
+import {
+  applyI18nToDom,
+  setActiveLanguagePref,
+  t,
+  tPattern,
+  tSound,
+  tSoundTag,
+} from './i18n.js';
 
-const APP_VERSION = 'v4.0.0';
+const APP_VERSION = 'v4.1.0';
 const STORAGE_KEY = 'synctronome:v2';
 
 const THEME_META_COLORS = {
@@ -299,6 +307,7 @@ function loadState() {
     stageCueNowCollapsed: false,
     stageCueBarCollapsed: false,
     stageColSplits: {},
+    language: 'auto',
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -338,6 +347,7 @@ function loadState() {
           : Boolean(p.stageCueCollapsed),
       stageColSplits:
         p.stageColSplits && typeof p.stageColSplits === 'object' ? p.stageColSplits : {},
+      language: ['auto', 'en', 'zh-HK'].includes(p.language) ? p.language : 'auto',
     };
   } catch {
     return defaults;
@@ -365,6 +375,7 @@ function savePreferences(state) {
         stageCueNowCollapsed: Boolean(state.stageCueNowCollapsed),
         stageCueBarCollapsed: Boolean(state.stageCueBarCollapsed),
         stageColSplits: state.stageColSplits || {},
+        language: state.language || 'auto',
       })
     );
   } catch {
@@ -431,6 +442,7 @@ const stageCueNowToggleBtn = document.getElementById('stageCueNowToggleBtn');
 const stageCueNowGrid = document.getElementById('stageCueNowGrid');
 const stageCueBarCol = document.getElementById('stageCueBarCol');
 const stageCueBarToggleBtn = document.getElementById('stageCueBarToggleBtn');
+const stageCueBarHint = document.getElementById('stageCueBarHint');
 const stageCueBarGrid = document.getElementById('stageCueBarGrid');
 const stageLiveCueButtons = document.querySelectorAll('#stageLiveCues [data-live-cue]');
 const stageCueCountBadges = document.querySelectorAll('#stageLiveCues .stage-cue-pad-count');
@@ -493,6 +505,7 @@ const flashModeButtons = document.querySelectorAll('#flashModeGroup .segment-btn
 const cueModeButtons = document.querySelectorAll('#cueModeGroup [data-cue-mode]');
 const cueVoiceButtons = document.querySelectorAll('#cueVoiceGroup [data-cue-voice]');
 const previewCueBtn = document.getElementById('previewCueBtn');
+const langButtons = document.querySelectorAll('#langGroup [data-lang]');
 const themeButtons = document.querySelectorAll('#themeGroup .theme-swatch');
 const customSwatchDot = document.getElementById('customSwatchDot');
 const customAccentHex = document.getElementById('customAccentHex');
@@ -898,7 +911,7 @@ function stopSyncCheckSequence() {
     beatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
   }
   if (earMatchBtn) {
-    earMatchBtn.textContent = 'Start Ear-Match Loop (16 Beats)';
+    earMatchBtn.textContent = t('band.earMatchBtn');
     earMatchBtn.classList.remove('is-active');
   }
 }
@@ -912,7 +925,7 @@ function stopTapTestSequence() {
     beatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
   }
   if (tapCalTestBtn) {
-    tapCalTestBtn.textContent = 'Test 4 Beats';
+    tapCalTestBtn.textContent = t('band.test4Beats');
     tapCalTestBtn.classList.remove('is-active');
   }
 }
@@ -924,20 +937,20 @@ async function playTapTestSequence() {
   }
   if (tapCalState.active || isCalibrating) return;
   if (engine.isPlaying) {
-    showToast('Stop the metronome first to test alignment');
+    showToast(t('play.stopMetronomeFirst'));
     return;
   }
   stopSyncCheckSequence();
   engine.unlockAudio();
   const ok = await engine.ensureRunning(160);
   if (!ok) {
-    showToast('Could not start audio — tap screen or check silent mode');
+    showToast(t('play.audioBlocked'));
     return;
   }
 
   isTapTestActive = true;
   if (tapCalTestBtn) {
-    tapCalTestBtn.textContent = 'Stop Test';
+    tapCalTestBtn.textContent = t('band.stopTest');
     tapCalTestBtn.classList.add('is-active');
   }
 
@@ -974,7 +987,7 @@ async function playTapTestSequence() {
 
 async function playSyncCheckSequence(
   localPerfTimes,
-  label = 'Playing 4-beat Sync Check...',
+  label = t('band.playingSyncCheck'),
   { isLoop = false } = {}
 ) {
   stopSyncCheckSequence();
@@ -983,7 +996,7 @@ async function playSyncCheckSequence(
   if (isLoop) {
     isEarMatchActive = true;
     if (earMatchBtn) {
-      earMatchBtn.textContent = 'Stop Ear-Match Loop';
+      earMatchBtn.textContent = t('band.stopEarMatch');
       earMatchBtn.classList.add('is-active');
     }
   }
@@ -1008,7 +1021,7 @@ async function playSyncCheckSequence(
           if (isLoop) {
             isEarMatchActive = false;
             if (earMatchBtn) {
-              earMatchBtn.textContent = 'Start Ear-Match Loop (16 Beats)';
+              earMatchBtn.textContent = t('band.earMatchBtn');
               earMatchBtn.classList.remove('is-active');
             }
           }
@@ -1090,7 +1103,7 @@ function handleTempoTransitionEvent({ phase, startBpm, targetBpm, totalBeats = 0
     if (isStageMode) {
       updateStageActivePad({ scroll: true });
       if (stageTempoMarking) {
-        stageTempoMarking.textContent = `RAMP → ${targetBpm}`;
+        stageTempoMarking.textContent = t('stage.rampProgress', { bpm: targetBpm });
         stageTempoMarking.classList.add('is-ramping');
       }
     }
@@ -1323,28 +1336,31 @@ const bandSync = new BandSyncClient({
       return;
     }
 
-    const songCountLabel = `${clean.songs.length} song${clean.songs.length === 1 ? '' : 's'}`;
+    const songCountLabel = t('import.songCount', {
+      n: clean.songs.length,
+      s: clean.songs.length === 1 ? '' : 's',
+    });
     if (existing) {
       openImportModal(
         clean,
-        `Sync Setlist from ${fromName}?`,
-        `"${clean.name}" (${songCountLabel}) has updates from Band Leader. Replace your existing copy with Leader's master copy?`,
+        t('import.syncTitle', { name: fromName }),
+        t('import.syncDesc', { title: clean.name, count: songCountLabel }),
         {
           replaceId: existing.id,
           sourceId: incomingId || existing.sourceId || existing.id,
-          confirmLabel: 'Replace & Sync',
-          cancelLabel: 'Keep Mine',
+          confirmLabel: t('import.syncConfirm'),
+          cancelLabel: t('import.keepMine'),
         }
       );
     } else {
       openImportModal(
         clean,
-        viaWelcome ? `Leader's Setlist (${fromName})` : `Setlist from ${fromName}`,
-        `Sync "${clean.name}" (${songCountLabel}) from Band Leader?`,
+        viaWelcome ? t('import.welcomeTitle', { name: fromName }) : t('import.fromTitle', { name: fromName }),
+        t('import.newDesc', { title: clean.name, count: songCountLabel }),
         {
           sourceId: incomingId,
-          confirmLabel: 'Import & Sync',
-          cancelLabel: 'Skip',
+          confirmLabel: t('import.confirm'),
+          cancelLabel: t('band.cancel'),
         }
       );
     }
@@ -1356,7 +1372,7 @@ const bandSync = new BandSyncClient({
     masterTimes.forEach((t) => {
       if (typeof t === 'number') engine.scheduleCalibrationChirp(t + leaderOffsetMs);
     });
-    showToast('Playing TweetSync clicks...', 2500);
+    showToast(t('band.playingTweetsToast'), 2500);
   },
   onBtCalChirps: async ({ localPerfTimes, mode = 'bt' }) => {
     engine.unlockAudio();
@@ -1365,10 +1381,9 @@ const bandSync = new BandSyncClient({
       bandSync.sendBtCalibrationError('audio-suspended');
       if (btAutoCalStatus) {
         btAutoCalStatus.dataset.calibrated = '0';
-        btAutoCalStatus.textContent =
-          'Audio is suspended on this phone! Tap "Test & Arm BT Sound" below first.';
+        btAutoCalStatus.textContent = t('band.audioSuspendedFollowerDesc');
       }
-      showToast('Tap "Test & Arm Sound" first!', 3500);
+      showToast(t('band.audioSuspendedFollowerToast'), 3500);
       return;
     }
     const valid = localPerfTimes.filter((t) => typeof t === 'number');
@@ -1384,9 +1399,7 @@ const bandSync = new BandSyncClient({
       valid.forEach((t) => engine.scheduleCalibrationChirp(t));
     }
     showToast(
-      mode === 'speaker'
-        ? 'Playing Room TweetSync clicks...'
-        : 'Playing BT TweetSync clicks...',
+      mode === 'speaker' ? t('band.playingSpkTweets') : t('band.playingBtTweets'),
       3200
     );
   },
@@ -1403,7 +1416,15 @@ const bandSync = new BandSyncClient({
     if (mode !== 'speaker') markLeaderBtCalibrated();
     bandSync.setLatencyOffsetMs(offsetMs);
     const sign = offsetMs > 0 ? '+' : '';
-    const summaryText = `TweetSync (${mode === 'speaker' ? 'Speaker' : 'BT'}) by ${fromName}: ${sign}${offsetMs} ms (${matchedCount}/3 pairs · spread ${spreadMs}ms)`;
+    const modeLabel = mode === 'speaker' ? t('band.modeSpeaker') : t('band.modeBt');
+    const summaryText = t('band.tweetByResult', {
+      mode: modeLabel,
+      from: fromName,
+      sign,
+      ms: offsetMs,
+      matched: matchedCount,
+      spread: spreadMs,
+    });
     if (btAutoCalStatus) {
       btAutoCalStatus.dataset.calibrated = '1';
       btAutoCalStatus.textContent = summaryText;
@@ -1413,15 +1434,20 @@ const bandSync = new BandSyncClient({
       autoCalibrateStatus.textContent = summaryText;
     }
     showToast(
-      `${mode === 'speaker' ? 'Speaker' : 'BT'} calibrated by ${fromName}: ${sign}${offsetMs} ms`,
+      t('band.calibratedByToast', {
+        mode: modeLabel,
+        from: fromName,
+        sign,
+        ms: offsetMs,
+      }),
       3200
     );
   },
   onBtCalError: ({ reason, fromPeerId, fromName }) => {
     if (reason === 'audio-suspended') {
-      if (fromPeerId) btCalErrorMap.set(fromPeerId, 'audio suspended');
+      if (fromPeerId) btCalErrorMap.set(fromPeerId, t('band.audioSuspendedShort'));
       if (btCalActiveTargetCount <= 1) {
-        btCalAbortReason = `${fromName}'s audio is suspended — ask them to tap "Test & Arm BT Sound" first.`;
+        btCalAbortReason = t('band.peerAudioSuspended', { name: fromName });
         if (btCalAbortFn) btCalAbortFn();
       }
     }
@@ -1430,9 +1456,7 @@ const bandSync = new BandSyncClient({
     if (engine.isPlaying || tapCalState.active || isCalibrating) return;
     playSyncCheckSequence(
       localPerfTimes,
-      loop
-        ? 'Ear-Match Loop: adjust offset until clicks align'
-        : 'Sync Check: listen for unison clicks',
+      loop ? t('band.earMatchRunningToast') : t('band.syncCheckToast'),
       { isLoop: Boolean(loop) }
     );
   },
@@ -1447,7 +1471,7 @@ function isFollowerLocked() {
 
 function guardFollowerControl() {
   if (isFollowerLocked()) {
-    showToast('Controlled by Band Leader (switch in SYNC)');
+    showToast(t('toast.controlledByLeader'));
     return true;
   }
   return false;
@@ -1507,7 +1531,9 @@ function renderCustomThemeControls() {
     customAccentHex.textContent = hex.toUpperCase();
   }
   if (customThemeModeBtn) {
-    customThemeModeBtn.textContent = state.customThemeMode === 'light' ? 'Light' : 'Dark';
+    customThemeModeBtn.textContent = t(
+      state.customThemeMode === 'light' ? 'settings.light' : 'settings.dark'
+    );
   }
   if (customSpectrumPanel) {
     customSpectrumPanel.hidden = state.theme !== 'custom';
@@ -1523,6 +1549,33 @@ function renderCustomThemeControls() {
     spectrumHueThumb.style.left = `clamp(11px, ${huePct}%, calc(100% - 11px))`;
     spectrumHueThumb.style.backgroundColor = `hsl(${Math.round(customHsv.h)}, 100%, 50%)`;
   }
+}
+
+function applyLanguage(pref = state.language) {
+  const clean = ['auto', 'en', 'zh-HK'].includes(pref) ? pref : 'auto';
+  state.language = clean;
+  setActiveLanguagePref(clean);
+  if (langButtons && langButtons.length > 0) {
+    langButtons.forEach((btn) => {
+      const active = btn.dataset.lang === clean;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+  applyI18nToDom();
+  if (launchSplashSub) launchSplashSub.textContent = t('splash.sub', { ver: APP_VERSION });
+  buildSoundGrid();
+  buildPatternGrid();
+  renderPattern();
+  renderSound();
+  renderFlashMode();
+  renderPlayState();
+  renderCustomThemeControls();
+  renderStageCueMode();
+  renderSetlistUI();
+  renderSongBar();
+  renderStageModePages();
+  renderSyncUI(bandSync.getSnapshot());
 }
 
 function applyTheme(themeId) {
@@ -1752,6 +1805,9 @@ function renderStageCueMode() {
     stageCueCountBadges.forEach((badge) => {
       badge.textContent = countText;
     });
+    if (stageCueBarHint) {
+      stageCueBarHint.textContent = t('stage.nextBarHint', { seq: countText });
+    }
   }
   if (stageLiveCueButtons && stageLiveCueButtons.length > 0) {
     const locked = isFollowerLocked();
@@ -1836,10 +1892,10 @@ function renderBeatsCount() {
 }
 
 function renderPattern() {
-  const pat = RHYTHM_PATTERNS[state.patternId] || RHYTHM_PATTERNS.quarter;
-  currentPatternTag.textContent = pat.name;
+  const patName = tPattern(state.patternId);
+  currentPatternTag.textContent = patName;
   if (stageSubValue) {
-    stageSubValue.textContent = pat.name;
+    stageSubValue.textContent = patName;
   }
 
   quickRhythmButtons.forEach((btn) => {
@@ -1854,7 +1910,7 @@ function renderPattern() {
 }
 
 function renderSound() {
-  currentSoundPill.textContent = SOUND_NAME_MAP[state.sound] || 'Woodblock';
+  currentSoundPill.textContent = tSound(state.sound);
   soundGrid.querySelectorAll('.sound-option').forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.sound === state.sound);
   });
@@ -1878,10 +1934,10 @@ function renderFlashMode() {
     stageFlashBtn.classList.toggle('is-active', state.flashMode !== 'off');
     stageFlashLabel.textContent =
       state.flashMode === 'all'
-        ? 'Flash: All'
+        ? t('stage.flashAll')
         : state.flashMode === 'accent'
-        ? 'Flash: Accent'
-        : 'Flash: Off';
+        ? t('stage.flashAccent')
+        : t('stage.flashOff');
   }
 }
 
@@ -1900,18 +1956,18 @@ function renderPlayState() {
     setElHidden(playIcon, true);
     setElHidden(stopIcon, true);
     if (playing && audioBlocked) {
-      playBtnLabel.textContent = 'TAP TO ENABLE SOUND';
+      playBtnLabel.textContent = t('play.tapEnableSound');
     } else if (playing) {
-      playBtnLabel.textContent = 'SYNCED · PLAYING';
+      playBtnLabel.textContent = t('play.syncedPlaying');
     } else if (audioBlocked) {
-      playBtnLabel.textContent = 'TAP TO ARM AUDIO';
+      playBtnLabel.textContent = t('play.tapArmAudio');
     } else {
-      playBtnLabel.textContent = 'ARMED · WAITING FOR LEADER';
+      playBtnLabel.textContent = t('play.armedWaiting');
     }
   } else {
     setElHidden(playIcon, playing);
     setElHidden(stopIcon, !playing);
-    playBtnLabel.textContent = playing ? 'STOP' : 'START';
+    playBtnLabel.textContent = playing ? t('main.stop') : t('main.start');
   }
 
   brandDot.classList.toggle('is-playing', playing);
@@ -2027,7 +2083,7 @@ function closeQrScanner({ fromHistory = false } = {}) {
   }
 }
 
-async function performJoinRoom(rawCode, verb = 'Joined') {
+async function performJoinRoom(rawCode, mode = 'joined') {
   const code = normalizeRoomCode(rawCode);
   engine.unlockAudio();
   if (engine.isPlaying) {
@@ -2038,7 +2094,13 @@ async function performJoinRoom(rawCode, verb = 'Joined') {
   joinRoomInput.value = code;
   const ok = await bandSync.joinRoom(code);
   if (ok) {
-    showToast(`${verb} ${code} · Audio armed`);
+    const key =
+      mode === 'rejoined'
+        ? 'toast.rejoinedRoom'
+        : mode === 'scanned'
+        ? 'toast.scannedJoinedRoom'
+        : 'toast.joinedRoom';
+    showToast(t(key, { code }));
   }
   return ok;
 }
@@ -2071,7 +2133,7 @@ async function openQrScanner() {
   engine.unlockAudio();
 
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    showToast('Camera unavailable here — enter room code manually', 3200);
+    showToast(t('qr.cameraUnavailable'), 3200);
     return;
   }
 
@@ -2080,7 +2142,7 @@ async function openQrScanner() {
   qrScannerBackdrop.hidden = false;
   if (wasHidden) pushUiHistory('qrScanner');
   if (qrScannerStatus) {
-    qrScannerStatus.textContent = 'Starting camera...';
+    qrScannerStatus.textContent = t('qr.startingCamera');
   }
 
   try {
@@ -2119,7 +2181,7 @@ async function openQrScanner() {
     let canvas = null;
     let ctx2d = null;
     if (!nativeDetector) {
-      if (qrScannerStatus) qrScannerStatus.textContent = 'Loading QR scanner...';
+      if (qrScannerStatus) qrScannerStatus.textContent = t('qr.loadingScanner');
       jsQrFn = await loadJsQrFallback();
       if (myToken !== qrScannerToken || qrScannerBackdrop.hidden) return;
       canvas = document.createElement('canvas');
@@ -2127,7 +2189,7 @@ async function openQrScanner() {
     }
 
     if (qrScannerStatus) {
-      qrScannerStatus.textContent = "Point camera at Band Leader's QR code...";
+      qrScannerStatus.textContent = t('qr.pointAtLeader');
     }
 
     let lastScanAt = 0;
@@ -2167,10 +2229,10 @@ async function openQrScanner() {
           const code = extractRoomCodeFromQr(rawValue);
           if (code) {
             closeQrScanner();
-            await performJoinRoom(code, 'Scanned & joined');
+            await performJoinRoom(code, 'scanned');
             return;
           } else if (qrScannerStatus) {
-            qrScannerStatus.textContent = 'Not a Synctronome room QR — keep scanning...';
+            qrScannerStatus.textContent = t('qr.notRoomQr');
           }
         }
       }
@@ -2181,10 +2243,10 @@ async function openQrScanner() {
   } catch (err) {
     const msg =
       err?.name === 'NotAllowedError'
-        ? 'Camera permission denied. Allow camera access or enter room code manually.'
-        : 'Camera unavailable (HTTPS required) — enter room code manually.';
+        ? t('qr.cameraDenied')
+        : t('qr.cameraUnavailableHttps');
     if (qrScannerStatus) qrScannerStatus.textContent = msg;
-    showToast('Camera unavailable — enter room code manually', 3200);
+    showToast(t('qr.cameraUnavailable'), 3200);
   }
 }
 
@@ -2195,7 +2257,7 @@ function buildSoundGrid() {
     btn.type = 'button';
     btn.className = 'sound-option';
     btn.dataset.sound = voice.id;
-    btn.innerHTML = `<span class="sound-name">${voice.name}</span><span class="sound-tag">${voice.tag}</span>`;
+    btn.innerHTML = `<span class="sound-name">${escapeHtml(tSound(voice.id))}</span><span class="sound-tag">${escapeHtml(tSoundTag(voice.id))}</span>`;
     btn.addEventListener('click', () => {
       state.sound = voice.id;
       engine.setSound(voice.id);
@@ -2235,7 +2297,7 @@ function buildPatternGrid() {
 
     const label = document.createElement('span');
     label.className = 'pattern-name';
-    label.textContent = pat.name;
+    label.textContent = tPattern(pat.id);
 
     card.append(dotsWrap, label);
     card.addEventListener('click', () => {
@@ -2327,9 +2389,9 @@ async function togglePlay() {
           engine.syncPhase(targetAudioTime, anchor.anchorBeat);
         }
       }
-      showToast('Sound enabled · Synced to Leader');
+      showToast(t('toast.soundArmed'));
     } else {
-      showToast('Audio armed · Waiting for Band Leader');
+      showToast(t('toast.audioArmedWait'));
     }
     renderPlayState();
     renderSyncUI(bandSync.getSnapshot());
@@ -2378,7 +2440,7 @@ function transitionToSongInStage(songIdx) {
   });
 
   if (stageTempoMarking) {
-    stageTempoMarking.textContent = `NEXT BAR → ${song.bpm} (${rampBars}B)`;
+    stageTempoMarking.textContent = t('stage.nextBarRamp', { bpm: song.bpm, bars: rampBars });
     stageTempoMarking.classList.add('is-ramping');
   }
 
@@ -2478,8 +2540,11 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
           totalBeats: state.beatsPerBar,
         });
       }
-      const label = cueKey ? cueKey.charAt(0).toUpperCase() + cueKey.slice(1) : 'Count';
-      showToast(`${label} 2-${state.beatsPerBar} queued on next bar`, 1300);
+      const label = cueKey ? cueKey.charAt(0).toUpperCase() + cueKey.slice(1) : t('cue.count');
+      showToast(
+        t('toast.nextBarQueued', { label, seq: `2-${state.beatsPerBar}` }),
+        1300
+      );
       return;
     }
 
@@ -2607,7 +2672,7 @@ function updateActiveSong() {
   syncActiveSetlistIfLeader();
   renderSongBar();
   renderSetlistUI();
-  showToast(`Updated "${existing.title}"`);
+  showToast(t('toast.updatedSong', { title: existing.title }));
 }
 
 function syncActiveSetlistIfLeader() {
@@ -2629,7 +2694,7 @@ function renameSong(idx) {
   const sl = getActiveSetlist();
   if (!sl || idx < 0 || idx >= sl.songs.length) return;
   const song = sl.songs[idx];
-  const next = window.prompt('Rename song:', song.title);
+  const next = window.prompt(t('prompt.renameSong'), song.title);
   if (!next || !next.trim()) return;
   song.title = next.trim().slice(0, 60);
   saveSetlistStore(setlistStore);
@@ -2639,7 +2704,7 @@ function renameSong(idx) {
   if (idx === activeSongIndex) {
     broadcastStateIfLeader(true);
   }
-  showToast(`Renamed to "${song.title}"`);
+  showToast(t('toast.renamedTo', { title: song.title }));
 }
 
 function renderSongBar() {
@@ -2649,7 +2714,7 @@ function renderSongBar() {
   if (follower && syncedSongTitle) {
     songBar.hidden = false;
     activeSongTitle.textContent = syncedSongTitle;
-    activeSongPos.textContent = 'Synced Song';
+    activeSongPos.textContent = t('song.syncedSong');
     prevSongBtn.hidden = true;
     nextSongBtn.hidden = true;
     bpmHeroRow.classList.remove('has-song-nav');
@@ -2693,7 +2758,9 @@ function renderSetlistUI() {
   if (sl && activeSongIndex >= 0 && activeSongIndex < sl.songs.length) {
     updateSongBanner.hidden = false;
     updateSongName.textContent = sl.songs[activeSongIndex].title;
-    updateActiveSongBtn.textContent = hasUnsavedSongChanges() ? 'Save Changes' : 'Update';
+    updateActiveSongBtn.textContent = hasUnsavedSongChanges()
+      ? t('setlist.saveChanges')
+      : t('setlist.update');
   } else {
     updateSongBanner.hidden = true;
   }
@@ -2703,7 +2770,7 @@ function renderSetlistUI() {
   if (!sl || sl.songs.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
-    empty.textContent = 'No songs yet. Enter a title above to save the current BPM & rhythm.';
+    empty.textContent = t('setlist.empty');
     songListEl.appendChild(empty);
     return;
   }
@@ -2716,8 +2783,8 @@ function renderSetlistUI() {
     const dragHandle = document.createElement('button');
     dragHandle.type = 'button';
     dragHandle.className = 'drag-handle';
-    dragHandle.title = 'Drag to reorder';
-    dragHandle.setAttribute('aria-label', `Drag to reorder ${song.title}`);
+    dragHandle.title = t('song.dragReorder');
+    dragHandle.setAttribute('aria-label', `${t('song.dragReorder')} ${song.title}`);
     dragHandle.innerHTML =
       '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="7" x2="19" y2="7"></line><line x1="5" y1="12" x2="19" y2="12"></line><line x1="5" y1="17" x2="19" y2="17"></line></svg>';
     attachSongDrag(dragHandle, row, idx);
@@ -2725,10 +2792,17 @@ function renderSetlistUI() {
     const mainBtn = document.createElement('button');
     mainBtn.type = 'button';
     mainBtn.className = 'song-row-main';
-    const patName = RHYTHM_PATTERNS[song.patternId]?.name || 'Quarter';
+    const patName = tPattern(song.patternId);
     mainBtn.innerHTML = `
       <span class="song-row-title">${idx + 1}. ${escapeHtml(song.title)}</span>
-      <span class="song-row-meta">${song.bpm} BPM · ${song.beatsPerBar} beats · ${patName} · ${SOUND_NAME_MAP[song.sound] || 'Woodblock'}</span>
+      <span class="song-row-meta">${escapeHtml(
+        t('setlist.songMeta', {
+          bpm: song.bpm,
+          beats: song.beatsPerBar,
+          pat: patName,
+          sound: tSound(song.sound),
+        })
+      )}</span>
     `;
     mainBtn.addEventListener('click', () => {
       const proceed = () => {
@@ -2865,7 +2939,7 @@ function confirmUnsavedSongChanges(onProceed, { onCancel = null, desc = '' } = {
   if (unsavedModalDesc) {
     unsavedModalDesc.textContent =
       desc ||
-      `Save changes to "${currentSong?.title || 'current song'}" before switching?`;
+      t('unsaved.descSwitch', { title: currentSong?.title || 'Song' });
   }
   openModalLayer(unsavedModalBackdrop, 'unsaved');
 }
@@ -2883,7 +2957,7 @@ function closeUnsavedModal({ fromHistory = false, runCancel = false } = {}) {
 function enterStageMode({ bypassUnsavedGuard = false } = {}) {
   if (!bypassUnsavedGuard && !isStageMode && hasUnsavedSongChanges()) {
     const sl = getActiveSetlist();
-    const songTitle = (activeSongIndex >= 0 ? sl?.songs?.[activeSongIndex]?.title : '') || 'current song';
+    const songTitle = (activeSongIndex >= 0 ? sl?.songs?.[activeSongIndex]?.title : '') || 'Song';
     confirmUnsavedSongChanges(
       ({ saved } = {}) => {
         if (!saved && activeSongIndex >= 0) {
@@ -2891,7 +2965,7 @@ function enterStageMode({ bypassUnsavedGuard = false } = {}) {
         }
         enterStageMode({ bypassUnsavedGuard: true });
       },
-      { desc: `Save changes to "${songTitle}" before entering Stage Mode?` }
+      { desc: t('unsaved.descStage', { title: songTitle }) }
     );
     return;
   }
@@ -3024,8 +3098,7 @@ function renderStageModeMeta() {
   if (stageTempoMarking) stageTempoMarking.textContent = getTempoMarking(state.bpm);
   if (stageTsValue) stageTsValue.textContent = `${state.beatsPerBar}/4`;
   if (stageSubValue) {
-    const pat = RHYTHM_PATTERNS[state.patternId] || RHYTHM_PATTERNS.quarter;
-    stageSubValue.textContent = pat.name;
+    stageSubValue.textContent = tPattern(state.patternId);
   }
   renderStageCueMode();
 
@@ -3204,12 +3277,14 @@ function renderStageModePages() {
   });
 
   if (stageCol1Range) {
-    stageCol1Range.textContent = col1Songs.length > 1 ? `COL 1 · 1–${splitAt}` : 'COL 1 · 1';
+    const p1 = t('stage.col1');
+    stageCol1Range.textContent = col1Songs.length > 1 ? `${p1} · 1–${splitAt}` : `${p1} · 1`;
   }
   if (stageCol2Range && col2Songs.length > 0) {
+    const p2 = t('stage.col2');
     const start2 = splitAt + 1;
     const end2 = songs.length;
-    stageCol2Range.textContent = start2 === end2 ? `COL 2 · ${start2}` : `COL 2 · ${start2}–${end2}`;
+    stageCol2Range.textContent = start2 === end2 ? `${p2} · ${start2}` : `${p2} · ${start2}–${end2}`;
   }
   if (stageSplitLabel) stageSplitLabel.textContent = `${splitAt} | ${col2Songs.length}`;
   if (stageSplitMinusBtn) stageSplitMinusBtn.disabled = splitAt <= 1;
@@ -3331,7 +3406,11 @@ function commitImportSetlist() {
   }
   renderSetlistUI();
   renderSongBar();
-  showToast(replaceIdx !== -1 ? `Synced "${imported.name}"` : `Imported "${imported.name}"`);
+  showToast(
+    t(replaceIdx !== -1 ? 'toast.syncedSetlist' : 'toast.importedSetlist', {
+      name: imported.name,
+    })
+  );
 }
 
 function openTweetSyncGuide() {
@@ -3361,9 +3440,9 @@ async function shareOrCopy(title, text, url) {
   }
   try {
     await navigator.clipboard.writeText(url);
-    showToast('Link copied to clipboard');
+    showToast(t('toast.copiedLink'));
   } catch {
-    window.prompt('Copy this link:', url);
+    window.prompt(t('prompt.copyLink'), url);
   }
 }
 
@@ -3413,15 +3492,13 @@ function renderHwLatencyUI() {
   }
   if (hwLatencyDesc) {
     if (!engine.audioCtx) {
-      hwLatencyDesc.textContent = state.autoHwLatency
-        ? 'Active — will detect phone audio buffer when audio starts'
-        : 'Off — using manual offset only';
+      hwLatencyDesc.textContent = state.autoHwLatency ? t('sync.hwActive') : t('sync.hwOffManual');
     } else if (rawHwMs > 0) {
       hwLatencyDesc.textContent = state.autoHwLatency
-        ? `Compensating -${appliedMs} ms hardware buffer automatically`
-        : `Off (device reports ${rawHwMs} ms buffer)`;
+        ? t('sync.hwCompensating', { ms: appliedMs })
+        : t('sync.hwOffReport', { ms: rawHwMs });
     } else {
-      hwLatencyDesc.textContent = 'Browser reports 0 ms hardware buffer (use manual / tap offset)';
+      hwLatencyDesc.textContent = t('sync.hwZero');
     }
   }
   if (syncMetricHw) {
@@ -3443,34 +3520,48 @@ function renderSyncUI(snap) {
   // Primary Band Sync Quick Bar title + subtitle
   if (connected) {
     if (snap.isLeader) {
-      syncNavLabel.textContent = `LEADER · ${snap.roomCode}`;
-      const modeTag = snap.peerCount > 0 ? (snap.transportMode === 'p2p' ? 'P2P Direct' : 'Cloud Relay') : 'Waiting for band';
-      if (syncBarSub) syncBarSub.textContent = `${snap.peerCount + 1} in room · ${modeTag}`;
+      syncNavLabel.textContent = t('sync.navLeader', { code: snap.roomCode });
+      const modeTag = snap.peerCount > 0
+        ? t(snap.transportMode === 'p2p' ? 'sync.modeP2pDirect' : 'sync.modeCloudRelay')
+        : t('sync.leaderWaitingBand');
+      if (syncBarSub) {
+        syncBarSub.textContent = t('sync.leaderSub', {
+          total: snap.peerCount + 1,
+          mode: modeTag,
+        });
+      }
     } else if (snap.isSearchingRoom) {
-      syncNavLabel.textContent = `JOINING · ${snap.roomCode}`;
-      if (syncBarSub) syncBarSub.textContent = 'Searching for Band Leader...';
+      syncNavLabel.textContent = t('sync.navJoining', { code: snap.roomCode });
+      if (syncBarSub) syncBarSub.textContent = t('sync.searchingLeader');
     } else if (!snap.hasActiveLeader) {
-      syncNavLabel.textContent = `ROOM · ${snap.roomCode}`;
-      if (syncBarSub) syncBarSub.textContent = 'No active leader — tap to manage';
+      syncNavLabel.textContent = t('sync.navRoom', { code: snap.roomCode });
+      if (syncBarSub) syncBarSub.textContent = t('sync.noLeaderTap');
     } else if (followerAudioBlocked) {
-      syncNavLabel.textContent = `SYNC · ${snap.roomCode}`;
-      if (syncBarSub) syncBarSub.textContent = 'Tap bottom bar to arm audio';
+      syncNavLabel.textContent = t('sync.navSync', { code: snap.roomCode });
+      if (syncBarSub) syncBarSub.textContent = t('sync.tapBottomArm');
     } else {
-      syncNavLabel.textContent = `SYNCED · ${snap.roomCode}`;
-      const modeTag = snap.transportMode === 'p2p' ? 'P2P' : 'Relay';
-      const rttTag = snap.hasClockSync && snap.rttMs !== null ? ` · ${snap.rttMs}ms` : ' · Calibrating...';
-      if (syncBarSub) syncBarSub.textContent = `Following Leader · ${modeTag}${rttTag}`;
+      syncNavLabel.textContent = t('sync.navSynced', { code: snap.roomCode });
+      const modeTag = t(snap.transportMode === 'p2p' ? 'sync.modeP2pShort' : 'sync.modeRelayShort');
+      const rttTag = snap.hasClockSync && snap.rttMs !== null
+        ? ` · ${snap.rttMs}ms`
+        : t('sync.calibratingShort');
+      if (syncBarSub) {
+        syncBarSub.textContent = t('sync.followingLeader', {
+          mode: modeTag,
+          rtt: rttTag,
+        });
+      }
     }
   } else if (connecting) {
-    syncNavLabel.textContent = `CONNECTING · ${snap.roomCode || ''}`.trim();
-    if (syncBarSub) syncBarSub.textContent = 'Joining BandRoom...';
+    syncNavLabel.textContent = t('sync.navConnecting', { code: snap.roomCode || '' }).trim();
+    if (syncBarSub) syncBarSub.textContent = t('sync.joiningBandroom');
   } else {
-    syncNavLabel.textContent = 'BANDROOM';
+    syncNavLabel.textContent = t('topbar.bandroom');
     const recentCode = loadRecentRoomCode();
     if (syncBarSub) {
       syncBarSub.textContent = recentCode
-        ? `Tap to create room or rejoin ${recentCode}`
-        : 'Create or join a BandRoom';
+        ? t('sync.tapCreateOrRejoin', { code: recentCode })
+        : t('topbar.bandroomSub');
     }
   }
 
@@ -3493,15 +3584,21 @@ function renderSyncUI(snap) {
 
     if (snap.isLeader) {
       const modeTag = snap.peerCount > 0 ? (snap.transportMode === 'p2p' ? ' · P2P' : ' · RELAY') : '';
-      syncStatusBadge.textContent = `LEADER · ${snap.roomCode} (${snap.peerCount + 1})${modeTag}`;
+      syncStatusBadge.textContent = t('sync.badgeLeader', {
+        code: snap.roomCode,
+        total: snap.peerCount + 1,
+        mode: modeTag,
+      });
     } else if (snap.isSearchingRoom) {
-      syncStatusBadge.textContent = `JOINING ${snap.roomCode}...`;
+      syncStatusBadge.textContent = t('sync.badgeJoining', { code: snap.roomCode });
     } else if (!snap.hasActiveLeader) {
-      syncStatusBadge.textContent = `NO LEADER · ${snap.roomCode}`;
+      syncStatusBadge.textContent = t('sync.badgeNoLeader', { code: snap.roomCode });
     } else if (followerAudioBlocked) {
-      syncStatusBadge.textContent = snap.isLeaderPlaying ? 'TAP TO UNMUTE' : 'TAP TO ARM AUDIO';
+      syncStatusBadge.textContent = snap.isLeaderPlaying
+        ? t('sync.badgeTapUnmute')
+        : t('sync.badgeTapArm');
     } else if (!snap.hasClockSync) {
-      syncStatusBadge.textContent = 'CALIBRATING...';
+      syncStatusBadge.textContent = t('sync.badgeCalibrating');
     } else {
       const modeLabel = snap.transportMode === 'p2p' ? 'P2P' : 'RELAY';
       const jitterText =
@@ -3532,7 +3629,7 @@ function renderSyncUI(snap) {
     syncAlert.textContent = snap.errorMessage;
     syncAlert.hidden = false;
   } else if (connecting) {
-    syncAlert.textContent = snap.errorMessage || `Connecting to room ${snap.roomCode}...`;
+    syncAlert.textContent = snap.errorMessage || t('sync.connectingRoom', { code: snap.roomCode });
     syncAlert.hidden = false;
   } else {
     syncAlert.hidden = true;
@@ -3546,56 +3643,58 @@ function renderSyncUI(snap) {
     renderRoomQr(snap.roomCode);
 
     if (snap.isLeader) {
-      roleBannerText.textContent = 'You are the Band Leader';
+      roleBannerText.textContent = t('sync.roleLeader');
       resyncNowBtn.hidden = true;
       claimLeaderBtn.hidden = true;
     } else if (snap.isSearchingRoom) {
-      roleBannerText.textContent = `Searching for Band Leader in ${snap.roomCode}...`;
+      roleBannerText.textContent = t('sync.roleSearching', { code: snap.roomCode });
       resyncNowBtn.hidden = true;
       claimLeaderBtn.hidden = true;
     } else if (!snap.hasActiveLeader) {
-      roleBannerText.textContent = 'No active leader in room — check code or take control';
+      roleBannerText.textContent = t('sync.roleNoLeader');
       resyncNowBtn.hidden = true;
       claimLeaderBtn.hidden = false;
-      claimLeaderBtn.textContent = 'Claim Leader';
+      claimLeaderBtn.textContent = t('band.claimLeader');
     } else {
-      roleBannerText.textContent = 'Following Band Leader';
+      roleBannerText.textContent = t('sync.roleFollowing');
       resyncNowBtn.hidden = false;
       claimLeaderBtn.hidden = false;
-      claimLeaderBtn.textContent = 'Take Leader';
+      claimLeaderBtn.textContent = t('band.takeLeader');
     }
 
     // Sync Health Diagnostics
     if (syncQualityBadge && syncMetricLink && syncMetricRtt && syncMetricJitter) {
-      const linkText = snap.transportMode === 'p2p' ? 'P2P LAN' : (snap.brokerLabel || 'Cloud');
+      const linkText = snap.transportMode === 'p2p' ? 'P2P LAN' : (snap.brokerLabel || t('sync.modeCloud'));
       syncMetricLink.textContent = linkText;
       syncMetricRtt.textContent = snap.isLeader
-        ? 'Leader'
+        ? t('sync.metricLeader')
         : snap.rttMs !== null
         ? `${snap.rttMs}ms`
         : '—';
       syncMetricJitter.textContent = snap.isLeader
-        ? 'Master'
+        ? t('sync.metricMaster')
         : snap.jitterMs !== null
         ? `±${Math.max(1, snap.jitterMs)}ms`
         : '—';
 
-      let grade = 'READY';
+      let grade = t('sync.gradeReady');
       let gradeClass = '';
       if (snap.isLeader) {
-        grade = snap.peerCount > 0 ? (snap.transportMode === 'p2p' ? 'LOCKED · P2P' : 'ONLINE') : 'WAITING';
+        grade = snap.peerCount > 0
+          ? t(snap.transportMode === 'p2p' ? 'sync.gradeLockedP2p' : 'sync.gradeOnline')
+          : t('sync.gradeWaiting');
         gradeClass = snap.peerCount > 0 ? (snap.transportMode === 'p2p' ? 'is-locked' : 'is-good') : '';
       } else if (!snap.hasClockSync || snap.rttMs === null) {
-        grade = 'CALIBRATING';
+        grade = t('sync.gradeCalibrating');
         gradeClass = 'is-good';
       } else if (snap.transportMode === 'p2p' || (snap.rttMs <= 25 && (snap.jitterMs ?? 99) <= 6)) {
-        grade = 'LOCKED';
+        grade = t('sync.gradeLocked');
         gradeClass = 'is-locked';
       } else if (snap.rttMs <= 65 && (snap.jitterMs ?? 99) <= 18) {
-        grade = 'GOOD';
+        grade = t('sync.gradeGood');
         gradeClass = 'is-good';
       } else {
-        grade = 'FAIR';
+        grade = t('sync.gradeFair');
         gradeClass = 'is-fair';
       }
       syncQualityBadge.textContent = grade;
@@ -3603,26 +3702,30 @@ function renderSyncUI(snap) {
     }
 
     syncRttLabel.textContent = snap.isLeader
-      ? `${snap.peerCount + 1} in room · ${
-          snap.transportMode === 'p2p' ? 'P2P Direct' : snap.brokerLabel || 'Cloud Relay'
-        }`
+      ? t('sync.leaderSub', {
+          total: snap.peerCount + 1,
+          mode:
+            snap.transportMode === 'p2p'
+              ? t('sync.modeP2pDirect')
+              : snap.brokerLabel || t('sync.modeCloudRelay'),
+        })
       : snap.isSearchingRoom
-      ? 'Finding bandmates...'
+      ? t('sync.badgeFinding')
       : !engine.isAudioRunning()
-      ? 'Tap main bar to arm audio'
+      ? t('sync.tapBottomArm')
       : snap.hasClockSync && snap.rttMs !== null
-      ? `${snap.transportMode === 'p2p' ? 'P2P Direct' : 'Cloud Relay'} · ${snap.rttMs}ms${
+      ? `${snap.transportMode === 'p2p' ? t('sync.modeP2pDirect') : t('sync.modeCloudRelay')} · ${snap.rttMs}ms${
           snap.jitterMs !== null ? ` (±${Math.max(1, snap.jitterMs)}ms)` : ''
         }`
-      : 'Calibrating clock...';
+      : t('sync.badgeCalibratingClock');
 
     // Peer List (include self at top)
     peerListEl.innerHTML = '';
 
     const selfRow = document.createElement('div');
     selfRow.className = 'peer-row';
-    selfRow.innerHTML = `<div>${escapeHtml(snap.displayName)} (You)${
-      snap.isLeader ? '<span class="peer-tag">LEADER</span>' : ''
+    selfRow.innerHTML = `<div>${escapeHtml(t('sync.youTag', { name: snap.displayName }))}${
+      snap.isLeader ? `<span class="peer-tag">${escapeHtml(t('band.leaderBadge'))}</span>` : ''
     }</div>`;
     peerListEl.appendChild(selfRow);
 
@@ -3632,7 +3735,7 @@ function renderSyncUI(snap) {
 
       const left = document.createElement('div');
       left.innerHTML = `${escapeHtml(peer.name)}${
-        peer.isLeader ? '<span class="peer-tag">LEADER</span>' : ''
+        peer.isLeader ? `<span class="peer-tag">${escapeHtml(t('band.leaderBadge'))}</span>` : ''
       }`;
       row.appendChild(left);
 
@@ -3640,10 +3743,10 @@ function renderSyncUI(snap) {
         const transferBtn = document.createElement('button');
         transferBtn.type = 'button';
         transferBtn.className = 'small-action-btn';
-        transferBtn.textContent = 'Make Leader';
+        transferBtn.textContent = t('sync.makeLeader');
         transferBtn.addEventListener('click', () => {
           bandSync.transferLeadership(peer.id);
-          showToast(`Transferred Leader to ${peer.name}`);
+          showToast(t('toast.transferredLeader', { name: peer.name }));
         });
         row.appendChild(transferBtn);
       }
@@ -3689,7 +3792,7 @@ function renderSyncUI(snap) {
             const allCount = Math.min(snap.peers.length, MAX_BT_BATCH_PEERS);
             const allOpt = document.createElement('option');
             allOpt.value = '__all__';
-            allOpt.textContent = `All Bandmates (${allCount})`;
+            allOpt.textContent = t('sync.allBandmates', { n: allCount });
             btCalPeerSelect.appendChild(allOpt);
           }
           snap.peers.forEach((p) => {
@@ -3714,31 +3817,30 @@ function renderSyncUI(snap) {
         if (isBatchSelected) {
           const batchCount = Math.min(snap.peers.length, MAX_BT_BATCH_PEERS);
           btAutoCalBtn.textContent = isSpeakerMode
-            ? `TweetSync · All Speakers (${batchCount})`
-            : `TweetSync · All BT (${batchCount} Bandmates)`;
+            ? t('sync.tweetAllSpk', { n: batchCount })
+            : t('sync.tweetAllBt', { n: batchCount });
         } else {
           const singlePeer =
             snap.peers.find((p) => p.id === selectedVal) || snap.peers[0];
           btAutoCalBtn.textContent = singlePeer
             ? isSpeakerMode
-              ? `TweetSync · ${singlePeer.name}'s Speaker`
-              : `TweetSync · ${singlePeer.name}'s BT`
+              ? t('sync.tweetOneSpk', { name: singlePeer.name })
+              : t('sync.tweetOneBt', { name: singlePeer.name })
             : isSpeakerMode
-            ? 'TweetSync · Room Speakers (Leader Mic)'
-            : 'TweetSync · BT Earbuds (Leader Mic)';
+            ? t('sync.tweetRoomSpk')
+            : t('sync.tweetBtEar');
         }
         if (btAutoCalStatus && !isCalibrating && btAutoCalStatus.dataset.calibrated !== '1') {
           if (isSpeakerMode) {
             const estSec = Math.round(((Math.min(isBatchSelected ? snap.peers.length : 1, MAX_BT_BATCH_PEERS) + 1) * 2.1) + 1.5);
             btAutoCalStatus.textContent = isBatchSelected
-              ? `Leader + bandmate phones on open speakers (BT OFF) nearby on table/stand (~${estSec}s).`
-              : 'Place Leader & bandmate phones side-by-side on open speakers (BT OFF) and tap TweetSync.';
+              ? t('band.leaderBatchSpkHint', { sec: estSec })
+              : t('band.leaderOneSpkHint');
           } else {
+            const estSec = Math.round(((Math.min(snap.peers.length, MAX_BT_BATCH_PEERS) + 1) * 2.1) + 1.5);
             btAutoCalStatus.textContent = isBatchSelected
-              ? `Leader: turn OFF Bluetooth (Speaker 0 ms). Cluster up to ${MAX_BT_BATCH_PEERS} earbuds 1–3 cm around Leader mic (takes ~${Math.round(
-                  ((Math.min(snap.peers.length, MAX_BT_BATCH_PEERS) + 1) * 2.1) + 1.5
-                )}s).`
-              : "Leader: turn OFF Bluetooth (use Speaker 0 ms). Hold bandmate's BT earbud 1–2 cm from Leader mic.";
+              ? t('band.leaderBatchBtHint', { max: MAX_BT_BATCH_PEERS, sec: estSec })
+              : t('band.leaderOneBtHint');
           }
         }
       } else {
@@ -3751,8 +3853,7 @@ function renderSyncUI(snap) {
         }
         if (btCalPeerRow) btCalPeerRow.hidden = true;
         if (btAutoCalStatus && btAutoCalStatus.dataset.calibrated !== '1') {
-          btAutoCalStatus.textContent =
-            "Take one earbud out of your ear, tap Test & Arm BT Sound to verify a beep, then hold it 1–2 cm from Leader's mic.";
+          btAutoCalStatus.textContent = t('band.followerTestGuide');
         }
       }
     }
@@ -3765,8 +3866,8 @@ function renderSyncUI(snap) {
       earMatchBtn.disabled = engine.isPlaying || tapCalState.active || isCalibrating;
       if (earMatchStatus) {
         earMatchStatus.textContent = snap.isLeader
-          ? 'Plays 16 unison clicks so Bluetooth bandmates can nudge -20/-5/+5/+20 until any double-click disappears.'
-          : 'Ask Band Leader to start Ear-Match Loop (or play a song) and nudge -20/-5/+5/+20 above until clicks align.';
+          ? t('band.earMatchLeaderDesc')
+          : t('band.earMatchFollowerDesc');
       }
     }
   }
@@ -3779,16 +3880,13 @@ function renderSyncUI(snap) {
     autoCalibrateBtn.disabled = !canRunRoomMic;
     if (autoCalibrateStatus && !isCalibrating && autoCalibrateStatus.dataset.calibrated !== '1') {
       if (!connected) {
-        autoCalibrateStatus.textContent =
-          'Join a BandRoom on a Follower phone, place both phones side-by-side (open speakers), then tap TweetSync.';
+        autoCalibrateStatus.textContent = t('band.roomMicJoinHint');
       } else if (snap.isLeader) {
-        autoCalibrateStatus.textContent =
-          'Run TweetSync · Room Speakers + Mic on a Follower phone (or tap Take Leader on another phone first).';
+        autoCalibrateStatus.textContent = t('band.roomMicLeaderHint');
       } else if (!snap.hasActiveLeader || !snap.hasClockSync) {
-        autoCalibrateStatus.textContent = 'Waiting for clock sync with Band Leader...';
+        autoCalibrateStatus.textContent = t('band.roomMicWaitHint');
       } else {
-        autoCalibrateStatus.textContent =
-          'Put both phones side-by-side (open speakers, Bluetooth off), metronome stopped, then tap TweetSync.';
+        autoCalibrateStatus.textContent = t('band.roomMicReadyHint');
       }
     }
   }
@@ -3826,7 +3924,7 @@ if (stageCueGroupButtons && stageCueGroupButtons.length > 0) {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.stageCueMode;
       setStageCueMode(mode);
-      showToast(mode === 'on' ? 'Voice Cues: On' : 'Voice Cues: Off', 1500);
+      showToast(mode === 'on' ? t('toast.cuesOn') : t('toast.cuesOff'), 1500);
     });
   });
 }
@@ -3899,8 +3997,8 @@ stageRampButtons.forEach((btn) => {
     setStageRampBars(bars);
     const msg =
       bars === 0
-        ? 'Tempo Ramp: 0 bars (Instant switch)'
-        : `Tempo Ramp: ${bars} bar${bars > 1 ? 's' : ''}`;
+        ? t('toast.rampZero')
+        : t('toast.rampBars', { bars, plural: bars > 1 ? 's' : '' });
     showToast(msg, 1800);
   });
 });
@@ -3989,7 +4087,7 @@ if (rejoinRoomBtn) {
   rejoinRoomBtn.addEventListener('click', async () => {
     const code = loadRecentRoomCode();
     if (!code) return;
-    await performJoinRoom(code, 'Rejoined');
+    await performJoinRoom(code, 'rejoined');
   });
 }
 
@@ -4012,16 +4110,16 @@ if (earMatchBtn) {
     if (isEarMatchActive) {
       stopSyncCheckSequence();
       bandSync.broadcastSyncCheckStop();
-      showToast('Ear-Match Loop stopped');
+      showToast(t('band.earMatchStoppedToast'));
       return;
     }
     if (engine.isPlaying || tapCalState.active || isCalibrating) {
-      showToast('Stop the metronome first to run Ear-Match');
+      showToast(t('band.stopEarMatchToast'));
       return;
     }
     const localTimes = bandSync.broadcastSyncCheck(16, 750, bandSync.isP2pActive ? 380 : 720, true);
     if (localTimes) {
-      playSyncCheckSequence(localTimes, 'Ear-Match Loop: nudge offset until clicks align', { isLoop: true });
+      playSyncCheckSequence(localTimes, t('band.earMatchRunningToast'), { isLoop: true });
     }
   });
 }
@@ -4223,6 +4321,16 @@ cueModeButtons.forEach((btn) => {
   });
 });
 
+if (langButtons && langButtons.length > 0) {
+  langButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.language = btn.dataset.lang;
+      applyLanguage(state.language);
+      savePreferences(state);
+    });
+  });
+}
+
 cueVoiceButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
     setStageCueVoice(btn.dataset.cueVoice);
@@ -4251,8 +4359,10 @@ if (previewCueBtn) {
     for (let i = 0; i < beats; i++) {
       engine.scheduleVoiceCueNumber(i + 1, bar2At + i * stepSec, stepSec);
     }
-    const voiceLabel = state.stageCueVoice === 'male' ? 'Male' : 'Female';
-    showToast(`Previewing ${voiceLabel} studio cues`, 2000);
+    const voiceLabel = state.stageCueVoice === 'male'
+      ? t('settings.voiceMale')
+      : t('settings.voiceFemale');
+    showToast(t('toast.previewingCue', { voice: voiceLabel }), 2000);
   });
 }
 
@@ -4370,7 +4480,7 @@ setlistSelect.addEventListener('change', () => {
 
 newSetlistBtn.addEventListener('click', () => {
   confirmUnsavedSongChanges(() => {
-    const name = window.prompt('New setlist name:', 'Gig Setlist');
+    const name = window.prompt(t('prompt.newSetlist'), t('band.newSetlistDefault'));
     if (!name || !name.trim()) return;
     const created = createSetlist(name.trim());
     setlistStore.setlists.push(created);
@@ -4385,7 +4495,7 @@ newSetlistBtn.addEventListener('click', () => {
 renameSetlistBtn.addEventListener('click', () => {
   const sl = getActiveSetlist();
   if (!sl) return;
-  const next = window.prompt('Rename setlist:', sl.name);
+  const next = window.prompt(t('prompt.renameSetlist'), sl.name);
   if (!next || !next.trim()) return;
   sl.name = next.trim().slice(0, 48);
   saveSetlistStore(setlistStore);
@@ -4398,7 +4508,7 @@ deleteSetlistBtn.addEventListener('click', () => {
   if (setlistStore.setlists.length <= 1) return;
   const sl = getActiveSetlist();
   confirmUnsavedSongChanges(() => {
-    if (!window.confirm(`Delete setlist "${sl.name}"?`)) return;
+    if (!window.confirm(t('confirm.deleteSetlist', { name: sl.name }))) return;
     setlistStore.setlists = setlistStore.setlists.filter((item) => item.id !== sl.id);
     setlistStore.activeSetlistId = setlistStore.setlists[0].id;
     activeSongIndex = -1;
@@ -4412,7 +4522,7 @@ addSongForm.addEventListener('submit', (e) => {
   e.preventDefault();
   const sl = getActiveSetlist();
   if (!sl) return;
-  const title = newSongTitleInput.value.trim() || `Song ${sl.songs.length + 1}`;
+  const title = newSongTitleInput.value.trim() || t('band.songDefault', { n: sl.songs.length + 1 });
   const song = sanitizeSong({
     title,
     bpm: state.bpm,
@@ -4429,19 +4539,19 @@ addSongForm.addEventListener('submit', (e) => {
   syncActiveSetlistIfLeader();
   renderSetlistUI();
   renderSongBar();
-  showToast(`Saved "${song.title}"`);
+  showToast(t('toast.savedSong', { title: song.title }));
 });
 
 shareSetlistBtn.addEventListener('click', () => {
   const sl = getActiveSetlist();
   if (!sl || sl.songs.length === 0) {
-    showToast('Add at least 1 song before sharing');
+    showToast(t('toast.addSongFirst'));
     return;
   }
   const url = buildSetlistShareUrl(sl);
   shareOrCopy(
-    `Synctronome Setlist: ${sl.name}`,
-    `Open "${sl.name}" (${sl.songs.length} songs) in Synctronome`,
+    t('share.setlistTitle', { name: sl.name }),
+    t('share.setlistText', { name: sl.name, n: sl.songs.length }),
     url
   );
 });
@@ -4457,7 +4567,7 @@ exportSetlistBtn.addEventListener('click', () => {
   a.download = `${sl.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'setlist'}.json`;
   a.click();
   URL.revokeObjectURL(url);
-  showToast('Exported JSON');
+  showToast(t('toast.exportedJson'));
 });
 
 importSetlistBtn.addEventListener('click', () => importFileInput.click());
@@ -4469,16 +4579,16 @@ importFileInput.addEventListener('change', async (e) => {
     const text = await file.text();
     const parsed = parseSetlistJson(text);
     if (!parsed) {
-      showToast('Invalid setlist JSON file');
+      showToast(t('toast.invalidJson'));
       return;
     }
     openImportModal(
       parsed,
-      'Import Setlist File?',
-      `"${parsed.name}" (${parsed.songs.length} songs)`
+      t('import.fileTitle'),
+      `"${parsed.name}" (${t('import.songCount', { n: parsed.songs.length, s: parsed.songs.length === 1 ? '' : 's' })})`
     );
   } catch {
-    showToast('Could not read file');
+    showToast(t('toast.cantReadFile'));
   }
 });
 
@@ -4546,21 +4656,21 @@ createRoomBtn.addEventListener('click', async () => {
     if (engine.isPlaying) {
       emitLeaderStateNow();
     }
-    showToast(`Room ${code} created · QR ready to scan`);
+    showToast(t('toast.roomCreated', { code }));
   }
 });
 
 joinRoomForm.addEventListener('submit', async (e) => {
   e.preventDefault();
-  await performJoinRoom(joinRoomInput.value, 'Joined');
+  await performJoinRoom(joinRoomInput.value, 'joined');
 });
 
 copyRoomLinkBtn.addEventListener('click', () => {
   if (!bandSync.roomCode) return;
   const url = getRoomInviteUrl(bandSync.roomCode);
   shareOrCopy(
-    `Join Synctronome BandRoom (${bandSync.roomCode})`,
-    `Join my synced BandRoom: ${bandSync.roomCode}`,
+    t('share.roomTitle', { code: bandSync.roomCode }),
+    t('share.roomText', { code: bandSync.roomCode }),
     url
   );
 });
@@ -4569,7 +4679,7 @@ leaveRoomBtn.addEventListener('click', () => {
   bandSync.leaveRoom();
   syncedSongTitle = '';
   renderSongBar();
-  showToast('Left BandRoom');
+  showToast(t('toast.leftRoom'));
 });
 
 claimLeaderBtn.addEventListener('click', () => {
@@ -4577,22 +4687,22 @@ claimLeaderBtn.addEventListener('click', () => {
   if (engine.isPlaying) {
     emitLeaderStateNow();
   }
-  showToast('You are now the Band Leader');
+  showToast(t('toast.nowLeader'));
 });
 
 pushSetlistRoomBtn.addEventListener('click', () => {
   const sl = getActiveSetlist();
   if (!sl || sl.songs.length === 0) {
-    showToast('Current setlist is empty');
+    showToast(t('toast.emptySetlist'));
     return;
   }
   bandSync.pushSetlistToRoom(sl);
-  showToast(`Sent "${sl.name}" to band`);
+  showToast(t('toast.sentSetlist', { name: sl.name }));
 });
 
 resyncNowBtn.addEventListener('click', () => {
   bandSync.resyncNow();
-  showToast('Re-syncing clock & phase...');
+  showToast(t('toast.resyncing'));
 });
 
 const TAP_CAL_INTERVAL_MS = 800; // 75 BPM: comfortable pulse & wide window for Bluetooth latency
@@ -4615,18 +4725,18 @@ function renderLeaderBtReminder(snap) {
 
   if (btDetectedOnSpeaker) {
     leaderBtReminder.dataset.mode = 'switch-bt';
-    leaderBtReminderText.textContent =
-      `Bluetooth detected ("${detectedOutputLabel}") — switch to your Bluetooth profile so you stay in sync with the band.`;
-    leaderBtActionBtn.textContent = 'Switch to BT';
+    leaderBtReminderText.textContent = t('cal.switchBtMsg', {
+      label: detectedOutputLabel,
+    });
+    leaderBtActionBtn.textContent = t('cal.switchToBt');
     leaderBtReminder.hidden = false;
     return;
   }
 
   if (snap.offsetProfile === 'bluetooth' && snap.latencyOffsetMs === -160 && !isLeaderBtCalibrated) {
     leaderBtReminder.dataset.mode = 'calibrate-bt';
-    leaderBtReminderText.textContent =
-      'Using default -160 ms for Bluetooth. Calibrate your own earbuds with 8-Tap (or Test 4 Beats + ±5 ms) so you stay locked with the band.';
-    leaderBtActionBtn.textContent = '8-Tap Calibrate';
+    leaderBtReminderText.textContent = t('cal.defaultBtMsg');
+    leaderBtActionBtn.textContent = t('band.cal8Tap');
     leaderBtReminder.hidden = false;
     return;
   }
@@ -4682,23 +4792,34 @@ function renderOffsetProfilesUI(snap) {
           (activeProfile?.deviceHint && activeProfile.deviceHint === normDetected)
       );
       linkOutputDeviceBtn.hidden = false;
-      linkOutputDeviceBtn.textContent = isLinkedHere ? 'Unlink Output' : 'Link Output';
+      linkOutputDeviceBtn.textContent = isLinkedHere
+        ? t('cal.unlinkOutput')
+        : t('cal.linkOutput');
       const routingSuffix = engine.supportsOutputRouting()
-        ? ' (app will also switch audio output automatically)'
+        ? t('band.routingSuffix')
         : '';
       outputDeviceDetectNote.textContent = isLinkedHere
-        ? `Detected "${detectedOutputLabel}" — linked to "${activeProfile.name}"${routingSuffix}.`
-        : `Detected "${detectedOutputLabel}". Tap "Link Output" to bind it to "${activeProfile?.name || 'this profile'}"${routingSuffix}.`;
+        ? t('band.detectedLinkedDesc', {
+            label: detectedOutputLabel,
+            name: activeProfile.name,
+            suffix: routingSuffix,
+          })
+        : t('band.detectedUnlinkedDesc', {
+            label: detectedOutputLabel,
+            name: activeProfile?.name || t('band.profileDefault'),
+            suffix: routingSuffix,
+          });
     } else if (canPickSink) {
       linkOutputDeviceBtn.hidden = false;
-      linkOutputDeviceBtn.textContent = activeProfile?.sinkId ? 'Change Output' : 'Pick Output';
+      linkOutputDeviceBtn.textContent = activeProfile?.sinkId
+        ? t('cal.changeOutput')
+        : t('cal.pickOutput');
       outputDeviceDetectNote.textContent = activeProfile?.deviceHint
-        ? `Linked to "${activeProfile.deviceHint}". Tap "Change Output" to pick a different speaker/headphone.`
-        : 'Tap "Pick Output" to link a speaker or headset directly to this profile.';
+        ? t('band.linkedPickDesc', { hint: activeProfile.deviceHint })
+        : t('band.pickOutputDesc');
     } else {
       linkOutputDeviceBtn.hidden = true;
-      outputDeviceDetectNote.textContent =
-        'Auto-detect unavailable on this browser (e.g. iOS Safari) — tap a profile above when switching headphones.';
+      outputDeviceDetectNote.textContent = t('cal.noAutoDetect');
     }
   }
 }
@@ -4759,13 +4880,13 @@ async function refreshAudioOutputDetection({ autoSwitch = false } = {}) {
       const matched = bandSync.matchProfileForDevice(nextLabel, nextSinkId);
       if (matched && matched.id !== currentProfileId) {
         bandSync.setOffsetProfile(matched.id);
-        showToast(`Output detected: ${matched.name}`);
+        showToast(t('band.detectedOutput', { name: matched.name }));
       } else if (!matched && isLikelyBluetoothLabel(nextLabel) && currentProfileId === 'speaker') {
         bandSync.setOffsetProfile('bluetooth');
-        showToast(`Bluetooth detected (${nextLabel}) — switched to Bluetooth profile`, 2800);
+        showToast(t('band.detectedBtSwitch', { label: nextLabel }), 2800);
       } else if (!matched && !isLikelyBluetoothLabel(nextLabel) && currentProfileId === 'bluetooth') {
         bandSync.setOffsetProfile('speaker');
-        showToast(`Output switched to Speaker / Wired (${nextLabel})`, 2800);
+        showToast(t('band.detectedSpkSwitch', { label: nextLabel }), 2800);
       }
       lastAutoMatchedOutputKey = outputKey;
     } else if (!outputKey) {
@@ -4787,8 +4908,8 @@ if (navigator.mediaDevices?.addEventListener) {
 
 if (addOffsetProfileBtn) {
   addOffsetProfileBtn.addEventListener('click', () => {
-    const suggestion = detectedOutputLabel || 'AirPods / Buds';
-    const name = window.prompt('New listener profile name (e.g. AirPods Pro, Sony Buds):', suggestion);
+    const suggestion = detectedOutputLabel || t('band.airpodsSuggestion');
+    const name = window.prompt(t('prompt.newProfile'), suggestion);
     if (!name || !name.trim()) return;
     const created = bandSync.addOffsetProfile(
       name,
@@ -4797,10 +4918,10 @@ if (addOffsetProfileBtn) {
       detectedOutputSinkId
     );
     if (!created) {
-      showToast('Maximum number of profiles reached');
+      showToast(t('band.maxProfiles'));
       return;
     }
-    showToast(`Created profile "${created.name}"`);
+    showToast(t('band.createdProfile', { name: created.name }));
   });
 }
 
@@ -4808,10 +4929,10 @@ if (renameOffsetProfileBtn) {
   renameOffsetProfileBtn.addEventListener('click', () => {
     const active = bandSync.getSnapshot().activeOffsetProfile;
     if (!active || active.builtIn) return;
-    const next = window.prompt('Rename listener profile:', active.name);
+    const next = window.prompt(t('prompt.renameProfile'), active.name);
     if (!next || !next.trim()) return;
     bandSync.renameOffsetProfile(active.id, next);
-    showToast(`Renamed to "${next.trim()}"`);
+    showToast(t('toast.renamedTo', { title: next.trim() }));
   });
 }
 
@@ -4819,9 +4940,9 @@ if (deleteOffsetProfileBtn) {
   deleteOffsetProfileBtn.addEventListener('click', () => {
     const active = bandSync.getSnapshot().activeOffsetProfile;
     if (!active || active.builtIn) return;
-    if (!window.confirm(`Delete profile "${active.name}"?`)) return;
+    if (!window.confirm(t('confirm.deleteProfile', { name: active.name }))) return;
     bandSync.deleteOffsetProfile(active.id);
-    showToast(`Deleted "${active.name}"`);
+    showToast(t('band.deletedProfile', { name: active.name }));
   });
 }
 
@@ -4838,10 +4959,10 @@ if (linkOutputDeviceBtn) {
       try {
         const picked = await navigator.mediaDevices.selectAudioOutput();
         if (!picked) return;
-        const pickedLabel = cleanAudioOutputLabel(picked.label) || 'Selected Output';
+        const pickedLabel = cleanAudioOutputLabel(picked.label) || t('band.selectedOutput');
         bandSync.bindDeviceHintToActiveProfile(pickedLabel, picked.deviceId || '');
         await engine.setOutputSinkId(picked.deviceId || '');
-        showToast(`Linked & routed "${pickedLabel}" to "${active.name}"`);
+        showToast(t('band.linkedRouted', { label: pickedLabel, name: active.name }));
       } catch {
         // User cancelled output selection
       }
@@ -4866,8 +4987,8 @@ if (linkOutputDeviceBtn) {
     }
     showToast(
       isLinkedHere
-        ? `Unlinked "${detectedOutputLabel}"`
-        : `Linked "${detectedOutputLabel}" to "${active.name}"`
+        ? t('band.unlinkedOutput', { label: detectedOutputLabel })
+        : t('band.linkedOutput', { label: detectedOutputLabel, name: active.name })
     );
   });
 }
@@ -4903,14 +5024,14 @@ function stopTapCalibration({ cancelled = false } = {}) {
   if (tapCalPad) {
     tapCalPad.classList.add('is-countin');
     tapCalPad.classList.remove('is-pressed');
-    tapCalPad.textContent = 'LISTEN...';
+    tapCalPad.textContent = t('band.listen');
   }
   if (tapCalBtn) {
     tapCalBtn.hidden = false;
     tapCalBtn.disabled = isCalibrating;
   }
   if (cancelled && tapCalStatus) {
-    tapCalStatus.textContent = 'Count-in 1/4 — listen to the beat...';
+    tapCalStatus.textContent = t('cal.tapCancelled');
   }
 }
 
@@ -4940,7 +5061,7 @@ async function startTapCalibration() {
       releaseWakeLock();
       renderPlayState();
     } else {
-      showToast('Stop the metronome first to calibrate');
+      showToast(t('cal.stopFirst'));
       return;
     }
   }
@@ -4972,10 +5093,10 @@ async function startTapCalibration() {
   if (tapCalPanel) tapCalPanel.hidden = false;
   if (tapCalPad) {
     tapCalPad.classList.add('is-countin');
-    tapCalPad.textContent = 'LISTEN (4)';
+    tapCalPad.textContent = t('cal.listenCount', { n: TAP_CAL_COUNTIN_BEATS });
   }
   if (tapCalStatus) {
-    tapCalStatus.textContent = 'Count-in 1/4 — listen to the beat...';
+    tapCalStatus.textContent = t('cal.countInListen', { beat: 1, total: TAP_CAL_COUNTIN_BEATS });
   }
   if (tapCalPanel || tapCalCard) {
     requestAnimationFrame(() => {
@@ -4992,10 +5113,13 @@ async function startTapCalibration() {
       tapCalState.rafId = null;
       if (tapCalPad) {
         tapCalPad.classList.remove('is-countin');
-        tapCalPad.textContent = 'TAP WITH SOUND';
+        tapCalPad.textContent = t('cal.tapWithSound');
       }
       if (tapCalStatus) {
-        tapCalStatus.textContent = `Tap in time with the sound (${tapCalState.tapErrorsMs.length}/${TAP_CAL_TARGET_TAPS})`;
+        tapCalStatus.textContent = t('cal.tapProgress', {
+          cur: tapCalState.tapErrorsMs.length,
+          total: TAP_CAL_TARGET_TAPS,
+        });
       }
       return;
     }
@@ -5007,9 +5131,12 @@ async function startTapCalibration() {
       if (beatIdx !== tapCalState.lastCountInBeat) {
         tapCalState.lastCountInBeat = beatIdx;
         const remaining = TAP_CAL_COUNTIN_BEATS - beatIdx;
-        if (tapCalPad) tapCalPad.textContent = `LISTEN (${remaining})`;
+        if (tapCalPad) tapCalPad.textContent = t('cal.listenCount', { n: remaining });
         if (tapCalStatus) {
-          tapCalStatus.textContent = `Count-in ${beatIdx + 1}/${TAP_CAL_COUNTIN_BEATS} — listen to the beat...`;
+          tapCalStatus.textContent = t('cal.countInListen', {
+            beat: beatIdx + 1,
+            total: TAP_CAL_COUNTIN_BEATS,
+          });
         }
       }
     }
@@ -5035,9 +5162,9 @@ async function startTapCalibration() {
     if (now > lastBeatMs + 480) {
       stopTapCalibration({ cancelled: true });
       if (tapCalResult) {
-        tapCalResult.textContent = `Timed out before ${TAP_CAL_TARGET_TAPS} taps — tap Start and follow the steady beat.`;
+        tapCalResult.textContent = t('cal.timedOut', { total: TAP_CAL_TARGET_TAPS });
       }
-      showToast('Calibration timed out — try again');
+      showToast(t('cal.timedOutToast'));
     }
   };
 
@@ -5051,7 +5178,7 @@ function recordTapCalTap(tapPerfMs) {
   const firstTapBeatMs = tapCalState.beatPerfTimes[TAP_CAL_COUNTIN_BEATS];
   if (tapPerfMs < firstTapBeatMs - 160) {
     if (tapCalStatus) {
-      tapCalStatus.textContent = 'Count-in — start tapping after beat 4';
+      tapCalStatus.textContent = t('cal.startAfter4');
     }
     return;
   }
@@ -5085,13 +5212,16 @@ function recordTapCalTap(tapPerfMs) {
   }
 
   if (tapCalStatus) {
-    tapCalStatus.textContent = `Tap in time with the sound (${count}/${TAP_CAL_TARGET_TAPS})`;
+    tapCalStatus.textContent = t('cal.tapProgress', {
+      cur: count,
+      total: TAP_CAL_TARGET_TAPS,
+    });
   }
 
   if (count >= TAP_CAL_TARGET_TAPS) {
     const { median, spread, usedCount } = computeFilteredMedianAndSpread(tapCalState.tapErrorsMs);
     const finalOffset = Math.max(-450, Math.min(450, Math.round(-median)));
-    const activeName = bandSync.getSnapshot().activeOffsetProfile?.name || 'Profile';
+    const activeName = bandSync.getSnapshot().activeOffsetProfile?.name || t('band.profileDefault');
 
     stopTapCalibration();
     if (bandSync.getSnapshot().offsetProfile !== 'speaker') {
@@ -5101,11 +5231,17 @@ function recordTapCalTap(tapPerfMs) {
 
     const sign = finalOffset > 0 ? '+' : '';
     const outlierNote =
-      usedCount < TAP_CAL_TARGET_TAPS ? ` (${usedCount}/${TAP_CAL_TARGET_TAPS} kept)` : '';
+      usedCount < TAP_CAL_TARGET_TAPS ? ` (${usedCount}/${TAP_CAL_TARGET_TAPS})` : '';
     if (tapCalResult) {
-      tapCalResult.textContent = `Calibrated "${activeName}": ${sign}${finalOffset} ms${outlierNote} · spread ${spread}ms. Nudge ±5ms above if needed.`;
+      tapCalResult.textContent = t('cal.calibratedMsg', {
+        name: activeName,
+        sign,
+        ms: finalOffset,
+        note: outlierNote,
+        spread,
+      });
     }
-    showToast(`Calibrated "${activeName}": ${sign}${finalOffset} ms`);
+    showToast(t('cal.calibratedToast', { name: activeName, sign, ms: finalOffset }));
   }
 }
 
@@ -5142,7 +5278,7 @@ if (leaderBtActionBtn && leaderBtReminder) {
         ? bandSync.matchProfileForDevice(detectedOutputLabel, detectedOutputSinkId)
         : null;
       bandSync.setOffsetProfile(matched?.id || 'bluetooth');
-      showToast('Switched to Bluetooth profile');
+      showToast(t('band.switchedToBt'));
     } else {
       setSecondaryCalOpen(true, { scroll: false });
       startTapCalibration();
@@ -5211,11 +5347,11 @@ async function beginMicCaptureWithAmbient() {
 async function runLeaderBtCalibration() {
   if (isCalibrating) return;
   if (!bandSync.isConnected || !bandSync.isLeader || bandSync.peers.size === 0) {
-    showToast('Connect with a bandmate first');
+    showToast(t('cal.connectFirst'));
     return;
   }
   if (engine.isPlaying || bandSync.isLeaderPlaying) {
-    showToast('Stop the metronome first to calibrate');
+    showToast(t('cal.stopFirst'));
     return;
   }
 
@@ -5239,7 +5375,7 @@ async function runLeaderBtCalibration() {
     const routed = await engine.setOutputSinkId(targetSpeakerSink);
     if (routed.ok) {
       bandSync.setOffsetProfile('speaker');
-      showToast('Auto-switched Leader to Speaker for TweetSync', 2200);
+      showToast(t('band.autoSwitchedLeaderSpk'), 2200);
     } else {
       isTemporarySinkOverride = false;
       autoSwitchedFromProfileId = '';
@@ -5250,19 +5386,17 @@ async function runLeaderBtCalibration() {
   if (!autoSwitchedFromProfileId && detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel)) {
     if (btAutoCalStatus) {
       btAutoCalStatus.dataset.calibrated = '0';
-      btAutoCalStatus.textContent =
-        `Detected Bluetooth ("${detectedOutputLabel}") on Leader. Turn OFF Bluetooth on this Leader phone first (use Speaker + Mic).`;
+      btAutoCalStatus.textContent = t('band.btOffLeaderDesc', { label: detectedOutputLabel });
     }
-    showToast('Turn OFF Bluetooth on Leader phone first', 3000);
+    showToast(t('band.btOffLeaderToast'), 3000);
     return;
   }
   if (snapAfterRoute.offsetProfile === 'bluetooth' || Math.abs(bandSync.latencyOffsetMs) > 40) {
     if (btAutoCalStatus) {
       btAutoCalStatus.dataset.calibrated = '0';
-      btAutoCalStatus.textContent =
-        'Leader profile must be Speaker / Wired (0 ms) with Bluetooth OFF before calibrating a bandmate.';
+      btAutoCalStatus.textContent = t('band.leaderNeedSpkDesc');
     }
-    showToast('Switch Leader to Speaker (0 ms) & turn off BT', 3000);
+    showToast(t('band.leaderNeedSpkToast'), 3000);
     return;
   }
 
@@ -5292,11 +5426,11 @@ async function runLeaderBtCalibration() {
     btAutoCalStatus.dataset.calibrated = '0';
     btAutoCalStatus.textContent = isSpeakerMode
       ? targets.length > 1
-        ? `Opening Leader mic for ${targets.length} speaker phones...`
-        : `Opening Leader mic & preparing Speaker TweetSync for ${targets[0].name}...`
+        ? t('band.openMicSpkBatch', { n: targets.length })
+        : t('band.openMicSpkOne', { name: targets[0].name })
       : targets.length > 1
-      ? `Opening Leader mic for ${targets.length} bandmates (keep earbuds clustered 1–3 cm from mic)...`
-      : `Opening Leader mic & preparing BT TweetSync for ${targets[0].name}...`;
+      ? t('band.openMicBtBatch', { n: targets.length })
+      : t('band.openMicBtOne', { name: targets[0].name });
   }
   engine.unlockAudio();
 
@@ -5321,24 +5455,28 @@ async function runLeaderBtCalibration() {
       const now = performance.now();
       if (!plan.isBatch) {
         btAutoCalStatus.textContent = isSpeakerMode
-          ? `Listening to Leader + ${targets[0].name} speaker tweets (~3.5s)...`
-          : `Hold ${targets[0].name}'s BT earbud 1–2 cm from this phone's mic (~3.5s)...`;
+          ? t('band.listenSpkOne', { name: targets[0].name })
+          : t('band.listenBtOne', { name: targets[0].name });
         return;
       }
       if (now < plan.leaderTimes[2] + 500) {
-        btAutoCalStatus.textContent = `Listening: Leader reference (1/${targets.length + 1})...`;
+        btAutoCalStatus.textContent = t('band.listenLeaderRef', { total: targets.length + 1 });
         return;
       }
       for (let i = 0; i < plan.targetPlans.length; i++) {
         const tp = plan.targetPlans[i];
         if (now <= tp.times[2] + 520) {
-          btAutoCalStatus.textContent = `Listening: ${tp.name} (${i + 2}/${targets.length + 1})...`;
+          btAutoCalStatus.textContent = t('band.listenPeerIdx', {
+            name: tp.name,
+            idx: i + 2,
+            total: targets.length + 1,
+          });
           return;
         }
       }
       btAutoCalStatus.textContent = isSpeakerMode
-        ? 'Analyzing speaker timings...'
-        : 'Analyzing all earbuds...';
+        ? t('band.analyzingSpk')
+        : t('band.analyzingBt');
     };
     updateProgressText();
     if (plan.isBatch) {
@@ -5389,10 +5527,9 @@ async function runLeaderBtCalibration() {
 
     if (leaderDelays.length < 2) {
       if (btAutoCalStatus) {
-        btAutoCalStatus.textContent =
-          'Could not detect Leader reference clicks cleanly. Move to a quieter spot and turn up Leader speaker.';
+        btAutoCalStatus.textContent = t('band.leaderClicksQuiet');
       }
-      showToast('Leader reference clicks too quiet');
+      showToast(t('band.leaderClicksQuietToast'));
       return;
     }
 
@@ -5413,7 +5550,7 @@ async function runLeaderBtCalibration() {
         }
       }
       if (memberDelays.length < 2) {
-        summaryParts.push(`${tp.name}: too quiet`);
+        summaryParts.push(`${tp.name}: ${t('band.tooQuietShort')}`);
         continue;
       }
       const { median: memberMedianDelay, spread: memberSpread } = computeMedianAndSpread(memberDelays);
@@ -5432,40 +5569,48 @@ async function runLeaderBtCalibration() {
     }
 
     if (calibratedCount === 0) {
+      const summary = summaryParts.join(' · ');
       if (btAutoCalStatus) {
         btAutoCalStatus.textContent = isSpeakerMode
-          ? `Could not hear speaker tweets (${summaryParts.join(' · ')}). Keep phones side-by-side on open speakers & arm audio first.`
+          ? t('band.noSpkDetected', { summary })
           : plan.isBatch
-          ? `No earbuds detected (${summaryParts.join(' · ')}). Hold earbuds 1–3 cm from mic & arm audio first.`
-          : `Could not detect ${targets[0].name}'s earbud clicks. Hold the earbud closer to the mic (1–2 cm) and ensure ${targets[0].name} tapped Test & Arm BT Sound.`;
+          ? t('band.noBtBatchDetected', { summary })
+          : t('band.noBtOneDetected', { name: targets[0].name });
       }
-      showToast(isSpeakerMode ? 'TweetSync failed — speakers too quiet' : 'TweetSync failed — earbuds not detected');
+      showToast(isSpeakerMode ? t('band.failSpkToast') : t('band.failBtToast'));
       return;
     }
 
     if (btAutoCalStatus) {
       btAutoCalStatus.dataset.calibrated = '1';
       const baseSummary = plan.isBatch
-        ? `Batch (${calibratedCount}/${plan.targetPlans.length}): ${summaryParts.join(' · ')}`
-        : `Sent to ${summaryParts[0]}`;
+        ? t('band.batchResult', {
+            done: calibratedCount,
+            total: plan.targetPlans.length,
+            summary: summaryParts.join(' · '),
+          })
+        : t('band.singleResult', { summary: summaryParts[0] });
       btAutoCalStatus.textContent = isSpeakerMode
         ? baseSummary
-        : `${baseSummary} — Wearing BT earbuds too? Reconnect yours & calibrate with 8-Tap below.`;
+        : t('band.btResultHint', { base: baseSummary });
     }
     showToast(
       plan.isBatch
-        ? `Calibrated ${calibratedCount}/${plan.targetPlans.length} bandmates`
-        : `Calibrated ${summaryParts[0]}`,
+        ? t('band.calibratedBatchToast', {
+            done: calibratedCount,
+            total: plan.targetPlans.length,
+          })
+        : t('band.calibratedOneToast', { summary: summaryParts[0] }),
       3200
     );
   } catch (err) {
     if (btAutoCalStatus) {
       btAutoCalStatus.textContent =
         err?.name === 'NotAllowedError'
-          ? 'Microphone permission denied. Enable mic access on Leader phone.'
-          : `TweetSync error: ${err?.message || 'Mic unavailable'}`;
+          ? t('band.micDenied')
+          : t('band.micError', { msg: err?.message || t('cal.micUnavailable') });
     }
-    showToast('Microphone unavailable for TweetSync');
+    showToast(t('cal.micUnavailable'));
   } finally {
     if (progressTimer) clearInterval(progressTimer);
     btCalAbortFn = null;
@@ -5486,15 +5631,15 @@ async function runLeaderBtCalibration() {
 async function runAcousticCalibration() {
   if (isCalibrating) return;
   if (!bandSync.isConnected || bandSync.isLeader) {
-    showToast('Run TweetSync · Room Speakers + Mic on a Follower phone');
+    showToast(t('band.runOnFollowerToast'));
     return;
   }
   if (!bandSync.hasClockSync) {
-    showToast('Waiting for clock sync...');
+    showToast(t('band.waitClockToast'));
     return;
   }
   if (engine.isPlaying || bandSync.isLeaderPlaying) {
-    showToast('Stop the metronome first to run TweetSync');
+    showToast(t('band.stopMetronomeTweetToast'));
     return;
   }
 
@@ -5502,9 +5647,8 @@ async function runAcousticCalibration() {
   const snap = bandSync.getSnapshot();
   if (snap.offsetProfile === 'bluetooth' || (detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel))) {
     autoCalibrateStatus.dataset.calibrated = '0';
-    autoCalibrateStatus.textContent =
-      'Turn OFF Bluetooth and switch to Speaker / Wired before running TweetSync · Room Speakers + Mic.';
-    showToast('Use open phone speakers (not Bluetooth)', 3000);
+    autoCalibrateStatus.textContent = t('band.turnOffBtFollowerDesc');
+    showToast(t('band.useOpenSpkToast'), 3000);
     return;
   }
 
@@ -5514,7 +5658,7 @@ async function runAcousticCalibration() {
   isCalibrating = true;
   autoCalibrateBtn.disabled = true;
   autoCalibrateStatus.dataset.calibrated = '0';
-  autoCalibrateStatus.textContent = 'Requesting microphone & listening to room...';
+  autoCalibrateStatus.textContent = t('band.reqMicListening');
   engine.unlockAudio();
 
   let recorder = null;
@@ -5531,8 +5675,7 @@ async function runAcousticCalibration() {
     bandSync.sendCalibrationChirps(masterTimes);
     followerLocalTimes.forEach((t) => engine.scheduleCalibrationChirp(t));
 
-    autoCalibrateStatus.textContent =
-      'Listening to 6 alternating tweets (~3s)... Keep phones side-by-side.';
+    autoCalibrateStatus.textContent = t('band.listening6Tweets');
 
     const waitMs = Math.max(400, followerLocalTimes[2] + 500 - performance.now());
     await new Promise((r) => setTimeout(r, waitMs));
@@ -5568,17 +5711,15 @@ async function runAcousticCalibration() {
     }
 
     if (pairOffsets.length < 2) {
-      autoCalibrateStatus.textContent =
-        'Could not hear enough tweets. Turn up both speakers, place phones side-by-side, and try again.';
-      showToast('TweetSync failed — tweets too quiet');
+      autoCalibrateStatus.textContent = t('band.notEnoughTweetsDesc');
+      showToast(t('band.tweetsTooQuietToast'));
       return;
     }
 
     const { median: medianMs, spread: spreadMs } = computeMedianAndSpread(pairOffsets);
     if (spreadMs > 45) {
-      autoCalibrateStatus.textContent =
-        `Room noise / mismatch too high (spread ${spreadMs} ms). Move to a quieter spot, keep phones steady side-by-side, and retry.`;
-      showToast(`Noisy measurement (spread ${spreadMs}ms) — try again`, 3200);
+      autoCalibrateStatus.textContent = t('band.noisySpreadDesc', { spread: spreadMs });
+      showToast(t('band.noisySpreadToast', { spread: spreadMs }), 3200);
       return;
     }
 
@@ -5587,14 +5728,19 @@ async function runAcousticCalibration() {
     bandSync.setLatencyOffsetMs(finalOffset);
     autoCalibrateStatus.dataset.calibrated = '1';
     const sign = finalOffset > 0 ? '+' : '';
-    autoCalibrateStatus.textContent = `TweetSync: ${sign}${finalOffset} ms (${pairOffsets.length}/3 pairs · spread ${spreadMs}ms)`;
-    showToast(`TweetSync calibrated: ${sign}${finalOffset} ms`);
+    autoCalibrateStatus.textContent = t('band.tweetSyncResultSummary', {
+      sign,
+      ms: finalOffset,
+      matched: pairOffsets.length,
+      spread: spreadMs,
+    });
+    showToast(t('band.tweetSyncDoneToast', { sign, ms: finalOffset }));
   } catch (err) {
     autoCalibrateStatus.textContent =
       err?.name === 'NotAllowedError'
-        ? 'Microphone permission denied. Enable mic access or use the -20/+20 nudge buttons above.'
-        : `TweetSync error: ${err?.message || 'Mic unavailable'}`;
-    showToast('Microphone unavailable for TweetSync');
+        ? t('band.micDeniedFollower')
+        : t('band.micError', { msg: err?.message || t('cal.micUnavailable') });
+    showToast(t('cal.micUnavailable'));
   } finally {
     if (recorder) recorder.stop();
     isCalibrating = false;
@@ -5623,13 +5769,13 @@ if (btCalPeerSelect) {
 if (btArmTestBtn) {
   btArmTestBtn.addEventListener('click', async () => {
     if (engine.isPlaying) {
-      showToast('Stop playback first to test BT sound');
+      showToast(t('band.stopPlayBtToast'));
       return;
     }
     engine.unlockAudio();
     const ok = await engine.ensureRunning(220);
     if (!ok) {
-      showToast('Could not start audio — check silent mode / permissions');
+      showToast(t('play.audioBlocked'));
       return;
     }
     const now = performance.now();
@@ -5637,10 +5783,9 @@ if (btArmTestBtn) {
     engine.scheduleCalibrationChirp(now + 260);
     if (btAutoCalStatus) {
       btAutoCalStatus.dataset.calibrated = '0';
-      btAutoCalStatus.textContent =
-        "BT Sound armed! Did you hear the beep in your earbud? Hold it 1–2 cm from Leader's mic and let Leader start.";
+      btAutoCalStatus.textContent = t('band.btArmedDesc');
     }
-    showToast('BT Sound armed · Test beep sent', 2400);
+    showToast(t('band.btArmedToast'), 2400);
   });
 }
 autoCalibrateBtn.addEventListener('click', runAcousticCalibration);
@@ -5775,11 +5920,11 @@ function handleIncomingHash() {
     if (decoded) {
       openImportModal(
         decoded,
-        'Import Shared Setlist?',
-        `"${decoded.name}" (${decoded.songs.length} song${decoded.songs.length === 1 ? '' : 's'})`
+        t('import.urlTitle'),
+        `"${decoded.name}" (${t('import.songCount', { n: decoded.songs.length, s: decoded.songs.length === 1 ? '' : 's' })})`
       );
     } else {
-      showToast('Invalid shared setlist link');
+      showToast(t('toast.invalidShareLink'));
     }
     return true;
   } else if (hash.startsWith('#room=')) {
@@ -5788,7 +5933,7 @@ function handleIncomingHash() {
     if (code.length >= 3) {
       joinRoomInput.value = code;
       openSyncSheet('room');
-      showToast(`Tap "Join & Arm" to enter room ${code}`, 3200);
+      showToast(t('toast.tapJoinArmHash', { code }), 3200);
     }
     return true;
   }
@@ -5802,24 +5947,16 @@ window.addEventListener('hashchange', handleIncomingHash);
 // ============================================================================
 if (appVersionBadge) appVersionBadge.textContent = APP_VERSION;
 if (creditVersionText) creditVersionText.textContent = APP_VERSION;
-if (launchSplashSub) launchSplashSub.textContent = `PRECISION BAND METRONOME · ${APP_VERSION}`;
-buildSoundGrid();
-buildPatternGrid();
+if (launchSplashSub) launchSplashSub.textContent = t('splash.sub', { ver: APP_VERSION });
+applyLanguage(state.language);
 syncEngineWithState();
 applyTheme(state.theme);
 renderBpm();
 renderBeatsCount();
-renderPattern();
-renderSound();
 renderVolumeAndPower();
-renderFlashMode();
 renderStepMeterVisibility();
 renderStageRamp();
-renderStageCueMode();
 renderStageLock();
-renderSetlistUI();
-renderSongBar();
-renderSyncUI(bandSync.getSnapshot());
 renderPlayState();
 const hasIncomingHash = handleIncomingHash();
 if (!hasIncomingHash) {

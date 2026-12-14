@@ -414,9 +414,17 @@ export class MetronomeEngine {
     // Smoothed AudioContext.currentTime <-> performance.now() offset (reduces render-quantum jitter)
     this._smoothedAudioOffsetSec = null;
 
-    // 1-bar tempo ramp transition state (Stage Mode)
+    // Stage Mode transition & live verbal cues ('off' | 'count' | 'full', voice: 'female' | 'male')
+    this.voiceCueMode = 'off';
+    this.voiceCueGender = 'female';
+    this._voiceCueCache = { female: new Map(), male: new Map() };
+    this._voiceCueLoading = { female: null, male: null };
+
+    // Tempo ramp transition & live count-in overlay state (Stage Mode)
     this.pendingTransition = null;
     this.activeRamp = null;
+    this.pendingCountOverlay = null;
+    this.activeCountOverlay = null;
   }
 
   ensureAudioContext() {
@@ -952,6 +960,8 @@ export class MetronomeEngine {
     this.isPlaying = false;
     this.pendingTransition = null;
     this.activeRamp = null;
+    this.pendingCountOverlay = null;
+    this.activeCountOverlay = null;
     this._stopClock();
     if (!this.keepAliveInRoom) {
       this._stopSilentIOSAudio();
@@ -1024,6 +1034,140 @@ export class MetronomeEngine {
 
   setAccentPower(power) {
     this.accentPower = Math.max(0, Math.min(1, power));
+  }
+
+  setVoiceCueMode(mode) {
+    this.voiceCueMode = mode && mode !== 'off' ? 'on' : 'off';
+    if (this.voiceCueMode !== 'off' && this.audioCtx) {
+      this.preloadVoiceCues(this.voiceCueGender);
+    }
+  }
+
+  setVoiceCueGender(gender) {
+    this.voiceCueGender = gender === 'male' ? 'male' : 'female';
+    if (this.voiceCueMode !== 'off' && this.audioCtx) {
+      this.preloadVoiceCues(this.voiceCueGender);
+    }
+  }
+
+  preloadVoiceCues(gender = this.voiceCueGender) {
+    const v = gender === 'male' ? 'male' : 'female';
+    if (this._voiceCueLoading[v] || typeof fetch !== 'function') {
+      return this._voiceCueLoading[v] || Promise.resolve();
+    }
+    const AudioCtx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+    if (!this.audioCtx && !AudioCtx) {
+      return Promise.resolve();
+    }
+    const ctx = this.ensureAudioContext();
+    const cache = this._voiceCueCache[v];
+    const keys = [
+      '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12',
+      'music', 'verse', 'chorus', 'bridge', 'ending',
+      'ready', 'bars',
+    ];
+    this._voiceCueLoading[v] = Promise.all(
+      keys.map(async (key) => {
+        if (cache.has(key)) return;
+        try {
+          const res = await fetch(`./audio/cues/${v}/${key}.mp3`);
+          if (!res.ok) return;
+          const arr = await res.arrayBuffer();
+          const audioBuf = await ctx.decodeAudioData(arr);
+          const ch = audioBuf.getChannelData(0);
+          const sr = audioBuf.sampleRate || 24000;
+          let firstIdx = 0;
+          while (firstIdx < ch.length && Math.abs(ch[firstIdx]) < 0.012) {
+            firstIdx += 1;
+          }
+          const preRoll = Math.round(sr * 0.006);
+          const trimmedStart = firstIdx >= ch.length ? 0 : Math.max(0, firstIdx - preRoll);
+          const offsetSec = trimmedStart / sr;
+          const durationSec = Math.max(0.06, audioBuf.duration - offsetSec);
+          cache.set(key, { buffer: audioBuf, offsetSec, durationSec });
+        } catch {
+          // Ignore individual cue load errors
+        }
+      })
+    ).catch(() => {});
+    return this._voiceCueLoading[v];
+  }
+
+  scheduleVoiceCueClip(key, audioTime, maxDurSec = 1.2) {
+    const v = this.voiceCueGender === 'male' ? 'male' : 'female';
+    const entry = this._voiceCueCache[v]?.get(String(key));
+    if (!entry || !this.audioCtx || !this.masterGain) return false;
+    const playDur = Math.max(0.08, Math.min(entry.durationSec, maxDurSec));
+    const safeAt = Math.max(this.audioCtx.currentTime + 0.005, audioTime);
+    const src = this.audioCtx.createBufferSource();
+    src.buffer = entry.buffer;
+    const cueGain = this.audioCtx.createGain();
+    cueGain.gain.setValueAtTime(1.18, safeAt);
+    const fadeStart = safeAt + Math.max(0.04, playDur - 0.025);
+    cueGain.gain.setValueAtTime(1.18, fadeStart);
+    cueGain.gain.linearRampToValueAtTime(0.0001, safeAt + playDur);
+    src.connect(cueGain);
+    cueGain.connect(this.masterGain);
+    src.start(safeAt, entry.offsetSec, playDur);
+    return true;
+  }
+
+  scheduleVoiceCueNumber(num, audioTime, maxDurSec = 0.5) {
+    const n = Math.max(1, Math.min(12, Math.round(Number(num) || 1)));
+    return this.scheduleVoiceCueClip(String(n), audioTime, maxDurSec * 0.94);
+  }
+
+  async playImmediateVoiceCue(key, targetAudioTime = null) {
+    await this.preloadVoiceCues(this.voiceCueGender);
+    if (!this.audioCtx) return false;
+    const at = Number.isFinite(targetAudioTime)
+      ? Math.max(this.audioCtx.currentTime + 0.01, targetAudioTime)
+      : this.audioCtx.currentTime + 0.015;
+    return this.scheduleVoiceCueClip(key, at, 1.4);
+  }
+
+  armCountOverlay(totalBeats, { targetAbsBeat = null, leadWord = null } = {}) {
+    const count = Math.max(1, Math.min(12, Math.round(Number(totalBeats) || this.beatsPerBar)));
+    const cleanWord = leadWord ? String(leadWord) : null;
+    if (Number.isFinite(targetAbsBeat)) {
+      this.pendingCountOverlay = {
+        targetAbsBeat: Math.round(targetAbsBeat),
+        totalBeats: count,
+        leadWord: cleanWord,
+      };
+    } else {
+      this.pendingCountOverlay = null;
+      this.activeCountOverlay = {
+        stepIndex: 0,
+        totalBeats: count,
+        leadWord: cleanWord,
+      };
+    }
+  }
+
+  _scheduleRampVoiceCue(stepIndex, stepBeatDur, audioTime) {
+    if (!this.activeRamp) return;
+    const bpb = Math.max(1, this.beatsPerBar);
+    const totalBars = Math.max(1, Math.round(this.activeRamp.totalBeats / bpb));
+    const barIdx = Math.floor(stepIndex / bpb);
+    const barsLeft = totalBars - barIdx;
+    const beatInBar = stepIndex % bpb;
+
+    if (barsLeft <= 1) {
+      this.scheduleVoiceCueNumber(beatInBar + 1, audioTime, stepBeatDur);
+    } else if (barsLeft === 2 || barsLeft === 3) {
+      if (beatInBar === 0) {
+        this.scheduleVoiceCueClip(String(barsLeft), audioTime, stepBeatDur * 0.94);
+      } else if (beatInBar === 1) {
+        this.scheduleVoiceCueClip('bars', audioTime, stepBeatDur * 0.94);
+      } else {
+        this.scheduleVoiceCueNumber(beatInBar + 1, audioTime, stepBeatDur);
+      }
+    } else if (beatInBar === 0) {
+      this.scheduleVoiceCueClip('ready', audioTime, stepBeatDur * 0.94);
+    } else {
+      this.scheduleVoiceCueNumber(beatInBar + 1, audioTime, stepBeatDur);
+    }
   }
 
   // Play a short preview click when selecting a voice while stopped
@@ -1279,7 +1423,7 @@ export class MetronomeEngine {
           this.setAccentPower(nextCfg.accentPower);
           this.currentBeat = 0;
 
-          if (startBpm !== nextCfg.bpm) {
+          if (startBpm !== nextCfg.bpm || this.voiceCueMode !== 'off') {
             this.activeRamp = {
               startBpm,
               targetBpm: nextCfg.bpm,
@@ -1306,6 +1450,15 @@ export class MetronomeEngine {
         }
       }
 
+      if (this.pendingCountOverlay && this.absoluteBeat >= this.pendingCountOverlay.targetAbsBeat) {
+        this.activeCountOverlay = {
+          stepIndex: 0,
+          totalBeats: this.pendingCountOverlay.totalBeats,
+          leadWord: this.pendingCountOverlay.leadWord || null,
+        };
+        this.pendingCountOverlay = null;
+      }
+
       let stepBpm = this.bpm;
       if (this.activeRamp) {
         const frac = (this.activeRamp.stepIndex + 1) / this.activeRamp.totalBeats;
@@ -1317,6 +1470,26 @@ export class MetronomeEngine {
       const stepBeatDur = 60.0 / stepBpm;
 
       this._scheduleBeat(this.currentBeat, this.nextBeatTime, stepBeatDur, Math.round(stepBpm));
+      if (this.voiceCueMode !== 'off') {
+        if (this.activeRamp) {
+          this._scheduleRampVoiceCue(this.activeRamp.stepIndex, stepBeatDur, this.nextBeatTime);
+        } else if (this.activeCountOverlay) {
+          if (this.activeCountOverlay.stepIndex === 0 && this.activeCountOverlay.leadWord) {
+            this.scheduleVoiceCueClip(
+              this.activeCountOverlay.leadWord,
+              this.nextBeatTime,
+              stepBeatDur * 0.96
+            );
+          } else {
+            const cueNum = this.activeCountOverlay.stepIndex + 1;
+            this.scheduleVoiceCueNumber(cueNum, this.nextBeatTime, stepBeatDur);
+          }
+          this.activeCountOverlay.stepIndex += 1;
+          if (this.activeCountOverlay.stepIndex >= this.activeCountOverlay.totalBeats) {
+            this.activeCountOverlay = null;
+          }
+        }
+      }
       this.lastScheduledBeatTime = this.nextBeatTime;
       this.nextBeatTime += stepBeatDur;
       this.absoluteBeat += 1;

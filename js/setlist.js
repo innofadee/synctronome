@@ -57,9 +57,34 @@ export function sanitizeSetlist(raw = {}) {
   const songs = Array.isArray(raw.songs) ? raw.songs.map((s) => sanitizeSong(s)) : [];
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : makeId('sl'),
+    sourceId: typeof raw.sourceId === 'string' && raw.sourceId ? raw.sourceId : '',
     name: String(raw.name || 'My Setlist').trim().slice(0, 48) || 'My Setlist',
     songs,
   };
+}
+
+export function areSetlistsEqual(a, b) {
+  if (!a || !b) return false;
+  if (String(a.name || '').trim() !== String(b.name || '').trim()) return false;
+  const sa = Array.isArray(a.songs) ? a.songs : [];
+  const sb = Array.isArray(b.songs) ? b.songs : [];
+  if (sa.length !== sb.length) return false;
+  for (let i = 0; i < sa.length; i++) {
+    const x = sa[i];
+    const y = sb[i];
+    if (
+      x.title !== y.title ||
+      x.bpm !== y.bpm ||
+      x.beatsPerBar !== y.beatsPerBar ||
+      x.patternId !== y.patternId ||
+      x.sound !== y.sound ||
+      x.accentPower !== y.accentPower ||
+      (x.accents || []).join(',') !== (y.accents || []).join(',')
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function loadSetlistStore() {

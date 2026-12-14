@@ -606,7 +606,9 @@ export class BandSyncClient {
     onSyncCheck,
     onSyncCheckStop,
     onRemoteRamp,
+    onRemoteLiveCue,
     getLocalStateSnapshot,
+    getLocalSetlistSnapshot,
     getLiveTransportAnchor,
   } = {}) {
     this.onStatusChange = onStatusChange || (() => {});
@@ -623,7 +625,9 @@ export class BandSyncClient {
     this.onSyncCheck = onSyncCheck || (() => {});
     this.onSyncCheckStop = onSyncCheckStop || (() => {});
     this.onRemoteRamp = onRemoteRamp || (() => {});
+    this.onRemoteLiveCue = onRemoteLiveCue || (() => {});
     this.getLocalStateSnapshot = getLocalStateSnapshot || (() => ({}));
+    this.getLocalSetlistSnapshot = getLocalSetlistSnapshot || (() => null);
     this.getLiveTransportAnchor = getLiveTransportAnchor || null;
 
     this.mqtt = null;
@@ -1244,6 +1248,7 @@ export class BandSyncClient {
   }
 
   _sendWelcomeTo(peerId) {
+    const activeSetlist = this.isLeader ? this.getLocalSetlistSnapshot() : null;
     this._publishDirect(peerId, {
       t: 'welcome',
       name: this.displayName,
@@ -1251,6 +1256,7 @@ export class BandSyncClient {
       leaderEpoch: this.leaderEpoch,
       state: this.isLeader ? this.getLocalStateSnapshot() : null,
       transport: this.isLeader ? this._snapshotActiveTransport() : null,
+      setlist: activeSetlist && Array.isArray(activeSetlist.songs) && activeSetlist.songs.length > 0 ? activeSetlist : null,
     });
   }
 
@@ -1355,6 +1361,10 @@ export class BandSyncClient {
           if (msg.state) this.onRemoteState(msg.state);
           if (msg.transport) {
             this._applyRemoteTransport(msg.transport, msg.state, true);
+          }
+          if (msg.setlist && Array.isArray(msg.setlist.songs) && msg.setlist.songs.length > 0) {
+            const fromName = this.peers.get(peerId)?.name || 'Band Leader';
+            this.onRemoteSetlist({ setlist: msg.setlist, fromName, viaWelcome: true });
           }
         }
         this._emitStatus();
@@ -1679,6 +1689,28 @@ export class BandSyncClient {
         break;
       }
 
+      case 'live-cue': {
+        this._maybeAdoptLeader(msg.leaderId, msg.leaderEpoch);
+        if (peerId !== this.leaderId || this.isLeader || !msg.cue) return;
+        const cue = msg.cue;
+        const now = performance.now();
+        const effectiveOffset = this.getEffectiveClockOffsetMs(now);
+        const masterMs = Number(cue.masterMs || 0);
+        const localPerfMs = masterMs
+          ? this.hasClockSync
+            ? masterMs - effectiveOffset + this.latencyOffsetMs
+            : now + (masterMs - (cue.sentMasterMs || now)) - 60 + this.latencyOffsetMs
+          : now + 20;
+        this.onRemoteLiveCue({
+          kind: cue.kind || 'clip',
+          clipKey: cue.clipKey || '',
+          localPerfMs,
+          targetAbsBeat: Number.isFinite(Number(cue.targetAbsBeat)) ? Number(cue.targetAbsBeat) : null,
+          totalBeats: Number(cue.totalBeats || 4),
+        });
+        break;
+      }
+
       default:
         break;
     }
@@ -1901,6 +1933,24 @@ export class BandSyncClient {
     this._publishRetainedRoomState();
   }
 
+  broadcastLiveCue({ kind = 'clip', clipKey = '', targetMasterMs = null, targetAbsBeat = null, totalBeats = 4 } = {}) {
+    if (!this.isConnected || !this.isLeader) return;
+    const now = performance.now();
+    this._publishBroadcast({
+      t: 'live-cue',
+      leaderId: this.leaderId,
+      leaderEpoch: this.leaderEpoch,
+      cue: {
+        kind,
+        clipKey,
+        masterMs: Number.isFinite(targetMasterMs) ? targetMasterMs : now + (this.isP2pActive ? 90 : 180),
+        sentMasterMs: now,
+        targetAbsBeat: Number.isFinite(targetAbsBeat) ? Math.round(targetAbsBeat) : null,
+        totalBeats,
+      },
+    });
+  }
+
   broadcastStop() {
     if (!this.isLeader) return;
     const now = performance.now();
@@ -1932,6 +1982,24 @@ export class BandSyncClient {
       transport: transportOverride || this._snapshotActiveTransport(),
     });
     this._publishRetainedRoomState();
+  }
+
+  broadcastLiveCue({ kind = 'clip', clipKey = '', targetMasterMs = null, targetAbsBeat = null, totalBeats = 4 } = {}) {
+    if (!this.isConnected || !this.isLeader) return;
+    const now = performance.now();
+    this._publishBroadcast({
+      t: 'live-cue',
+      leaderId: this.leaderId,
+      leaderEpoch: this.leaderEpoch,
+      cue: {
+        kind,
+        clipKey,
+        masterMs: Number.isFinite(targetMasterMs) ? targetMasterMs : now + (this.isP2pActive ? 90 : 180),
+        sentMasterMs: now,
+        targetAbsBeat: Number.isFinite(targetAbsBeat) ? Math.round(targetAbsBeat) : null,
+        totalBeats,
+      },
+    });
   }
 
   pushSetlistToRoom(setlist) {
@@ -2016,6 +2084,24 @@ export class BandSyncClient {
       },
     });
     this._publishRetainedRoomState();
+  }
+
+  broadcastLiveCue({ kind = 'clip', clipKey = '', targetMasterMs = null, targetAbsBeat = null, totalBeats = 4 } = {}) {
+    if (!this.isConnected || !this.isLeader) return;
+    const now = performance.now();
+    this._publishBroadcast({
+      t: 'live-cue',
+      leaderId: this.leaderId,
+      leaderEpoch: this.leaderEpoch,
+      cue: {
+        kind,
+        clipKey,
+        masterMs: Number.isFinite(targetMasterMs) ? targetMasterMs : now + (this.isP2pActive ? 90 : 180),
+        sentMasterMs: now,
+        targetAbsBeat: Number.isFinite(targetAbsBeat) ? Math.round(targetAbsBeat) : null,
+        totalBeats,
+      },
+    });
   }
 
   resyncNow() {

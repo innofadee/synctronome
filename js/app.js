@@ -7,6 +7,7 @@ import {
   getPatternGridSubdivisions,
 } from './audio-engine.js';
 import {
+  areSetlistsEqual,
   buildSetlistShareUrl,
   createSetlist,
   decodeSetlistFromUrl,
@@ -26,7 +27,7 @@ import {
 } from './band-sync.js';
 import { renderQrSvg } from './qr.js';
 
-const APP_VERSION = 'v3.6.3';
+const APP_VERSION = 'v3.7.0';
 const STORAGE_KEY = 'synctronome:v2';
 
 const THEME_META_COLORS = {
@@ -293,6 +294,11 @@ function loadState() {
     autoHwLatency: true,
     showStepMeter: true,
     stageRampBars: 0,
+    stageCueMode: 'off',
+    stageCueVoice: 'female',
+    stageCueNowCollapsed: false,
+    stageCueBarCollapsed: false,
+    stageColSplits: {},
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -320,6 +326,18 @@ function loadState() {
         : p.stageRamp
         ? 1
         : 0,
+      stageCueMode: ['on', 'count', 'full'].includes(p.stageCueMode) ? 'on' : 'off',
+      stageCueVoice: p.stageCueVoice === 'male' ? 'male' : 'female',
+      stageCueNowCollapsed:
+        typeof p.stageCueNowCollapsed === 'boolean'
+          ? p.stageCueNowCollapsed
+          : Boolean(p.stageCueCollapsed),
+      stageCueBarCollapsed:
+        typeof p.stageCueBarCollapsed === 'boolean'
+          ? p.stageCueBarCollapsed
+          : Boolean(p.stageCueCollapsed),
+      stageColSplits:
+        p.stageColSplits && typeof p.stageColSplits === 'object' ? p.stageColSplits : {},
     };
   } catch {
     return defaults;
@@ -342,6 +360,11 @@ function savePreferences(state) {
         autoHwLatency: state.autoHwLatency,
         showStepMeter: state.showStepMeter,
         stageRampBars: state.stageRampBars,
+        stageCueMode: state.stageCueMode,
+        stageCueVoice: state.stageCueVoice,
+        stageCueNowCollapsed: Boolean(state.stageCueNowCollapsed),
+        stageCueBarCollapsed: Boolean(state.stageCueBarCollapsed),
+        stageColSplits: state.stageColSplits || {},
       })
     );
   } catch {
@@ -357,6 +380,8 @@ const flashOverlay = document.getElementById('flashOverlay');
 const themeColorMeta = document.getElementById('themeColorMeta');
 const brandDot = document.getElementById('brandDot');
 const appVersionBadge = document.getElementById('appVersionBadge');
+const launchSplash = document.getElementById('launchSplash');
+const launchSplashSub = document.getElementById('launchSplashSub');
 const creditVersionText = document.getElementById('creditVersionText');
 const currentSoundPill = document.getElementById('currentSoundPill');
 const beatGrid = document.getElementById('beatGrid');
@@ -399,13 +424,36 @@ const stageFlashLabel = document.getElementById('stageFlashLabel');
 const stageStepMeterWrap = document.getElementById('stageStepMeterWrap');
 const stageStepMeterEl = document.getElementById('stageStepMeter');
 const stageStepMeterBtn = document.getElementById('stageStepMeterBtn');
+const stageCueGroupButtons = document.querySelectorAll('#stageCueGroup [data-stage-cue-mode]');
+const stageLiveCues = document.getElementById('stageLiveCues');
+const stageCueNowCol = document.getElementById('stageCueNowCol');
+const stageCueNowToggleBtn = document.getElementById('stageCueNowToggleBtn');
+const stageCueNowGrid = document.getElementById('stageCueNowGrid');
+const stageCueBarCol = document.getElementById('stageCueBarCol');
+const stageCueBarToggleBtn = document.getElementById('stageCueBarToggleBtn');
+const stageCueBarGrid = document.getElementById('stageCueBarGrid');
+const stageLiveCueButtons = document.querySelectorAll('#stageLiveCues [data-live-cue]');
+const stageCueCountBadges = document.querySelectorAll('#stageLiveCues .stage-cue-pad-count');
 const stageRampButtons = document.querySelectorAll('#stageRampGroup [data-ramp-bars]');
 const stageSetlistName = document.getElementById('stageSetlistName');
 const stageSyncPill = document.getElementById('stageSyncPill');
 const stagePagesViewport = document.getElementById('stagePagesViewport');
+const stageSongsBar = document.getElementById('stageSongsBar');
+const stageCol1Range = document.getElementById('stageCol1Range');
+const stageCol2Range = document.getElementById('stageCol2Range');
+const stageSplitCtrl = document.getElementById('stageSplitCtrl');
+const stageSplitMinusBtn = document.getElementById('stageSplitMinusBtn');
+const stageSplitLabel = document.getElementById('stageSplitLabel');
+const stageSplitPlusBtn = document.getElementById('stageSplitPlusBtn');
+const stageSongsCols = document.getElementById('stageSongsCols');
+const stageSongColWrap1 = document.getElementById('stageSongColWrap1');
+const stageSongsCol1 = document.getElementById('stageSongsCol1');
+const stageSongColWrap2 = document.getElementById('stageSongColWrap2');
+const stageSongsCol2 = document.getElementById('stageSongsCol2');
+const stageEmptyState = document.getElementById('stageEmptyState');
+const stageEmptyAddBtn = document.getElementById('stageEmptyAddBtn');
 const stagePrevSongBtn = document.getElementById('stagePrevSongBtn');
 const stageNextSongBtn = document.getElementById('stageNextSongBtn');
-const stagePageDots = document.getElementById('stagePageDots');
 const stageSongCounter = document.getElementById('stageSongCounter');
 
 // Active Song Bar
@@ -442,6 +490,9 @@ const volumeValue = document.getElementById('volumeValue');
 const accentPowerSlider = document.getElementById('accentPowerSlider');
 const accentPowerValue = document.getElementById('accentPowerValue');
 const flashModeButtons = document.querySelectorAll('#flashModeGroup .segment-btn');
+const cueModeButtons = document.querySelectorAll('#cueModeGroup [data-cue-mode]');
+const cueVoiceButtons = document.querySelectorAll('#cueVoiceGroup [data-cue-voice]');
+const previewCueBtn = document.getElementById('previewCueBtn');
 const themeButtons = document.querySelectorAll('#themeGroup .theme-swatch');
 const customSwatchDot = document.getElementById('customSwatchDot');
 const customAccentHex = document.getElementById('customAccentHex');
@@ -559,12 +610,22 @@ const autoCalCard = document.getElementById('autoCalCard');
 const autoCalibrateBtn = document.getElementById('autoCalibrateBtn');
 const autoCalibrateStatus = document.getElementById('autoCalibrateStatus');
 
-// Import Modal & Toast
+// Import Modal, TweetSync Guide & Toast
 const importModalBackdrop = document.getElementById('importModalBackdrop');
 const importModalTitle = document.getElementById('importModalTitle');
 const importModalDesc = document.getElementById('importModalDesc');
 const cancelImportBtn = document.getElementById('cancelImportBtn');
 const confirmImportBtn = document.getElementById('confirmImportBtn');
+const unsavedModalBackdrop = document.getElementById('unsavedModalBackdrop');
+const unsavedModalDesc = document.getElementById('unsavedModalDesc');
+const unsavedSaveBtn = document.getElementById('unsavedSaveBtn');
+const unsavedDiscardBtn = document.getElementById('unsavedDiscardBtn');
+const unsavedCancelBtn = document.getElementById('unsavedCancelBtn');
+const tweetSyncHelpBtn = document.getElementById('tweetSyncHelpBtn');
+const tweetSyncGuideBackdrop = document.getElementById('tweetSyncGuideBackdrop');
+const closeTweetGuideBtn = document.getElementById('closeTweetGuideBtn');
+const tweetGuideOpenSyncBtn = document.getElementById('tweetGuideOpenSyncBtn');
+const tweetGuideGotItBtn = document.getElementById('tweetGuideGotItBtn');
 const syncOffsetGroup = document.getElementById('syncOffsetGroup');
 const tapCalCard = document.getElementById('tapCalCard');
 const toastEl = document.getElementById('toast');
@@ -595,6 +656,12 @@ const tapCalState = {
   matchedBeatIndices: new Set(),
 };
 let pendingImportSetlist = null;
+let pendingImportReplaceId = '';
+let pendingImportSourceId = '';
+let pendingUnsavedProceed = null;
+let pendingUnsavedCancel = null;
+const TWEETSYNC_GUIDE_SEEN_KEY = 'synctronome:tweetSyncGuideSeen';
+let setlistSyncDebounceId = null;
 const SHEET_BACKDROPS = [settingsBackdrop, rhythmBackdrop, setlistBackdrop, syncBackdrop];
 let uiHistoryStack = [];
 const initRgb = hexToRgb(state.customAccent);
@@ -606,7 +673,6 @@ let stageStepCellEls = [];
 let isQrVisible = false;
 let lastQrRoomCode = '';
 let stageBeatBarEls = [];
-let stagePageScrollRaf = null;
 let countInTimerId = null;
 let countInToken = 0;
 let countInPadIdx = -1;
@@ -977,7 +1043,26 @@ function handleAudioStateChange(audioState) {
   renderSyncUI(bandSync.getSnapshot());
 }
 
-function handleTempoTransitionEvent({ phase, startBpm, targetBpm, meta }) {
+let previewCueToken = 0;
+
+let liveCueQueueTimerId = null;
+
+function clearLiveCueQueueVisuals() {
+  if (liveCueQueueTimerId !== null) {
+    clearTimeout(liveCueQueueTimerId);
+    liveCueQueueTimerId = null;
+  }
+  if (stageLiveCueButtons && stageLiveCueButtons.length > 0) {
+    stageLiveCueButtons.forEach((btn) => btn.classList.remove('is-queued'));
+  }
+}
+
+function stopVerbalCues() {
+  previewCueToken += 1;
+  clearLiveCueQueueVisuals();
+}
+
+function handleTempoTransitionEvent({ phase, startBpm, targetBpm, totalBeats = 0, meta }) {
   if (phase === 'started') {
     pendingTransitionSongIdx = -1;
     if (meta && typeof meta.songIdx === 'number' && !meta.fromRemote) {
@@ -1104,6 +1189,15 @@ function applyRemoteSyncState(remote) {
 
 const bandSync = new BandSyncClient({
   getLocalStateSnapshot: getCurrentSyncStateSnapshot,
+  getLocalSetlistSnapshot: () => {
+    const sl = getActiveSetlist();
+    if (!sl || !Array.isArray(sl.songs) || sl.songs.length === 0) return null;
+    return {
+      id: sl.id,
+      name: sl.name,
+      songs: sl.songs,
+    };
+  },
   getLiveTransportAnchor: () => {
     if (!engine.isPlaying) return null;
     const anchor = engine.getNextBeatAnchor();
@@ -1123,6 +1217,10 @@ const bandSync = new BandSyncClient({
     if (remoteState) applyRemoteSyncState(remoteState);
     syncEngineWithState();
     const targetAudioTime = acousticPerfToAudioTime(localPerfStart);
+    if (remoteState?.countFirstBar && state.stageCueMode !== 'off') {
+      engine.preloadVoiceCues();
+      engine.armCountOverlay(state.beatsPerBar);
+    }
     engine.startAt(targetAudioTime, anchorBeat || 0, anchorBeat || 0);
     requestWakeLock();
     renderPlayState();
@@ -1155,18 +1253,37 @@ const bandSync = new BandSyncClient({
       renderPlayState();
       return;
     }
+    const rampBeatsPerBar = remoteState?.beatsPerBar || state.beatsPerBar;
     engine.queueBarTransition({
       startAudioTime,
       startAbsBeat,
       startBpm,
       bpm: targetBpm,
-      beatsPerBar: remoteState?.beatsPerBar || state.beatsPerBar,
+      beatsPerBar: rampBeatsPerBar,
       totalBeats,
       accents: remoteState?.accents || state.accents,
       patternId: remoteState?.patternId || state.patternId,
       sound: remoteState?.sound || state.sound,
       meta: { fromRemote: true, remoteState },
     });
+  },
+  onRemoteLiveCue: ({ kind, clipKey, localPerfMs, targetAbsBeat, totalBeats }) => {
+    if (state.stageCueMode === 'off') return;
+    engine.preloadVoiceCues();
+    if (kind === 'count') {
+      engine.armCountOverlay(totalBeats || state.beatsPerBar, {
+        targetAbsBeat,
+        leadWord: clipKey || null,
+      });
+    } else if (kind === 'standalone-count') {
+      playStandaloneLiveCount(
+        totalBeats || state.beatsPerBar,
+        acousticPerfToAudioTime(localPerfMs),
+        clipKey || null
+      );
+    } else if (kind === 'clip' && clipKey) {
+      engine.playImmediateVoiceCue(clipKey, acousticPerfToAudioTime(localPerfMs));
+    }
   },
   onOffsetChange: (newOffsetMs) => {
     engine.setLatencyOffsetMs(newOffsetMs);
@@ -1180,17 +1297,57 @@ const bandSync = new BandSyncClient({
   },
   onRemoteStop: () => {
     engine.stop();
+    stopVerbalCues();
     releaseWakeLock();
     renderPlayState();
     renderSyncUI(bandSync.getSnapshot());
   },
-  onRemoteSetlist: ({ setlist, fromName }) => {
+  onRemoteSetlist: ({ setlist, fromName, viaWelcome = false }) => {
     const clean = sanitizeSetlist(setlist);
-    openImportModal(
-      clean,
-      `Setlist from ${fromName}`,
-      `"${clean.name}" (${clean.songs.length} song${clean.songs.length === 1 ? '' : 's'})`
+    const incomingId = typeof setlist?.id === 'string' ? setlist.id : '';
+    const normName = clean.name.trim().toLowerCase();
+    const existing = setlistStore.setlists.find(
+      (s) =>
+        (incomingId && (s.sourceId === incomingId || s.id === incomingId)) ||
+        s.name.trim().toLowerCase() === normName
     );
+
+    if (existing && areSetlistsEqual(existing, clean)) {
+      // Already identical to Leader's master copy — select it silently if needed
+      if (setlistStore.activeSetlistId !== existing.id) {
+        setlistStore.activeSetlistId = existing.id;
+        saveSetlistStore(setlistStore);
+        renderSetlistUI();
+        renderSongBar();
+      }
+      return;
+    }
+
+    const songCountLabel = `${clean.songs.length} song${clean.songs.length === 1 ? '' : 's'}`;
+    if (existing) {
+      openImportModal(
+        clean,
+        `Sync Setlist from ${fromName}?`,
+        `"${clean.name}" (${songCountLabel}) has updates from Band Leader. Replace your existing copy with Leader's master copy?`,
+        {
+          replaceId: existing.id,
+          sourceId: incomingId || existing.sourceId || existing.id,
+          confirmLabel: 'Replace & Sync',
+          cancelLabel: 'Keep Mine',
+        }
+      );
+    } else {
+      openImportModal(
+        clean,
+        viaWelcome ? `Leader's Setlist (${fromName})` : `Setlist from ${fromName}`,
+        `Sync "${clean.name}" (${songCountLabel}) from Band Leader?`,
+        {
+          sourceId: incomingId,
+          confirmLabel: 'Import & Sync',
+          cancelLabel: 'Skip',
+        }
+      );
+    }
   },
   onCalibrationRequest: async ({ masterTimes }) => {
     engine.unlockAudio();
@@ -1199,7 +1356,7 @@ const bandSync = new BandSyncClient({
     masterTimes.forEach((t) => {
       if (typeof t === 'number') engine.scheduleCalibrationChirp(t + leaderOffsetMs);
     });
-    showToast('Playing calibration clicks...', 2500);
+    showToast('Playing TweetSync clicks...', 2500);
   },
   onBtCalChirps: async ({ localPerfTimes, mode = 'bt' }) => {
     engine.unlockAudio();
@@ -1229,7 +1386,7 @@ const bandSync = new BandSyncClient({
     showToast(
       mode === 'speaker'
         ? 'Playing Room TweetSync clicks...'
-        : 'Playing BT earbud calibration clicks...',
+        : 'Playing BT TweetSync clicks...',
       3200
     );
   },
@@ -1337,6 +1494,8 @@ function syncEngineWithState() {
   engine.setAccentPower(state.accentPower / 100);
   engine.setAutoHardwareLatency(state.autoHwLatency);
   engine.setLatencyOffsetMs(bandSync.latencyOffsetMs);
+  engine.setVoiceCueMode(state.stageCueMode);
+  engine.setVoiceCueGender(state.stageCueVoice);
 }
 
 function renderCustomThemeControls() {
@@ -1530,6 +1689,113 @@ function setStageRampBars(bars) {
   state.stageRampBars = clean;
   renderStageRamp();
   savePreferences(state);
+}
+
+function renderStageCueMode() {
+  const mode = state.stageCueMode && state.stageCueMode !== 'off' ? 'on' : 'off';
+  const voice = state.stageCueVoice === 'male' ? 'male' : 'female';
+  if (cueModeButtons && cueModeButtons.length > 0) {
+    cueModeButtons.forEach((btn) => {
+      const active = btn.dataset.cueMode === mode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+  if (stageCueGroupButtons && stageCueGroupButtons.length > 0) {
+    stageCueGroupButtons.forEach((btn) => {
+      const active = btn.dataset.stageCueMode === mode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+  if (cueVoiceButtons && cueVoiceButtons.length > 0) {
+    cueVoiceButtons.forEach((btn) => {
+      const active = btn.dataset.cueVoice === voice;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+  if (stageLiveCues) {
+    stageLiveCues.hidden = mode === 'off';
+    const nowCollapsed = Boolean(state.stageCueNowCollapsed);
+    const barCollapsed = Boolean(state.stageCueBarCollapsed);
+    const bothCollapsed = nowCollapsed && barCollapsed;
+    const singleOpen = nowCollapsed !== barCollapsed;
+    stageLiveCues.classList.toggle('is-both-collapsed', bothCollapsed);
+    stageLiveCues.classList.toggle('is-single-open', singleOpen);
+
+    if (stageCueNowCol) stageCueNowCol.classList.toggle('is-collapsed', nowCollapsed);
+    if (stageCueNowGrid) stageCueNowGrid.hidden = nowCollapsed;
+    if (stageCueNowToggleBtn) {
+      stageCueNowToggleBtn.setAttribute('aria-expanded', String(!nowCollapsed));
+      stageCueNowToggleBtn.setAttribute('aria-label', nowCollapsed ? 'Expand NOW cues' : 'Collapse NOW cues');
+    }
+
+    if (stageCueBarCol) stageCueBarCol.classList.toggle('is-collapsed', barCollapsed);
+    if (stageCueBarGrid) stageCueBarGrid.hidden = barCollapsed;
+    if (stageCueBarToggleBtn) {
+      stageCueBarToggleBtn.setAttribute('aria-expanded', String(!barCollapsed));
+      stageCueBarToggleBtn.setAttribute(
+        'aria-label',
+        barCollapsed ? 'Expand NEXT BAR cues' : 'Collapse NEXT BAR cues'
+      );
+    }
+  }
+  if (stageCueCountBadges && stageCueCountBadges.length > 0) {
+    const b = Math.max(1, Math.min(12, Math.round(Number(state.beatsPerBar) || 4)));
+    const countText =
+      b <= 1
+        ? '1'
+        : b <= 5
+        ? Array.from({ length: b - 1 }, (_, i) => i + 2).join('-')
+        : `2–${b}`;
+    stageCueCountBadges.forEach((badge) => {
+      badge.textContent = countText;
+    });
+  }
+  if (stageLiveCueButtons && stageLiveCueButtons.length > 0) {
+    const locked = isFollowerLocked();
+    stageLiveCueButtons.forEach((btn) => {
+      btn.disabled = locked;
+    });
+  }
+}
+
+function setStageCueMode(mode) {
+  const clean = mode && mode !== 'off' ? 'on' : 'off';
+  state.stageCueMode = clean;
+  engine.setVoiceCueMode(clean);
+  if (clean === 'off') {
+    stopVerbalCues();
+  } else {
+    engine.preloadVoiceCues();
+  }
+  renderStageCueMode();
+  savePreferences(state);
+  requestAnimationFrame(updateStageScrollIndicators);
+}
+
+function toggleStageCueSectionCollapsed(section) {
+  if (section === 'now') {
+    state.stageCueNowCollapsed = !state.stageCueNowCollapsed;
+  } else if (section === 'bar') {
+    state.stageCueBarCollapsed = !state.stageCueBarCollapsed;
+  }
+  renderStageCueMode();
+  savePreferences(state);
+  requestAnimationFrame(updateStageScrollIndicators);
+}
+
+function setStageCueVoice(voice) {
+  const clean = voice === 'male' ? 'male' : 'female';
+  state.stageCueVoice = clean;
+  engine.setVoiceCueGender(clean);
+  if (clean) {
+    engine.preloadVoiceCues(clean);
+  }
+  renderStageCueMode();
+  savePreferences(state);
+  requestAnimationFrame(updateStageScrollIndicators);
 }
 
 function renderStageBeatBars() {
@@ -1782,11 +2048,22 @@ function stepActiveSong(delta, { allowRamp = false } = {}) {
   if (!sl || sl.songs.length === 0) return;
   const baseIdx = activeSongIndex >= 0 ? activeSongIndex : 0;
   const targetIdx = (baseIdx + delta + sl.songs.length) % sl.songs.length;
-  if (allowRamp && state.stageRampBars > 0 && engine.isPlaying && !isFollowerLocked()) {
-    transitionToSongInStage(targetIdx);
-  } else {
-    loadSongAtIndex(targetIdx, { restartIfPlaying: true });
+  const runSwitch = async () => {
+    if (allowRamp && engine.isPlaying && !isFollowerLocked()) {
+      if (state.stageRampBars > 0) {
+        transitionToSongInStage(targetIdx);
+      } else {
+        await switchStageSongZeroRamp(targetIdx);
+      }
+    } else {
+      loadSongAtIndex(targetIdx, { restartIfPlaying: true });
+    }
+  };
+  if (isStageMode) {
+    runSwitch();
+    return;
   }
+  confirmUnsavedSongChanges(runSwitch);
 }
 
 async function openQrScanner() {
@@ -2005,7 +2282,7 @@ function setBeatsPerBar(next, customAccents = null) {
   broadcastStateIfLeader(true);
 }
 
-async function startFromBeatOne() {
+async function startFromBeatOne({ countFirstBar = false } = {}) {
   stopSyncCheckSequence();
   syncEngineWithState();
   engine.unlockAudio();
@@ -2013,9 +2290,15 @@ async function startFromBeatOne() {
   try {
     // Ensure AudioContext clock is actually running before computing synced start timestamp
     await engine.ensureRunning(260);
+    if (countFirstBar && state.stageCueMode !== 'off') {
+      await engine.preloadVoiceCues();
+      engine.armCountOverlay(state.beatsPerBar);
+    }
     if (bandSync.isLeader) {
       const leadMs = bandSync.peers.size > 0 ? (bandSync.isP2pActive ? 280 : 600) : 45;
-      const localPerfStart = bandSync.broadcastStart(getCurrentSyncStateSnapshot(), leadMs);
+      const snap = getCurrentSyncStateSnapshot();
+      if (countFirstBar) snap.countFirstBar = true;
+      const localPerfStart = bandSync.broadcastStart(snap, leadMs);
       const targetAudioTime = acousticPerfToAudioTime(localPerfStart);
       engine.startAt(targetAudioTime, 0, 0);
     } else {
@@ -2057,6 +2340,7 @@ async function togglePlay() {
 
   if (engine.isPlaying) {
     engine.stop();
+    stopVerbalCues();
     if (bandSync.isLeader) bandSync.broadcastStop();
     releaseWakeLock();
     renderPlayState();
@@ -2078,6 +2362,9 @@ function transitionToSongInStage(songIdx) {
   const rampBars = [1, 2, 4].includes(state.stageRampBars) ? state.stageRampBars : 1;
   pendingTransitionSongIdx = songIdx;
   updateStageActivePad({ scroll: true });
+  if (state.stageCueMode !== 'off') {
+    engine.preloadVoiceCues();
+  }
 
   const boundary = engine.queueBarTransition({
     bpm: song.bpm,
@@ -2118,7 +2405,7 @@ function transitionToSongInStage(songIdx) {
   }
 }
 
-async function restartFromBeatOne(pulseEl = null) {
+async function restartFromBeatOne(pulseEl = null, { countFirstBar = false } = {}) {
   if (guardFollowerControl() || isStartingPlay) return;
   if (pulseEl) {
     pulseEl.classList.remove('is-reset-pulse');
@@ -2131,7 +2418,110 @@ async function restartFromBeatOne(pulseEl = null) {
     engine.stop();
   }
 
-  await startFromBeatOne();
+  await startFromBeatOne({ countFirstBar });
+}
+
+async function switchStageSongZeroRamp(songIdx) {
+  if (guardFollowerControl() || isStartingPlay) return;
+  const wasPlaying = engine.isPlaying;
+  loadSongAtIndex(songIdx, { restartIfPlaying: false, broadcast: !wasPlaying });
+  if (!wasPlaying) return;
+  await restartFromBeatOne(null, { countFirstBar: true });
+}
+
+function playStandaloneLiveCount(totalBeats, startAudioTime = null, leadWord = null) {
+  const count = Math.max(1, Math.min(12, Math.round(Number(totalBeats) || state.beatsPerBar)));
+  const beatSec = 60 / Math.max(20, Math.min(300, state.bpm));
+  const baseAt = Number.isFinite(startAudioTime)
+    ? Math.max((engine.audioCtx?.currentTime || 0) + 0.01, startAudioTime)
+    : (engine.audioCtx?.currentTime || 0) + 0.02;
+  for (let i = 0; i < count; i++) {
+    if (i === 0 && leadWord) {
+      engine.scheduleVoiceCueClip(leadWord, baseAt, beatSec * 0.96);
+    } else {
+      engine.scheduleVoiceCueNumber(i + 1, baseAt + i * beatSec, beatSec);
+    }
+  }
+}
+
+async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
+  if (guardFollowerControl()) return;
+  engine.unlockAudio();
+  await engine.ensureRunning(260);
+  await engine.preloadVoiceCues();
+
+  clearLiveCueQueueVisuals();
+
+  if (style === 'nextbar') {
+    const leadWord = cueKey === 'count' ? null : cueKey;
+    if (engine.isPlaying) {
+      const nextBar = engine.getNextBarBoundary(0.05);
+      engine.armCountOverlay(state.beatsPerBar, {
+        targetAbsBeat: nextBar.absoluteBeat,
+        leadWord,
+      });
+      if (btnEl) {
+        btnEl.classList.add('is-queued');
+        const waitMs = Math.max(120, nextBar.perfMs - performance.now() + 60);
+        liveCueQueueTimerId = setTimeout(() => {
+          liveCueQueueTimerId = null;
+          btnEl.classList.remove('is-queued');
+          btnEl.classList.add('is-fired');
+          setTimeout(() => btnEl.classList.remove('is-fired'), 320);
+        }, waitMs);
+      }
+      if (bandSync.isLeader) {
+        bandSync.broadcastLiveCue({
+          kind: 'count',
+          clipKey: leadWord || '',
+          targetAbsBeat: nextBar.absoluteBeat,
+          totalBeats: state.beatsPerBar,
+        });
+      }
+      const label = cueKey ? cueKey.charAt(0).toUpperCase() + cueKey.slice(1) : 'Count';
+      showToast(`${label} 2-${state.beatsPerBar} queued on next bar`, 1300);
+      return;
+    }
+
+    if (btnEl) {
+      btnEl.classList.add('is-fired');
+      setTimeout(() => btnEl.classList.remove('is-fired'), 360);
+    }
+    const delaySec = bandSync.isLeader && bandSync.peers.size > 0 ? 0.14 : 0.02;
+    const playAt = (engine.audioCtx?.currentTime || 0) + delaySec;
+    playStandaloneLiveCount(state.beatsPerBar, playAt, leadWord);
+    if (bandSync.isLeader) {
+      const masterMs =
+        performance.now() + delaySec * 1000 + engine.getAppliedHardwareLatencyMs() - bandSync.latencyOffsetMs;
+      bandSync.broadcastLiveCue({
+        kind: 'standalone-count',
+        clipKey: leadWord || '',
+        targetMasterMs: masterMs,
+        totalBeats: state.beatsPerBar,
+      });
+    }
+    return;
+  }
+
+  if (btnEl) {
+    btnEl.classList.remove('is-fired');
+    void btnEl.offsetWidth;
+    btnEl.classList.add('is-fired');
+    setTimeout(() => btnEl.classList.remove('is-fired'), 320);
+  }
+
+  const delaySec = bandSync.isLeader && bandSync.peers.size > 0 ? 0.12 : 0.02;
+  const playAt = (engine.audioCtx?.currentTime || 0) + delaySec;
+  await engine.playImmediateVoiceCue(cueKey, playAt);
+  if (bandSync.isLeader) {
+    const masterMs =
+      performance.now() + delaySec * 1000 + engine.getAppliedHardwareLatencyMs() - bandSync.latencyOffsetMs;
+    bandSync.broadcastLiveCue({
+      kind: 'clip',
+      clipKey: cueKey,
+      targetMasterMs: masterMs,
+    });
+  }
 }
 
 // ============================================================================
@@ -2214,9 +2604,25 @@ function updateActiveSong() {
     accentPower: state.accentPower,
   });
   saveSetlistStore(setlistStore);
+  syncActiveSetlistIfLeader();
   renderSongBar();
   renderSetlistUI();
   showToast(`Updated "${existing.title}"`);
+}
+
+function syncActiveSetlistIfLeader() {
+  if (!bandSync.isLeader || bandSync.peerCount === 0) return;
+  const sl = getActiveSetlist();
+  if (!sl || sl.songs.length === 0) return;
+  clearTimeout(setlistSyncDebounceId);
+  setlistSyncDebounceId = setTimeout(() => {
+    setlistSyncDebounceId = null;
+    if (!bandSync.isLeader || bandSync.peerCount === 0) return;
+    const latest = getActiveSetlist();
+    if (latest && latest.songs.length > 0) {
+      bandSync.pushSetlistToRoom(latest);
+    }
+  }, 350);
 }
 
 function renameSong(idx) {
@@ -2227,6 +2633,7 @@ function renameSong(idx) {
   if (!next || !next.trim()) return;
   song.title = next.trim().slice(0, 60);
   saveSetlistStore(setlistStore);
+  syncActiveSetlistIfLeader();
   renderSetlistUI();
   renderSongBar();
   if (idx === activeSongIndex) {
@@ -2324,8 +2731,15 @@ function renderSetlistUI() {
       <span class="song-row-meta">${song.bpm} BPM · ${song.beatsPerBar} beats · ${patName} · ${SOUND_NAME_MAP[song.sound] || 'Woodblock'}</span>
     `;
     mainBtn.addEventListener('click', () => {
-      loadSongAtIndex(idx);
-      closeAllSheets();
+      const proceed = () => {
+        loadSongAtIndex(idx);
+        closeAllSheets();
+      };
+      if (idx === activeSongIndex) {
+        proceed();
+        return;
+      }
+      confirmUnsavedSongChanges(proceed);
     });
 
     const actions = document.createElement('div');
@@ -2348,6 +2762,7 @@ function renderSetlistUI() {
       if (activeSongIndex === idx) activeSongIndex = -1;
       else if (activeSongIndex > idx) activeSongIndex -= 1;
       saveSetlistStore(setlistStore);
+      syncActiveSetlistIfLeader();
       renderSetlistUI();
       renderSongBar();
       if (isStageMode) renderStageModePages();
@@ -2426,6 +2841,7 @@ function attachSongDrag(handle, row, initialIdx) {
       pointerId = null;
     }
     saveSetlistStore(setlistStore);
+    syncActiveSetlistIfLeader();
     renderSetlistUI();
     renderSongBar();
   };
@@ -2437,13 +2853,55 @@ function attachSongDrag(handle, row, initialIdx) {
 // ============================================================================
 // Fullscreen Stage Mode
 // ============================================================================
-const STAGE_PAGE_SIZE = 8;
+function confirmUnsavedSongChanges(onProceed, { onCancel = null, desc = '' } = {}) {
+  if (!hasUnsavedSongChanges()) {
+    onProceed();
+    return;
+  }
+  const sl = getActiveSetlist();
+  const currentSong = activeSongIndex >= 0 ? sl?.songs?.[activeSongIndex] : null;
+  pendingUnsavedProceed = onProceed;
+  pendingUnsavedCancel = onCancel;
+  if (unsavedModalDesc) {
+    unsavedModalDesc.textContent =
+      desc ||
+      `Save changes to "${currentSong?.title || 'current song'}" before switching?`;
+  }
+  openModalLayer(unsavedModalBackdrop, 'unsaved');
+}
 
-function enterStageMode() {
+function closeUnsavedModal({ fromHistory = false, runCancel = false } = {}) {
+  const cancelFn = runCancel ? pendingUnsavedCancel : null;
+  pendingUnsavedProceed = null;
+  pendingUnsavedCancel = null;
+  closeModalLayer(unsavedModalBackdrop, 'unsaved', { fromHistory });
+  if (typeof cancelFn === 'function') {
+    cancelFn();
+  }
+}
+
+function enterStageMode({ bypassUnsavedGuard = false } = {}) {
+  if (!bypassUnsavedGuard && !isStageMode && hasUnsavedSongChanges()) {
+    const sl = getActiveSetlist();
+    const songTitle = (activeSongIndex >= 0 ? sl?.songs?.[activeSongIndex]?.title : '') || 'current song';
+    confirmUnsavedSongChanges(
+      ({ saved } = {}) => {
+        if (!saved && activeSongIndex >= 0) {
+          loadSongAtIndex(activeSongIndex, { restartIfPlaying: engine.isPlaying, broadcast: true });
+        }
+        enterStageMode({ bypassUnsavedGuard: true });
+      },
+      { desc: `Save changes to "${songTitle}" before entering Stage Mode?` }
+    );
+    return;
+  }
   closeAllSheets();
   const wasStageMode = isStageMode;
   isStageMode = true;
   stageModeEl.hidden = false;
+  if (state.stageCueMode !== 'off') {
+    engine.preloadVoiceCues();
+  }
   renderStageLock();
   renderStageModeMeta();
   renderStageModePages();
@@ -2465,6 +2923,7 @@ function exitStageMode({ fromHistory = false } = {}) {
 
 function cancelCountIn() {
   countInToken += 1;
+  stopVerbalCues();
   if (countInTimerId !== null) {
     clearTimeout(countInTimerId);
     countInTimerId = null;
@@ -2500,12 +2959,16 @@ function startWithCountIn(songIdx) {
 
   if (engine.isPlaying) {
     engine.stop();
+    stopVerbalCues();
     if (bandSync.isLeader) bandSync.broadcastStop();
     releaseWakeLock();
     renderPlayState();
   }
 
   engine.unlockAudio();
+  if (state.stageCueMode !== 'off') {
+    engine.preloadVoiceCues();
+  }
   loadSongAtIndex(songIdx, { broadcast: true });
   countInPadIdx = songIdx;
   updateStageActivePad({ scroll: true });
@@ -2540,6 +3003,10 @@ function startWithCountIn(songIdx) {
     }
 
     triggerCountInFlash(beatIdx === 0);
+    if (state.stageCueMode !== 'off') {
+      const cueAudioAt = (engine.audioCtx?.currentTime || 0) + 0.008;
+      engine.scheduleVoiceCueNumber(beatIdx + 1, cueAudioAt, beatMs / 1000);
+    }
 
     const nextAt = startPerf + (beatIdx + 1) * beatMs;
     countInTimerId = setTimeout(() => stepCountIn(beatIdx + 1), Math.max(10, nextAt - performance.now()));
@@ -2560,6 +3027,7 @@ function renderStageModeMeta() {
     const pat = RHYTHM_PATTERNS[state.patternId] || RHYTHM_PATTERNS.quarter;
     stageSubValue.textContent = pat.name;
   }
+  renderStageCueMode();
 
   if (stageSyncPill) {
     if (bandSync.isConnected) {
@@ -2573,158 +3041,182 @@ function renderStageModeMeta() {
   }
 }
 
+function getStageColSplitCount(sl) {
+  const songs = sl?.songs || [];
+  if (songs.length <= 1) return songs.length;
+  const saved = Number(state.stageColSplits?.[sl.id]);
+  if (Number.isFinite(saved) && saved >= 1 && saved <= songs.length - 1) {
+    return Math.round(saved);
+  }
+  return Math.ceil(songs.length / 2);
+}
+
+function adjustStageColSplit(delta) {
+  const sl = getActiveSetlist();
+  if (!sl || sl.songs.length <= 1) return;
+  const cur = getStageColSplitCount(sl);
+  const next = Math.max(1, Math.min(sl.songs.length - 1, cur + delta));
+  if (next === cur) return;
+  state.stageColSplits = { ...(state.stageColSplits || {}), [sl.id]: next };
+  savePreferences(state);
+  renderStageModePages();
+  scrollStageToActiveSong(false);
+}
+
+function updateColScrollCue(wrapEl, colEl) {
+  if (!wrapEl || !colEl) return;
+  const canScrollUp = colEl.scrollTop > 4;
+  const canScrollDown = colEl.scrollTop + colEl.clientHeight < colEl.scrollHeight - 4;
+  wrapEl.classList.toggle('has-scroll-up', canScrollUp);
+  wrapEl.classList.toggle('has-scroll-down', canScrollDown);
+}
+
+function updateStageScrollIndicators() {
+  updateColScrollCue(stageSongColWrap1, stageSongsCol1);
+  updateColScrollCue(stageSongColWrap2, stageSongsCol2);
+}
+
+function createStageSongPad(song, globalIdx) {
+  const pad = document.createElement('button');
+  pad.type = 'button';
+  pad.className = 'stage-pad';
+  pad.dataset.index = String(globalIdx);
+  if (globalIdx === activeSongIndex) pad.classList.add('is-current');
+
+  pad.innerHTML = `
+    <span class="stage-pad-num">${globalIdx + 1}</span>
+    <div class="stage-pad-main">
+      <span class="stage-pad-bpm">${song.bpm}</span>
+      <span class="stage-pad-title">${escapeHtml(song.title)}</span>
+    </div>
+  `;
+
+  let holdTimer = null;
+  let startX = 0;
+  let startY = 0;
+  let moved = false;
+  let longPressed = false;
+
+  pad.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    startX = e.clientX;
+    startY = e.clientY;
+    moved = false;
+    longPressed = false;
+    engine.unlockAudio();
+
+    if (!isFollowerLocked()) {
+      holdTimer = setTimeout(() => {
+        if (!moved) {
+          longPressed = true;
+          if (navigator.vibrate) navigator.vibrate(25);
+          startWithCountIn(globalIdx);
+        }
+      }, 450);
+    }
+  });
+
+  pad.addEventListener('pointermove', (e) => {
+    if (moved) return;
+    if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
+      moved = true;
+      clearTimeout(holdTimer);
+    }
+  });
+
+  const clearHold = () => clearTimeout(holdTimer);
+  pad.addEventListener('pointerup', clearHold);
+  pad.addEventListener('pointercancel', clearHold);
+
+  pad.addEventListener('click', async () => {
+    if (longPressed) {
+      longPressed = false;
+      return;
+    }
+    cancelCountIn();
+    if (isFollowerLocked()) {
+      await togglePlay();
+      return;
+    }
+    if (globalIdx === activeSongIndex && engine.isPlaying) {
+      engine.stop();
+      stopVerbalCues();
+      if (bandSync.isLeader) bandSync.broadcastStop();
+      releaseWakeLock();
+      renderPlayState();
+      return;
+    }
+    if (engine.isPlaying) {
+      if (state.stageRampBars > 0) {
+        transitionToSongInStage(globalIdx);
+      } else {
+        await switchStageSongZeroRamp(globalIdx);
+      }
+      return;
+    }
+    loadSongAtIndex(globalIdx, { broadcast: false });
+    await restartFromBeatOne();
+  });
+
+  return pad;
+}
+
 function renderStageModePages() {
-  if (!stagePagesViewport) return;
+  if (!stagePagesViewport || !stageSongsCol1 || !stageSongsCol2) return;
   const sl = getActiveSetlist();
   const songs = sl ? sl.songs : [];
 
-  stagePagesViewport.innerHTML = '';
-  stagePageDots.innerHTML = '';
+  stageSongsCol1.innerHTML = '';
+  stageSongsCol2.innerHTML = '';
 
   if (songs.length === 0) {
-    const page = document.createElement('div');
-    page.className = 'stage-page';
-    page.dataset.count = '1';
-
-    const empty = document.createElement('div');
-    empty.className = 'stage-empty';
-    empty.innerHTML = '<p>No songs in this setlist yet.</p>';
-
-    const openBtn = document.createElement('button');
-    openBtn.type = 'button';
-    openBtn.className = 'primary-pill-btn';
-    openBtn.textContent = 'Add Songs in Setlist';
-    openBtn.addEventListener('click', () => {
-      exitStageMode();
-      renderSetlistUI();
-      openSheet(setlistBackdrop);
-    });
-
-    empty.appendChild(openBtn);
-    page.appendChild(empty);
-    stagePagesViewport.appendChild(page);
+    if (stageSongsBar) stageSongsBar.hidden = true;
+    if (stageSongsCols) stageSongsCols.hidden = true;
+    if (stageEmptyState) stageEmptyState.hidden = false;
     stagePrevSongBtn.disabled = true;
     stageNextSongBtn.disabled = true;
     stageSongCounter.textContent = '0 / 0';
     return;
   }
 
-  const totalPages = Math.ceil(songs.length / STAGE_PAGE_SIZE);
-  for (let p = 0; p < totalPages; p++) {
-    const chunk = songs.slice(p * STAGE_PAGE_SIZE, (p + 1) * STAGE_PAGE_SIZE);
-    const page = document.createElement('div');
-    page.className = 'stage-page';
-    page.dataset.count = String(chunk.length);
+  if (stageSongsBar) stageSongsBar.hidden = false;
+  if (stageSongsCols) stageSongsCols.hidden = false;
+  if (stageEmptyState) stageEmptyState.hidden = true;
 
-    chunk.forEach((song, localIdx) => {
-      const globalIdx = p * STAGE_PAGE_SIZE + localIdx;
-      const pad = document.createElement('button');
-      pad.type = 'button';
-      pad.className = 'stage-pad';
-      pad.dataset.index = String(globalIdx);
-      if (globalIdx === activeSongIndex) pad.classList.add('is-current');
+  const splitAt = getStageColSplitCount(sl);
+  const col1Songs = songs.slice(0, splitAt);
+  const col2Songs = songs.slice(splitAt);
+  const singleCol = songs.length <= 1;
 
-      const patShort = RHYTHM_PATTERNS[song.patternId]?.short || '1';
-      const meterText =
-        song.patternId === 'quarter'
-          ? `${song.beatsPerBar}/4`
-          : `${song.beatsPerBar}/4 · ${patShort}`;
+  if (stageSongsCols) stageSongsCols.classList.toggle('is-single-col', singleCol);
+  if (stageSongColWrap2) stageSongColWrap2.hidden = singleCol;
+  if (stageCol2Range) stageCol2Range.hidden = singleCol;
+  if (stageSplitCtrl) stageSplitCtrl.hidden = singleCol;
 
-      pad.innerHTML = `
-        <div class="stage-pad-top">
-          <span class="stage-pad-num">${globalIdx + 1}</span>
-          <span class="stage-pad-meter">${meterText}</span>
-        </div>
-        <div class="stage-pad-bpm">${song.bpm}</div>
-        <div class="stage-pad-title">${escapeHtml(song.title)}</div>
-      `;
+  stageSongsCol1.dataset.count = col1Songs.length <= 2 ? String(col1Songs.length) : 'many';
+  stageSongsCol2.dataset.count = col2Songs.length <= 2 ? String(col2Songs.length) : 'many';
 
-      let holdTimer = null;
-      let startX = 0;
-      let startY = 0;
-      let moved = false;
-      let longPressed = false;
+  col1Songs.forEach((song, localIdx) => {
+    stageSongsCol1.appendChild(createStageSongPad(song, localIdx));
+  });
+  col2Songs.forEach((song, localIdx) => {
+    stageSongsCol2.appendChild(createStageSongPad(song, splitAt + localIdx));
+  });
 
-      pad.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 && e.pointerType === 'mouse') return;
-        startX = e.clientX;
-        startY = e.clientY;
-        moved = false;
-        longPressed = false;
-        engine.unlockAudio();
-
-        if (!isFollowerLocked()) {
-          holdTimer = setTimeout(() => {
-            if (!moved) {
-              longPressed = true;
-              if (navigator.vibrate) navigator.vibrate(25);
-              startWithCountIn(globalIdx);
-            }
-          }, 450);
-        }
-      });
-
-      pad.addEventListener('pointermove', (e) => {
-        if (moved) return;
-        if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
-          moved = true;
-          clearTimeout(holdTimer);
-        }
-      });
-
-      const clearHold = () => clearTimeout(holdTimer);
-      pad.addEventListener('pointerup', clearHold);
-      pad.addEventListener('pointercancel', clearHold);
-
-      pad.addEventListener('click', async () => {
-        if (longPressed) {
-          longPressed = false;
-          return;
-        }
-        cancelCountIn();
-        if (isFollowerLocked()) {
-          await togglePlay();
-          return;
-        }
-        if (globalIdx === activeSongIndex && engine.isPlaying) {
-          engine.stop();
-          if (bandSync.isLeader) bandSync.broadcastStop();
-          releaseWakeLock();
-          renderPlayState();
-          return;
-        }
-        if (state.stageRampBars > 0 && engine.isPlaying) {
-          transitionToSongInStage(globalIdx);
-          return;
-        }
-        loadSongAtIndex(globalIdx, { broadcast: false });
-        await restartFromBeatOne();
-      });
-
-      page.appendChild(pad);
-    });
-
-    stagePagesViewport.appendChild(page);
+  if (stageCol1Range) {
+    stageCol1Range.textContent = col1Songs.length > 1 ? `COL 1 · 1–${splitAt}` : 'COL 1 · 1';
   }
-
-  if (totalPages > 1) {
-    for (let p = 0; p < totalPages; p++) {
-      const dot = document.createElement('button');
-      dot.type = 'button';
-      dot.className = 'stage-page-dot';
-      dot.ariaLabel = `Page ${p + 1}`;
-      dot.addEventListener('click', () => {
-        stagePagesViewport.scrollTo({
-          left: p * stagePagesViewport.clientWidth,
-          behavior: 'smooth',
-        });
-      });
-      stagePageDots.appendChild(dot);
-    }
+  if (stageCol2Range && col2Songs.length > 0) {
+    const start2 = splitAt + 1;
+    const end2 = songs.length;
+    stageCol2Range.textContent = start2 === end2 ? `COL 2 · ${start2}` : `COL 2 · ${start2}–${end2}`;
   }
+  if (stageSplitLabel) stageSplitLabel.textContent = `${splitAt} | ${col2Songs.length}`;
+  if (stageSplitMinusBtn) stageSplitMinusBtn.disabled = splitAt <= 1;
+  if (stageSplitPlusBtn) stageSplitPlusBtn.disabled = splitAt >= songs.length - 1;
 
   updateStageActivePad({ scroll: false });
-  updateStagePageDotsFromScroll();
+  requestAnimationFrame(updateStageScrollIndicators);
 }
 
 function updateStageActivePad({ scroll = true } = {}) {
@@ -2732,6 +3224,7 @@ function updateStageActivePad({ scroll = true } = {}) {
   const sl = getActiveSetlist();
   const total = sl ? sl.songs.length : 0;
   const playing = engine.isPlaying;
+  const splitAt = getStageColSplitCount(sl);
 
   stagePagesViewport.querySelectorAll('.stage-pad').forEach((pad) => {
     const idx = Number(pad.dataset.index);
@@ -2741,6 +3234,13 @@ function updateStageActivePad({ scroll = true } = {}) {
     pad.classList.toggle('is-countin', idx === countInPadIdx);
     pad.classList.toggle('is-transition-target', idx === pendingTransitionSongIdx);
   });
+
+  const inCol1 = activeSongIndex >= 0 && activeSongIndex < splitAt;
+  const inCol2 = activeSongIndex >= splitAt && activeSongIndex < total;
+  if (stageCol1Range) stageCol1Range.classList.toggle('is-active-col', inCol1);
+  if (stageSongColWrap1) stageSongColWrap1.classList.toggle('is-active-col', inCol1);
+  if (stageCol2Range) stageCol2Range.classList.toggle('is-active-col', inCol2);
+  if (stageSongColWrap2) stageSongColWrap2.classList.toggle('is-active-col', inCol2);
 
   stagePrevSongBtn.disabled = total <= 1;
   stageNextSongBtn.disabled = total <= 1;
@@ -2757,26 +3257,13 @@ function updateStageActivePad({ scroll = true } = {}) {
 
 function scrollStageToActiveSong(smooth = true) {
   if (!stagePagesViewport || activeSongIndex < 0) return;
-  const pageIdx = Math.floor(activeSongIndex / STAGE_PAGE_SIZE);
-  const width = stagePagesViewport.clientWidth;
-  if (width > 0) {
-    stagePagesViewport.scrollTo({
-      left: pageIdx * width,
+  const targetPad = stagePagesViewport.querySelector(`.stage-pad[data-index="${activeSongIndex}"]`);
+  if (targetPad && typeof targetPad.scrollIntoView === 'function') {
+    targetPad.scrollIntoView({
       behavior: smooth ? 'smooth' : 'auto',
+      block: 'nearest',
     });
   }
-}
-
-function updateStagePageDotsFromScroll() {
-  if (!stagePagesViewport || !stagePageDots) return;
-  const dots = stagePageDots.querySelectorAll('.stage-page-dot');
-  if (dots.length === 0) return;
-  const width = stagePagesViewport.clientWidth || 1;
-  const currentPage = Math.max(
-    0,
-    Math.min(dots.length - 1, Math.round(stagePagesViewport.scrollLeft / width))
-  );
-  dots.forEach((dot, idx) => dot.classList.toggle('is-active', idx === currentPage));
 }
 
 function escapeHtml(str) {
@@ -2787,33 +3274,80 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-function openImportModal(setlist, title, desc) {
+function openImportModal(
+  setlist,
+  title,
+  desc,
+  { replaceId = '', sourceId = '', confirmLabel = 'Import & Open', cancelLabel = 'Cancel' } = {}
+) {
   pendingImportSetlist = setlist;
+  pendingImportReplaceId = replaceId;
+  pendingImportSourceId = sourceId;
   importModalTitle.textContent = title;
   importModalDesc.textContent = desc;
+  if (confirmImportBtn) confirmImportBtn.textContent = confirmLabel;
+  if (cancelImportBtn) cancelImportBtn.textContent = cancelLabel;
   openModalLayer(importModalBackdrop, 'import');
 }
 
 function closeImportModal(opts) {
   pendingImportSetlist = null;
+  pendingImportReplaceId = '';
+  pendingImportSourceId = '';
   closeModalLayer(importModalBackdrop, 'import', opts);
 }
 
 function commitImportSetlist() {
   if (!pendingImportSetlist) return;
   const imported = pendingImportSetlist;
-  setlistStore.setlists.push(imported);
-  setlistStore.activeSetlistId = imported.id;
-  activeSongIndex = imported.songs.length > 0 ? 0 : -1;
+  const replaceIdx = pendingImportReplaceId
+    ? setlistStore.setlists.findIndex((s) => s.id === pendingImportReplaceId)
+    : -1;
+
+  if (pendingImportSourceId) {
+    imported.sourceId = pendingImportSourceId;
+  }
+
+  if (replaceIdx !== -1) {
+    imported.id = setlistStore.setlists[replaceIdx].id;
+    setlistStore.setlists[replaceIdx] = imported;
+    setlistStore.activeSetlistId = imported.id;
+    activeSongIndex =
+      imported.songs.length === 0
+        ? -1
+        : activeSongIndex >= 0 && activeSongIndex < imported.songs.length
+        ? activeSongIndex
+        : 0;
+  } else {
+    setlistStore.setlists.push(imported);
+    setlistStore.activeSetlistId = imported.id;
+    activeSongIndex = imported.songs.length > 0 ? 0 : -1;
+  }
   saveSetlistStore(setlistStore);
 
   closeImportModal();
-  if (activeSongIndex === 0 && !isFollowerLocked()) {
-    loadSongAtIndex(0);
+  if (activeSongIndex >= 0 && !isFollowerLocked()) {
+    loadSongAtIndex(activeSongIndex);
   }
   renderSetlistUI();
   renderSongBar();
-  showToast(`Imported "${imported.name}"`);
+  showToast(replaceIdx !== -1 ? `Synced "${imported.name}"` : `Imported "${imported.name}"`);
+}
+
+function openTweetSyncGuide() {
+  if (!tweetSyncGuideBackdrop) return;
+  openModalLayer(tweetSyncGuideBackdrop, 'tweetGuide');
+}
+
+function closeTweetSyncGuide(opts) {
+  try {
+    localStorage.setItem(TWEETSYNC_GUIDE_SEEN_KEY, '1');
+  } catch {
+    // ignore
+  }
+  if (tweetSyncGuideBackdrop) {
+    closeModalLayer(tweetSyncGuideBackdrop, 'tweetGuide', opts);
+  }
 }
 
 async function shareOrCopy(title, text, url) {
@@ -2929,14 +3463,14 @@ function renderSyncUI(snap) {
     }
   } else if (connecting) {
     syncNavLabel.textContent = `CONNECTING · ${snap.roomCode || ''}`.trim();
-    if (syncBarSub) syncBarSub.textContent = 'Joining Band Sync room...';
+    if (syncBarSub) syncBarSub.textContent = 'Joining BandRoom...';
   } else {
-    syncNavLabel.textContent = 'BAND SYNC';
+    syncNavLabel.textContent = 'BANDROOM';
     const recentCode = loadRecentRoomCode();
     if (syncBarSub) {
       syncBarSub.textContent = recentCode
         ? `Tap to create room or rejoin ${recentCode}`
-        : 'Create or join band room';
+        : 'Create or join a BandRoom';
     }
   }
 
@@ -3246,7 +3780,7 @@ function renderSyncUI(snap) {
     if (autoCalibrateStatus && !isCalibrating && autoCalibrateStatus.dataset.calibrated !== '1') {
       if (!connected) {
         autoCalibrateStatus.textContent =
-          'Join a Band Sync room on a Follower phone, place both phones side-by-side (open speakers), then tap TweetSync.';
+          'Join a BandRoom on a Follower phone, place both phones side-by-side (open speakers), then tap TweetSync.';
       } else if (snap.isLeader) {
         autoCalibrateStatus.textContent =
           'Run TweetSync · Room Speakers + Mic on a Follower phone (or tap Take Leader on another phone first).';
@@ -3261,7 +3795,10 @@ function renderSyncUI(snap) {
 
   renderPlayState();
   renderSongBar();
-  if (isStageMode) renderStageModeMeta();
+  if (isStageMode) {
+    renderStageModeMeta();
+    renderStageCueMode();
+  }
 }
 
 // ============================================================================
@@ -3283,6 +3820,66 @@ stageFlashBtn.addEventListener('click', () => {
   renderFlashMode();
   savePreferences(state);
 });
+
+if (stageCueGroupButtons && stageCueGroupButtons.length > 0) {
+  stageCueGroupButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.stageCueMode;
+      setStageCueMode(mode);
+      showToast(mode === 'on' ? 'Voice Cues: On' : 'Voice Cues: Off', 1500);
+    });
+  });
+}
+
+if (stageCueNowToggleBtn) {
+  stageCueNowToggleBtn.addEventListener('click', () => {
+    toggleStageCueSectionCollapsed('now');
+  });
+}
+
+if (stageCueBarToggleBtn) {
+  stageCueBarToggleBtn.addEventListener('click', () => {
+    toggleStageCueSectionCollapsed('bar');
+  });
+}
+
+if (stageSplitMinusBtn) {
+  stageSplitMinusBtn.addEventListener('click', () => adjustStageColSplit(-1));
+}
+if (stageSplitPlusBtn) {
+  stageSplitPlusBtn.addEventListener('click', () => adjustStageColSplit(1));
+}
+if (stageSongsCol1) {
+  stageSongsCol1.addEventListener(
+    'scroll',
+    () => updateColScrollCue(stageSongColWrap1, stageSongsCol1),
+    { passive: true }
+  );
+}
+if (stageSongsCol2) {
+  stageSongsCol2.addEventListener(
+    'scroll',
+    () => updateColScrollCue(stageSongColWrap2, stageSongsCol2),
+    { passive: true }
+  );
+}
+if (stageEmptyAddBtn) {
+  stageEmptyAddBtn.addEventListener('click', () => {
+    exitStageMode();
+    renderSetlistUI();
+    openSheet(setlistBackdrop);
+  });
+}
+
+if (stageLiveCueButtons && stageLiveCueButtons.length > 0) {
+  stageLiveCueButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cueKey = btn.dataset.liveCue;
+      const cueStyle = btn.dataset.cueStyle || 'now';
+      if (cueKey) triggerLiveStageCue(cueKey, cueStyle, btn);
+    });
+  });
+}
 
 if (toggleStepMeterBtn) {
   toggleStepMeterBtn.addEventListener('click', () => {
@@ -3323,18 +3920,6 @@ bpmDisplayWrap.addEventListener('click', () => {
     restartFromBeatOne(bpmDisplayWrap);
   }
 });
-
-stagePagesViewport.addEventListener(
-  'scroll',
-  () => {
-    if (stagePageScrollRaf !== null) return;
-    stagePageScrollRaf = requestAnimationFrame(() => {
-      stagePageScrollRaf = null;
-      updateStagePageDotsFromScroll();
-    });
-  },
-  { passive: true }
-);
 
 stagePrevSongBtn.addEventListener('click', () => stepActiveSong(-1, { allowRamp: true }));
 stageNextSongBtn.addEventListener('click', () => stepActiveSong(1, { allowRamp: true }));
@@ -3600,10 +4185,12 @@ saveSongBtn.addEventListener('click', updateActiveSong);
 updateActiveSongBtn.addEventListener('click', updateActiveSong);
 
 clearSongBtn.addEventListener('click', () => {
-  activeSongIndex = -1;
-  renderSongBar();
-  renderSetlistUI();
-  broadcastStateIfLeader(true);
+  confirmUnsavedSongChanges(() => {
+    activeSongIndex = -1;
+    renderSongBar();
+    renderSetlistUI();
+    broadcastStateIfLeader(true);
+  });
 });
 
 // Sound & Visual Settings
@@ -3629,6 +4216,45 @@ flashModeButtons.forEach((btn) => {
     savePreferences(state);
   });
 });
+
+cueModeButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setStageCueMode(btn.dataset.cueMode);
+  });
+});
+
+cueVoiceButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setStageCueVoice(btn.dataset.cueVoice);
+  });
+});
+
+if (previewCueBtn) {
+  previewCueBtn.addEventListener('click', async () => {
+    stopVerbalCues();
+    const token = previewCueToken;
+    engine.unlockAudio();
+    await engine.ensureRunning(260);
+    await engine.preloadVoiceCues(state.stageCueVoice);
+    if (previewCueToken !== token) return;
+
+    const beats = Math.max(2, Math.min(4, state.beatsPerBar || 4));
+    const baseAt = (engine.audioCtx?.currentTime || 0) + 0.04;
+    const stepSec = 0.48;
+    // Preview crisp Studio clips: "2, bars, 3, 4" then "1, 2, 3, 4"
+    engine.scheduleVoiceCueClip('2', baseAt, stepSec * 0.94);
+    engine.scheduleVoiceCueClip('bars', baseAt + stepSec, stepSec * 0.94);
+    for (let i = 2; i < beats; i++) {
+      engine.scheduleVoiceCueNumber(i + 1, baseAt + i * stepSec, stepSec);
+    }
+    const bar2At = baseAt + beats * stepSec;
+    for (let i = 0; i < beats; i++) {
+      engine.scheduleVoiceCueNumber(i + 1, bar2At + i * stepSec, stepSec);
+    }
+    const voiceLabel = state.stageCueVoice === 'male' ? 'Male' : 'Female';
+    showToast(`Previewing ${voiceLabel} studio cues`, 2000);
+  });
+}
 
 themeButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -3724,23 +4350,36 @@ wakeLockToggle.addEventListener('change', () => {
 
 // Setlist Sheet Controls
 setlistSelect.addEventListener('change', () => {
-  setlistStore.activeSetlistId = setlistSelect.value;
-  activeSongIndex = -1;
-  saveSetlistStore(setlistStore);
-  renderSetlistUI();
-  renderSongBar();
+  const nextId = setlistSelect.value;
+  const prevId = setlistStore.activeSetlistId;
+  confirmUnsavedSongChanges(
+    () => {
+      setlistStore.activeSetlistId = nextId;
+      activeSongIndex = -1;
+      saveSetlistStore(setlistStore);
+      renderSetlistUI();
+      renderSongBar();
+    },
+    {
+      onCancel: () => {
+        setlistSelect.value = prevId;
+      },
+    }
+  );
 });
 
 newSetlistBtn.addEventListener('click', () => {
-  const name = window.prompt('New setlist name:', 'Gig Setlist');
-  if (!name || !name.trim()) return;
-  const created = createSetlist(name.trim());
-  setlistStore.setlists.push(created);
-  setlistStore.activeSetlistId = created.id;
-  activeSongIndex = -1;
-  saveSetlistStore(setlistStore);
-  renderSetlistUI();
-  renderSongBar();
+  confirmUnsavedSongChanges(() => {
+    const name = window.prompt('New setlist name:', 'Gig Setlist');
+    if (!name || !name.trim()) return;
+    const created = createSetlist(name.trim());
+    setlistStore.setlists.push(created);
+    setlistStore.activeSetlistId = created.id;
+    activeSongIndex = -1;
+    saveSetlistStore(setlistStore);
+    renderSetlistUI();
+    renderSongBar();
+  });
 });
 
 renameSetlistBtn.addEventListener('click', () => {
@@ -3750,6 +4389,7 @@ renameSetlistBtn.addEventListener('click', () => {
   if (!next || !next.trim()) return;
   sl.name = next.trim().slice(0, 48);
   saveSetlistStore(setlistStore);
+  syncActiveSetlistIfLeader();
   renderSetlistUI();
   renderSongBar();
 });
@@ -3757,13 +4397,15 @@ renameSetlistBtn.addEventListener('click', () => {
 deleteSetlistBtn.addEventListener('click', () => {
   if (setlistStore.setlists.length <= 1) return;
   const sl = getActiveSetlist();
-  if (!window.confirm(`Delete setlist "${sl.name}"?`)) return;
-  setlistStore.setlists = setlistStore.setlists.filter((item) => item.id !== sl.id);
-  setlistStore.activeSetlistId = setlistStore.setlists[0].id;
-  activeSongIndex = -1;
-  saveSetlistStore(setlistStore);
-  renderSetlistUI();
-  renderSongBar();
+  confirmUnsavedSongChanges(() => {
+    if (!window.confirm(`Delete setlist "${sl.name}"?`)) return;
+    setlistStore.setlists = setlistStore.setlists.filter((item) => item.id !== sl.id);
+    setlistStore.activeSetlistId = setlistStore.setlists[0].id;
+    activeSongIndex = -1;
+    saveSetlistStore(setlistStore);
+    renderSetlistUI();
+    renderSongBar();
+  });
 });
 
 addSongForm.addEventListener('submit', (e) => {
@@ -3784,6 +4426,7 @@ addSongForm.addEventListener('submit', (e) => {
   activeSongIndex = sl.songs.length - 1;
   newSongTitleInput.value = '';
   saveSetlistStore(setlistStore);
+  syncActiveSetlistIfLeader();
   renderSetlistUI();
   renderSongBar();
   showToast(`Saved "${song.title}"`);
@@ -3839,9 +4482,54 @@ importFileInput.addEventListener('change', async (e) => {
   }
 });
 
-// Import Modal
+// Import Modal, Unsaved Changes Modal & TweetSync Guide Modal
 cancelImportBtn.addEventListener('click', () => closeImportModal());
 confirmImportBtn.addEventListener('click', commitImportSetlist);
+
+if (unsavedSaveBtn) {
+  unsavedSaveBtn.addEventListener('click', () => {
+    const proceed = pendingUnsavedProceed;
+    updateActiveSong();
+    closeUnsavedModal();
+    if (typeof proceed === 'function') proceed({ saved: true });
+  });
+}
+if (unsavedDiscardBtn) {
+  unsavedDiscardBtn.addEventListener('click', () => {
+    const proceed = pendingUnsavedProceed;
+    closeUnsavedModal();
+    if (typeof proceed === 'function') proceed({ saved: false });
+  });
+}
+if (unsavedCancelBtn) {
+  unsavedCancelBtn.addEventListener('click', () => closeUnsavedModal({ runCancel: true }));
+}
+if (unsavedModalBackdrop) {
+  unsavedModalBackdrop.addEventListener('click', (e) => {
+    if (e.target === unsavedModalBackdrop) closeUnsavedModal({ runCancel: true });
+  });
+}
+
+if (tweetSyncHelpBtn) {
+  tweetSyncHelpBtn.addEventListener('click', openTweetSyncGuide);
+}
+if (closeTweetGuideBtn) {
+  closeTweetGuideBtn.addEventListener('click', () => closeTweetSyncGuide());
+}
+if (tweetGuideGotItBtn) {
+  tweetGuideGotItBtn.addEventListener('click', () => closeTweetSyncGuide());
+}
+if (tweetGuideOpenSyncBtn) {
+  tweetGuideOpenSyncBtn.addEventListener('click', () => {
+    closeTweetSyncGuide();
+    openSyncSheet('calibrate');
+  });
+}
+if (tweetSyncGuideBackdrop) {
+  tweetSyncGuideBackdrop.addEventListener('click', (e) => {
+    if (e.target === tweetSyncGuideBackdrop) closeTweetSyncGuide();
+  });
+}
 
 // Band Sync Sheet Controls
 syncNameInput.value = bandSync.displayName;
@@ -3871,8 +4559,8 @@ copyRoomLinkBtn.addEventListener('click', () => {
   if (!bandSync.roomCode) return;
   const url = getRoomInviteUrl(bandSync.roomCode);
   shareOrCopy(
-    `Join Synctronome Band Sync (${bandSync.roomCode})`,
-    `Join my synced metronome room: ${bandSync.roomCode}`,
+    `Join Synctronome BandRoom (${bandSync.roomCode})`,
+    `Join my synced BandRoom: ${bandSync.roomCode}`,
     url
   );
 });
@@ -3881,7 +4569,7 @@ leaveRoomBtn.addEventListener('click', () => {
   bandSync.leaveRoom();
   syncedSongTitle = '';
   renderSongBar();
-  showToast('Left Band Sync room');
+  showToast('Left BandRoom');
 });
 
 claimLeaderBtn.addEventListener('click', () => {
@@ -4608,7 +5296,7 @@ async function runLeaderBtCalibration() {
         : `Opening Leader mic & preparing Speaker TweetSync for ${targets[0].name}...`
       : targets.length > 1
       ? `Opening Leader mic for ${targets.length} bandmates (keep earbuds clustered 1–3 cm from mic)...`
-      : `Opening Leader mic & preparing BT calibration for ${targets[0].name}...`;
+      : `Opening Leader mic & preparing BT TweetSync for ${targets[0].name}...`;
   }
   engine.unlockAudio();
 
@@ -4751,7 +5439,7 @@ async function runLeaderBtCalibration() {
           ? `No earbuds detected (${summaryParts.join(' · ')}). Hold earbuds 1–3 cm from mic & arm audio first.`
           : `Could not detect ${targets[0].name}'s earbud clicks. Hold the earbud closer to the mic (1–2 cm) and ensure ${targets[0].name} tapped Test & Arm BT Sound.`;
       }
-      showToast(isSpeakerMode ? 'TweetSync failed — speakers too quiet' : 'BT calibration failed — earbuds not detected');
+      showToast(isSpeakerMode ? 'TweetSync failed — speakers too quiet' : 'TweetSync failed — earbuds not detected');
       return;
     }
 
@@ -4775,9 +5463,9 @@ async function runLeaderBtCalibration() {
       btAutoCalStatus.textContent =
         err?.name === 'NotAllowedError'
           ? 'Microphone permission denied. Enable mic access on Leader phone.'
-          : `Calibration error: ${err?.message || 'Mic unavailable'}`;
+          : `TweetSync error: ${err?.message || 'Mic unavailable'}`;
     }
-    showToast('Microphone unavailable for BT calibration');
+    showToast('Microphone unavailable for TweetSync');
   } finally {
     if (progressTimer) clearInterval(progressTimer);
     btCalAbortFn = null;
@@ -4905,8 +5593,8 @@ async function runAcousticCalibration() {
     autoCalibrateStatus.textContent =
       err?.name === 'NotAllowedError'
         ? 'Microphone permission denied. Enable mic access or use the -20/+20 nudge buttons above.'
-        : `Calibration error: ${err?.message || 'Mic unavailable'}`;
-    showToast('Microphone unavailable for calibration');
+        : `TweetSync error: ${err?.message || 'Mic unavailable'}`;
+    showToast('Microphone unavailable for TweetSync');
   } finally {
     if (recorder) recorder.stop();
     isCalibrating = false;
@@ -4979,6 +5667,10 @@ window.addEventListener('popstate', (e) => {
       closeQrScanner({ fromHistory: true });
     } else if (top === 'import') {
       closeImportModal({ fromHistory: true });
+    } else if (top === 'unsaved') {
+      closeUnsavedModal({ fromHistory: true, runCancel: true });
+    } else if (top === 'tweetGuide') {
+      closeTweetSyncGuide({ fromHistory: true });
     } else if (top === 'sheet') {
       closeAllSheets({ fromHistory: true });
     } else if (top === 'stage') {
@@ -4999,6 +5691,12 @@ function handlePageLeave() {
 }
 
 window.addEventListener('pagehide', handlePageLeave);
+window.addEventListener('beforeunload', (e) => {
+  if (hasUnsavedSongChanges()) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
 document.addEventListener('freeze', handlePageLeave);
 
 window.addEventListener('pageshow', (e) => {
@@ -5043,6 +5741,8 @@ document.addEventListener('keydown', (e) => {
     closeQrScanner();
     closeSoundModal();
     closeImportModal();
+    closeUnsavedModal({ runCancel: true });
+    closeTweetSyncGuide();
     closeAllSheets();
     if (isStageMode) exitStageMode();
   } else if (!isStageMode) {
@@ -5102,6 +5802,7 @@ window.addEventListener('hashchange', handleIncomingHash);
 // ============================================================================
 if (appVersionBadge) appVersionBadge.textContent = APP_VERSION;
 if (creditVersionText) creditVersionText.textContent = APP_VERSION;
+if (launchSplashSub) launchSplashSub.textContent = `PRECISION BAND METRONOME · ${APP_VERSION}`;
 buildSoundGrid();
 buildPatternGrid();
 syncEngineWithState();
@@ -5114,6 +5815,7 @@ renderVolumeAndPower();
 renderFlashMode();
 renderStepMeterVisibility();
 renderStageRamp();
+renderStageCueMode();
 renderStageLock();
 renderSetlistUI();
 renderSongBar();
@@ -5128,6 +5830,44 @@ if (!hasIncomingHash) {
 }
 refreshAudioOutputDetection({ autoSwitch: true });
 applySinkForActiveProfile();
+
+let shouldShowTweetGuideOnLaunch = false;
+if (!hasIncomingHash) {
+  let seenGuide = false;
+  try {
+    seenGuide = localStorage.getItem(TWEETSYNC_GUIDE_SEEN_KEY) === '1';
+  } catch {
+    seenGuide = true;
+  }
+  shouldShowTweetGuideOnLaunch = !seenGuide;
+}
+
+if (launchSplash) {
+  if (hasIncomingHash) {
+    launchSplash.hidden = true;
+  } else {
+    let dismissed = false;
+    let splashTimer = null;
+    const dismissLaunchSplash = () => {
+      if (dismissed) return;
+      dismissed = true;
+      clearTimeout(splashTimer);
+      launchSplash.classList.add('is-leaving');
+      setTimeout(() => {
+        launchSplash.hidden = true;
+        if (shouldShowTweetGuideOnLaunch) {
+          shouldShowTweetGuideOnLaunch = false;
+          openTweetSyncGuide();
+        }
+      }, 280);
+    };
+    splashTimer = setTimeout(dismissLaunchSplash, 720);
+    launchSplash.addEventListener('pointerdown', dismissLaunchSplash, { once: true });
+    launchSplash.addEventListener('click', dismissLaunchSplash, { once: true });
+  }
+} else if (shouldShowTweetGuideOnLaunch) {
+  openTweetSyncGuide();
+}
 
 // Register Service Worker for offline PWA support
 if ('serviceWorker' in navigator) {

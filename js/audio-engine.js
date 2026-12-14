@@ -409,6 +409,7 @@ export class MetronomeEngine {
     this.keepAliveInRoom = false;
     this._calChirpBuffer = null;
     this._calChirpSampleRate = 0;
+    this._preferredSinkId = '';
 
     // Smoothed AudioContext.currentTime <-> performance.now() offset (reduces render-quantum jitter)
     this._smoothedAudioOffsetSec = null;
@@ -443,6 +444,9 @@ export class MetronomeEngine {
       compressor.connect(this.audioCtx.destination);
 
       this.noiseBuffer = this._createNoiseBuffer(this.audioCtx);
+      if (this._preferredSinkId && typeof this.audioCtx.setSinkId === 'function') {
+        this.audioCtx.setSinkId(this._preferredSinkId).catch(() => {});
+      }
       this.onAudioStateChange(this.audioCtx.state);
     }
     return this.audioCtx;
@@ -454,6 +458,36 @@ export class MetronomeEngine {
 
   isAudioRunning() {
     return Boolean(this.audioCtx && this.audioCtx.state === 'running');
+  }
+
+  supportsOutputRouting() {
+    return typeof AudioContext !== 'undefined' && typeof AudioContext.prototype.setSinkId === 'function';
+  }
+
+  getOutputSinkId() {
+    return this._preferredSinkId || '';
+  }
+
+  async setOutputSinkId(sinkId = '') {
+    const target = String(sinkId || '').trim();
+    this._preferredSinkId = target === 'default' ? '' : target;
+    if (!this.audioCtx || typeof this.audioCtx.setSinkId !== 'function') {
+      return { ok: false, unsupported: true };
+    }
+    try {
+      await this.audioCtx.setSinkId(this._preferredSinkId);
+      return { ok: true, sinkId: this._preferredSinkId };
+    } catch (err) {
+      if (this._preferredSinkId) {
+        this._preferredSinkId = '';
+        try {
+          await this.audioCtx.setSinkId('');
+        } catch {
+          // ignore
+        }
+      }
+      return { ok: false, error: err };
+    }
   }
 
   setRoomKeepAlive(enabled) {
@@ -820,7 +854,7 @@ export class MetronomeEngine {
     };
   }
 
-  // Queue a 1-bar or 2-bar smooth tempo transition at the next bar boundary (or exact targetAbsBeat from Leader)
+  // Queue a 1, 2, or 4-bar smooth tempo transition at the next bar boundary (or exact targetAbsBeat from Leader)
   queueBarTransition(config) {
     if (!this.isPlaying || !this.audioCtx || !config) return null;
     const targetBpm = Math.max(20, Math.min(300, Math.round(config.bpm)));
@@ -829,7 +863,7 @@ export class MetronomeEngine {
       ? config.accents.slice(0, targetBeatsPerBar)
       : this.accents.slice(0, targetBeatsPerBar);
     const startBpm = this.activeRamp ? Math.round(this.activeRamp.targetBpm) : this.bpm;
-    const rampBars = Math.max(1, Math.min(2, Math.round(config.rampBars || 1)));
+    const rampBars = Math.max(1, Math.min(4, Math.round(config.rampBars || 1)));
     const totalBeats = Number.isFinite(config.totalBeats)
       ? Math.max(1, Math.round(config.totalBeats))
       : targetBeatsPerBar * rampBars;

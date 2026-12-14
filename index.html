@@ -32,7 +32,7 @@
         <div class="brand">
           <span class="brand-dot" id="brandDot" aria-hidden="true"></span>
           <span class="brand-name">SYNCTRONOME</span>
-          <span class="brand-version" id="appVersionBadge">v3.6.2</span>
+          <span class="brand-version" id="appVersionBadge">v3.6.3</span>
         </div>
 
         <div class="topbar-actions">
@@ -275,11 +275,12 @@
       </div>
 
       <div class="stage-bar-right">
-        <div class="stage-ramp-group" id="stageRampGroup" role="group" aria-label="Tempo Ramp Bars (0, 1, or 2)" title="Tempo transition bars when switching songs">
+        <div class="stage-ramp-group" id="stageRampGroup" role="group" aria-label="Tempo Ramp Bars (0, 1, 2, or 4)" title="Tempo transition bars when switching songs">
           <span class="stage-ramp-label" aria-hidden="true">Ramp</span>
           <button class="stage-ramp-opt is-active" type="button" data-ramp-bars="0" aria-pressed="true" aria-label="0 bar transition (Instant)">0</button>
           <button class="stage-ramp-opt" type="button" data-ramp-bars="1" aria-pressed="false" aria-label="1 bar tempo ramp">1</button>
           <button class="stage-ramp-opt" type="button" data-ramp-bars="2" aria-pressed="false" aria-label="2 bar tempo ramp">2</button>
+          <button class="stage-ramp-opt" type="button" data-ramp-bars="4" aria-pressed="false" aria-label="4 bar tempo ramp">4</button>
           <span class="stage-ramp-unit" aria-hidden="true">bar</span>
         </div>
       </div>
@@ -442,7 +443,7 @@
           </label>
         </div>
 
-        <div class="sheet-credit">Synctronome <span id="creditVersionText">v3.6.2</span> · by innofadee</div>
+        <div class="sheet-credit">Synctronome <span id="creditVersionText">v3.6.3</span> · by innofadee</div>
       </div>
     </div>
   </div>
@@ -648,16 +649,20 @@
           </div>
         </section>
 
-        <!-- STEP 2: Bluetooth Auto-Calibration & Fine Offset -->
+        <!-- STEP 2: TweetSync & Fine Offset -->
         <section class="sync-rundown-section" id="syncStepCalibrate">
           <div class="sync-section-head">
             <span class="sync-step-num">2</span>
-            <span class="sync-section-title">Bluetooth Latency</span>
+            <span class="sync-section-title">TweetSync &amp; Latency</span>
           </div>
 
-          <!-- Primary: Leader-Mic Bluetooth Earbud Auto-Calibration -->
+          <!-- Primary: Leader-Mic TweetSync (BT Earbuds or Room Speakers) -->
           <div class="auto-cal-card" id="btAutoCalCard" hidden>
-            <div class="bt-cal-guide" aria-label="Bluetooth calibration visual guide">
+            <div class="bt-cal-mode-row" id="btCalModeRow" role="group" aria-label="TweetSync Target Output" hidden>
+              <button class="bt-cal-mode-btn is-active" type="button" data-tweet-mode="bt" aria-pressed="true">BT Earbuds</button>
+              <button class="bt-cal-mode-btn" type="button" data-tweet-mode="speaker" aria-pressed="false">Room Speakers</button>
+            </div>
+            <div class="bt-cal-guide" id="btCalGuide" aria-label="Bluetooth calibration visual guide">
               <svg class="bt-cal-svg" viewBox="0 0 280 94" role="img" aria-label="Hold Bluetooth earbuds 1 to 3 centimeters from Leader phone bottom microphone">
                 <rect x="20" y="10" width="48" height="74" rx="8" class="bt-svg-phone" />
                 <rect x="26" y="18" width="36" height="52" rx="3" class="bt-svg-screen" />
@@ -704,7 +709,7 @@
               <select class="bt-cal-select" id="btCalPeerSelect"></select>
             </div>
             <button class="primary-pill-btn primary-pill-btn--full" id="btAutoCalBtn" type="button">
-              Auto Calibrate Bandmate BT (Leader Mic)
+              TweetSync · BT Earbuds (Leader Mic)
             </button>
             <button class="secondary-pill-btn secondary-pill-btn--full" id="btArmTestBtn" type="button" hidden>
               Test &amp; Arm BT Sound
@@ -733,6 +738,14 @@
               <button class="small-action-btn" id="linkOutputDeviceBtn" type="button" hidden>Link Output</button>
             </div>
             <p class="sync-note" id="outputDeviceDetectNote"></p>
+
+            <div class="leader-bt-reminder" id="leaderBtReminder" hidden>
+              <p class="sync-note leader-bt-reminder-text" id="leaderBtReminderText"></p>
+              <div class="leader-bt-reminder-actions">
+                <button class="small-action-btn" id="leaderBtActionBtn" type="button">8-Tap Calibrate</button>
+                <button class="tiny-reset-btn" id="leaderBtDismissBtn" type="button">Dismiss</button>
+              </div>
+            </div>
 
             <input type="range" id="syncOffsetSlider" class="bpm-slider" min="-450" max="450" step="1" value="0" />
             <div class="slider-scale" aria-hidden="true">
@@ -785,14 +798,22 @@
             <div class="auto-cal-card" id="tapCalCard">
               <div class="tap-cal-head">
                 <span class="sheet-label">TAP-TO-BEAT (MANUAL / SOLO)</span>
-                <span class="tap-cal-live-est" id="tapCalLiveEst" hidden>—</span>
+                <div class="tap-cal-head-right">
+                  <span class="tap-cal-test-dot" id="tapCalTestDot" aria-hidden="true"></span>
+                  <span class="tap-cal-live-est" id="tapCalLiveEst" hidden>—</span>
+                </div>
               </div>
               <p class="sync-note" id="tapCalResult">
-                Listen to the clicks (ignore screen flashes) and tap 6 times in time with the sound you hear.
+                Listen to the clicks (ignore screen flashes) and tap 8 times (2 bars) in time with the sound you hear.
               </p>
-              <button class="secondary-pill-btn secondary-pill-btn--full" id="tapCalBtn" type="button">
-                Start Tap Calibration
-              </button>
+              <div class="tap-cal-actions" id="tapCalActions">
+                <button class="secondary-pill-btn" id="tapCalBtn" type="button">
+                  Start Tap Calibration
+                </button>
+                <button class="secondary-pill-btn" id="tapCalTestBtn" type="button">
+                  Test 4 Beats
+                </button>
+              </div>
               <div class="tap-cal-panel" id="tapCalPanel" hidden>
                 <p class="sync-note tap-cal-status" id="tapCalStatus">
                   Count-in 1/4 — listen to the beat...
@@ -819,13 +840,14 @@
               </p>
             </div>
 
-            <!-- Phone Speakers + Mic Calibration -->
-            <div class="auto-cal-card" id="autoCalCard" hidden>
+            <!-- TweetSync: Phone Speakers + Mic Calibration -->
+            <div class="auto-cal-card" id="autoCalCard">
+              <span class="sheet-label">TWEETSYNC · SPEAKERS + MIC</span>
               <button class="secondary-pill-btn secondary-pill-btn--full" id="autoCalibrateBtn" type="button">
-                Auto Calibrate (Phone Speakers + Mic)
+                TweetSync · Room Speakers + Mic
               </button>
               <p class="sync-note" id="autoCalibrateStatus">
-                For open phone speakers only (not headphones): put both phones side-by-side, metronome stopped, then tap Auto Calibrate on the Follower phone.
+                For open phone speakers only (not headphones): join a Band Sync room as a Follower, put both phones side-by-side, and tap TweetSync.
               </p>
             </div>
 

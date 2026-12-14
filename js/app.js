@@ -26,7 +26,7 @@ import {
 } from './band-sync.js';
 import { renderQrSvg } from './qr.js';
 
-const APP_VERSION = 'v3.6.2';
+const APP_VERSION = 'v3.6.3';
 const STORAGE_KEY = 'synctronome:v2';
 
 const THEME_META_COLORS = {
@@ -315,7 +315,7 @@ function loadState() {
       keepAwake: p.keepAwake !== false,
       autoHwLatency: p.autoHwLatency !== false,
       showStepMeter: p.showStepMeter !== false,
-      stageRampBars: [0, 1, 2].includes(Number(p.stageRampBars))
+      stageRampBars: [0, 1, 2, 4].includes(Number(p.stageRampBars))
         ? Number(p.stageRampBars)
         : p.stageRamp
         ? 1
@@ -525,11 +525,17 @@ const renameOffsetProfileBtn = document.getElementById('renameOffsetProfileBtn')
 const deleteOffsetProfileBtn = document.getElementById('deleteOffsetProfileBtn');
 const linkOutputDeviceBtn = document.getElementById('linkOutputDeviceBtn');
 const outputDeviceDetectNote = document.getElementById('outputDeviceDetectNote');
+const leaderBtReminder = document.getElementById('leaderBtReminder');
+const leaderBtReminderText = document.getElementById('leaderBtReminderText');
+const leaderBtActionBtn = document.getElementById('leaderBtActionBtn');
+const leaderBtDismissBtn = document.getElementById('leaderBtDismissBtn');
 const syncOffsetSlider = document.getElementById('syncOffsetSlider');
 const syncOffsetValue = document.getElementById('syncOffsetValue');
 const resetOffsetBtn = document.getElementById('resetOffsetBtn');
 const offsetNudgeButtons = document.querySelectorAll('#offsetNudgeRow [data-offset-delta]');
 const tapCalBtn = document.getElementById('tapCalBtn');
+const tapCalTestBtn = document.getElementById('tapCalTestBtn');
+const tapCalTestDot = document.getElementById('tapCalTestDot');
 const tapCalPanel = document.getElementById('tapCalPanel');
 const tapCalStatus = document.getElementById('tapCalStatus');
 const tapCalDots = document.getElementById('tapCalDots');
@@ -538,6 +544,9 @@ const tapCalPad = document.getElementById('tapCalPad');
 const tapCalCancelBtn = document.getElementById('tapCalCancelBtn');
 const tapCalResult = document.getElementById('tapCalResult');
 const btAutoCalCard = document.getElementById('btAutoCalCard');
+const btCalModeRow = document.getElementById('btCalModeRow');
+const btCalModeButtons = document.querySelectorAll('#btCalModeRow [data-tweet-mode]');
+const btCalGuide = document.getElementById('btCalGuide');
 const btCalPeerRow = document.getElementById('btCalPeerRow');
 const btCalPeerSelect = document.getElementById('btCalPeerSelect');
 const btAutoCalBtn = document.getElementById('btAutoCalBtn');
@@ -570,7 +579,9 @@ let syncedSongTitle = '';
 let isStageMode = false;
 let isCalibrating = false;
 let detectedOutputLabel = '';
-let lastAutoMatchedOutputLabel = '';
+let detectedOutputSinkId = '';
+let detectedSpeakerSinkId = '';
+let lastAutoMatchedOutputKey = '';
 const tapCalState = {
   active: false,
   timerId: null,
@@ -602,6 +613,26 @@ let countInPadIdx = -1;
 let pendingTransitionSongIdx = -1;
 let syncCheckTimers = [];
 let isEarMatchActive = false;
+let tapCalTestTimers = [];
+let isTapTestActive = false;
+let isTemporarySinkOverride = false;
+let leaderTweetMode = 'bt';
+let isSwitchBtReminderDismissed = false;
+const LEADER_BT_CALIBRATED_KEY = 'synctronome:leaderBtCalibrated';
+let isLeaderBtCalibrated = false;
+try {
+  isLeaderBtCalibrated = localStorage.getItem(LEADER_BT_CALIBRATED_KEY) === '1';
+} catch {
+  isLeaderBtCalibrated = false;
+}
+function markLeaderBtCalibrated() {
+  isLeaderBtCalibrated = true;
+  try {
+    localStorage.setItem(LEADER_BT_CALIBRATED_KEY, '1');
+  } catch {
+    // ignore
+  }
+}
 let btCalAbortFn = null;
 let btCalAbortReason = '';
 let btCalErrorMap = new Map();
@@ -675,6 +706,7 @@ function closeAllSheets({ fromHistory = false } = {}) {
   if (tapCalState.active) {
     stopTapCalibration({ cancelled: true });
   }
+  stopTapTestSequence();
   SHEET_BACKDROPS.forEach((el) => {
     el.hidden = true;
   });
@@ -802,6 +834,75 @@ function stopSyncCheckSequence() {
   if (earMatchBtn) {
     earMatchBtn.textContent = 'Start Ear-Match Loop (16 Beats)';
     earMatchBtn.classList.remove('is-active');
+  }
+}
+
+function stopTapTestSequence() {
+  tapCalTestTimers.forEach((id) => clearTimeout(id));
+  tapCalTestTimers = [];
+  isTapTestActive = false;
+  if (tapCalTestDot) tapCalTestDot.classList.remove('is-flash');
+  if (!engine.isPlaying) {
+    beatBarEls.forEach((el) => el.classList.remove('is-active', 'is-sub-active'));
+  }
+  if (tapCalTestBtn) {
+    tapCalTestBtn.textContent = 'Test 4 Beats';
+    tapCalTestBtn.classList.remove('is-active');
+  }
+}
+
+async function playTapTestSequence() {
+  if (isTapTestActive) {
+    stopTapTestSequence();
+    return;
+  }
+  if (tapCalState.active || isCalibrating) return;
+  if (engine.isPlaying) {
+    showToast('Stop the metronome first to test alignment');
+    return;
+  }
+  stopSyncCheckSequence();
+  engine.unlockAudio();
+  const ok = await engine.ensureRunning(160);
+  if (!ok) {
+    showToast('Could not start audio — tap screen or check silent mode');
+    return;
+  }
+
+  isTapTestActive = true;
+  if (tapCalTestBtn) {
+    tapCalTestBtn.textContent = 'Stop Test';
+    tapCalTestBtn.classList.add('is-active');
+  }
+
+  // Lead by 560ms so even -450ms Bluetooth offset schedules cleanly in the future
+  const basePerfMs = performance.now() + 560;
+  const intervalMs = 750;
+  const offsetMs = bandSync.latencyOffsetMs;
+
+  for (let i = 0; i < 4; i++) {
+    const visualPerfMs = basePerfMs + i * intervalMs;
+    const isAccent = i === 0;
+    engine.scheduleCalibrationBeat(visualPerfMs + offsetMs, isAccent);
+    const delayMs = Math.max(0, visualPerfMs - performance.now());
+    const tid = setTimeout(() => {
+      if (!isTapTestActive || engine.isPlaying) return;
+      if (tapCalTestDot) {
+        tapCalTestDot.classList.add('is-flash');
+        const offTid = setTimeout(() => tapCalTestDot.classList.remove('is-flash'), 110);
+        tapCalTestTimers.push(offTid);
+      }
+      handleBeatVisual({
+        beatIndex: i % state.beatsPerBar,
+        isMainBeat: true,
+        accentLevel: isAccent ? 3 : 1,
+      });
+      if (i === 3) {
+        const endTid = setTimeout(() => stopTapTestSequence(), 280);
+        tapCalTestTimers.push(endTid);
+      }
+    }, delayMs);
+    tapCalTestTimers.push(tid);
   }
 }
 
@@ -1069,6 +1170,7 @@ const bandSync = new BandSyncClient({
   },
   onOffsetChange: (newOffsetMs) => {
     engine.setLatencyOffsetMs(newOffsetMs);
+    applySinkForActiveProfile();
     if (bandSync.isLeader && engine.isPlaying && bandSync.activeTransport?.isPlaying) {
       const targetAudioTime = acousticPerfToAudioTime(
         bandSync.activeTransport.anchorMasterMs + newOffsetMs
@@ -1099,7 +1201,7 @@ const bandSync = new BandSyncClient({
     });
     showToast('Playing calibration clicks...', 2500);
   },
-  onBtCalChirps: async ({ localPerfTimes }) => {
+  onBtCalChirps: async ({ localPerfTimes, mode = 'bt' }) => {
     engine.unlockAudio();
     const running = await engine.ensureRunning(180);
     if (!running) {
@@ -1109,36 +1211,54 @@ const bandSync = new BandSyncClient({
         btAutoCalStatus.textContent =
           'Audio is suspended on this phone! Tap "Test & Arm BT Sound" below first.';
       }
-      showToast('Tap "Test & Arm BT Sound" first!', 3500);
+      showToast('Tap "Test & Arm Sound" first!', 3500);
       return;
     }
     const valid = localPerfTimes.filter((t) => typeof t === 'number');
     if (valid.length > 0) {
-      // Keep Bluetooth A2DP amplifier awake across all chirps (120Hz sub-HPF carrier)
-      const spanSec = Math.max(
-        1.2,
-        (valid[valid.length - 1] - valid[0]) / 1000 + 0.9
-      );
-      engine.scheduleCalibrationWakeup(valid[0] - 320, spanSec);
+      if (mode !== 'speaker') {
+        // Keep Bluetooth A2DP amplifier awake across all chirps (120Hz sub-HPF carrier)
+        const spanSec = Math.max(
+          1.2,
+          (valid[valid.length - 1] - valid[0]) / 1000 + 0.9
+        );
+        engine.scheduleCalibrationWakeup(valid[0] - 320, spanSec);
+      }
       valid.forEach((t) => engine.scheduleCalibrationChirp(t));
     }
-    showToast('Playing BT earbud calibration clicks...', 3200);
+    showToast(
+      mode === 'speaker'
+        ? 'Playing Room TweetSync clicks...'
+        : 'Playing BT earbud calibration clicks...',
+      3200
+    );
   },
-  onBtCalResult: ({ offsetMs, matchedCount, spreadMs, fromName }) => {
+  onBtCalResult: ({ offsetMs, matchedCount, spreadMs, fromName, mode = 'bt' }) => {
     const snapBefore = bandSync.getSnapshot();
-    if (snapBefore.offsetProfile === 'speaker') {
+    if (mode === 'speaker') {
+      bandSync.setOffsetProfile('speaker');
+    } else if (snapBefore.offsetProfile === 'speaker') {
       const matched = detectedOutputLabel
-        ? bandSync.matchProfileForDevice(detectedOutputLabel)
+        ? bandSync.matchProfileForDevice(detectedOutputLabel, detectedOutputSinkId)
         : null;
       bandSync.setOffsetProfile(matched?.id || 'bluetooth');
     }
+    if (mode !== 'speaker') markLeaderBtCalibrated();
     bandSync.setLatencyOffsetMs(offsetMs);
     const sign = offsetMs > 0 ? '+' : '';
+    const summaryText = `TweetSync (${mode === 'speaker' ? 'Speaker' : 'BT'}) by ${fromName}: ${sign}${offsetMs} ms (${matchedCount}/3 pairs · spread ${spreadMs}ms)`;
     if (btAutoCalStatus) {
       btAutoCalStatus.dataset.calibrated = '1';
-      btAutoCalStatus.textContent = `Calibrated by ${fromName}: ${sign}${offsetMs} ms (${matchedCount}/3 pairs · spread ${spreadMs}ms)`;
+      btAutoCalStatus.textContent = summaryText;
     }
-    showToast(`BT calibrated by ${fromName}: ${sign}${offsetMs} ms`, 3200);
+    if (mode === 'speaker' && autoCalibrateStatus) {
+      autoCalibrateStatus.dataset.calibrated = '1';
+      autoCalibrateStatus.textContent = summaryText;
+    }
+    showToast(
+      `${mode === 'speaker' ? 'Speaker' : 'BT'} calibrated by ${fromName}: ${sign}${offsetMs} ms`,
+      3200
+    );
   },
   onBtCalError: ({ reason, fromPeerId, fromName }) => {
     if (reason === 'audio-suspended') {
@@ -1395,7 +1515,7 @@ function setShowStepMeter(enabled) {
 
 function renderStageRamp() {
   if (!stageRampButtons || stageRampButtons.length === 0) return;
-  const bars = [0, 1, 2].includes(Number(state.stageRampBars))
+  const bars = [0, 1, 2, 4].includes(Number(state.stageRampBars))
     ? Number(state.stageRampBars)
     : 0;
   stageRampButtons.forEach((btn) => {
@@ -1406,7 +1526,7 @@ function renderStageRamp() {
 }
 
 function setStageRampBars(bars) {
-  const clean = [0, 1, 2].includes(Number(bars)) ? Number(bars) : 0;
+  const clean = [0, 1, 2, 4].includes(Number(bars)) ? Number(bars) : 0;
   state.stageRampBars = clean;
   renderStageRamp();
   savePreferences(state);
@@ -1955,7 +2075,7 @@ function transitionToSongInStage(songIdx) {
     return;
   }
   const song = sl.songs[songIdx];
-  const rampBars = state.stageRampBars === 2 ? 2 : 1;
+  const rampBars = [1, 2, 4].includes(state.stageRampBars) ? state.stageRampBars : 1;
   pendingTransitionSongIdx = songIdx;
   updateStageActivePad({ scroll: true });
 
@@ -3002,10 +3122,14 @@ function renderSyncUI(snap) {
   syncOffsetValue.textContent = `${snap.latencyOffsetMs > 0 ? '+' : ''}${snap.latencyOffsetMs} ms`;
   updateSliderFill(syncOffsetSlider);
   renderOffsetProfilesUI(snap);
+  renderLeaderBtReminder(snap);
   renderHwLatencyUI();
 
   if (tapCalBtn) {
     tapCalBtn.disabled = isCalibrating || tapCalState.active;
+  }
+  if (tapCalTestBtn) {
+    tapCalTestBtn.disabled = isCalibrating || tapCalState.active || engine.isPlaying;
   }
 
   if (btAutoCalCard && btAutoCalBtn) {
@@ -3013,6 +3137,14 @@ function renderSyncUI(snap) {
     btAutoCalCard.hidden = !showBtAutoCal;
     if (showBtAutoCal) {
       if (snap.isLeader) {
+        const isSpeakerMode = leaderTweetMode === 'speaker';
+        if (btCalModeRow) btCalModeRow.hidden = false;
+        btCalModeButtons.forEach((btn) => {
+          const active = btn.dataset.tweetMode === leaderTweetMode;
+          btn.classList.toggle('is-active', active);
+          btn.setAttribute('aria-pressed', String(active));
+        });
+        if (btCalGuide) btCalGuide.hidden = isSpeakerMode;
         btAutoCalBtn.hidden = false;
         btAutoCalBtn.disabled = isCalibrating || tapCalState.active || engine.isPlaying;
         if (btArmTestBtn) btArmTestBtn.hidden = true;
@@ -3047,22 +3179,37 @@ function renderSyncUI(snap) {
         const isBatchSelected = snap.peers.length > 1 && selectedVal === '__all__';
         if (isBatchSelected) {
           const batchCount = Math.min(snap.peers.length, MAX_BT_BATCH_PEERS);
-          btAutoCalBtn.textContent = `Auto Calibrate All BT (${batchCount} Bandmates)`;
+          btAutoCalBtn.textContent = isSpeakerMode
+            ? `TweetSync · All Speakers (${batchCount})`
+            : `TweetSync · All BT (${batchCount} Bandmates)`;
         } else {
           const singlePeer =
             snap.peers.find((p) => p.id === selectedVal) || snap.peers[0];
           btAutoCalBtn.textContent = singlePeer
-            ? `Auto Calibrate ${singlePeer.name}'s BT (Leader Mic)`
-            : 'Auto Calibrate Bandmate BT (Leader Mic)';
+            ? isSpeakerMode
+              ? `TweetSync · ${singlePeer.name}'s Speaker`
+              : `TweetSync · ${singlePeer.name}'s BT`
+            : isSpeakerMode
+            ? 'TweetSync · Room Speakers (Leader Mic)'
+            : 'TweetSync · BT Earbuds (Leader Mic)';
         }
         if (btAutoCalStatus && !isCalibrating && btAutoCalStatus.dataset.calibrated !== '1') {
-          btAutoCalStatus.textContent = isBatchSelected
-            ? `Leader: turn OFF Bluetooth (Speaker 0 ms). Cluster up to ${MAX_BT_BATCH_PEERS} earbuds 1–3 cm around Leader mic (takes ~${Math.round(
-                ((Math.min(snap.peers.length, MAX_BT_BATCH_PEERS) + 1) * 2.1) + 1.5
-              )}s).`
-            : "Leader: turn OFF Bluetooth (use Speaker 0 ms). Hold bandmate's BT earbud 1–2 cm from Leader mic.";
+          if (isSpeakerMode) {
+            const estSec = Math.round(((Math.min(isBatchSelected ? snap.peers.length : 1, MAX_BT_BATCH_PEERS) + 1) * 2.1) + 1.5);
+            btAutoCalStatus.textContent = isBatchSelected
+              ? `Leader + bandmate phones on open speakers (BT OFF) nearby on table/stand (~${estSec}s).`
+              : 'Place Leader & bandmate phones side-by-side on open speakers (BT OFF) and tap TweetSync.';
+          } else {
+            btAutoCalStatus.textContent = isBatchSelected
+              ? `Leader: turn OFF Bluetooth (Speaker 0 ms). Cluster up to ${MAX_BT_BATCH_PEERS} earbuds 1–3 cm around Leader mic (takes ~${Math.round(
+                  ((Math.min(snap.peers.length, MAX_BT_BATCH_PEERS) + 1) * 2.1) + 1.5
+                )}s).`
+              : "Leader: turn OFF Bluetooth (use Speaker 0 ms). Hold bandmate's BT earbud 1–2 cm from Leader mic.";
+          }
         }
       } else {
+        if (btCalModeRow) btCalModeRow.hidden = true;
+        if (btCalGuide) btCalGuide.hidden = false;
         btAutoCalBtn.hidden = true;
         if (btArmTestBtn) {
           btArmTestBtn.hidden = false;
@@ -3091,14 +3238,23 @@ function renderSyncUI(snap) {
   }
 
   if (autoCalCard && autoCalibrateBtn) {
-    const showMicCal = connected && !snap.isLeader;
-    autoCalCard.hidden = !showMicCal;
-    if (showMicCal) {
-      autoCalibrateBtn.hidden = false;
-      autoCalibrateBtn.disabled = isCalibrating || tapCalState.active || !snap.hasActiveLeader || !snap.hasClockSync;
-      if (autoCalibrateStatus && !isCalibrating && autoCalibrateStatus.dataset.calibrated !== '1') {
+    autoCalCard.hidden = false;
+    const canRunRoomMic =
+      connected && !snap.isLeader && !isCalibrating && !tapCalState.active && snap.hasActiveLeader && snap.hasClockSync;
+    autoCalibrateBtn.hidden = false;
+    autoCalibrateBtn.disabled = !canRunRoomMic;
+    if (autoCalibrateStatus && !isCalibrating && autoCalibrateStatus.dataset.calibrated !== '1') {
+      if (!connected) {
         autoCalibrateStatus.textContent =
-          'Put both phones side-by-side (speakers on, metronome stopped), then tap Auto Calibrate.';
+          'Join a Band Sync room on a Follower phone, place both phones side-by-side (open speakers), then tap TweetSync.';
+      } else if (snap.isLeader) {
+        autoCalibrateStatus.textContent =
+          'Run TweetSync · Room Speakers + Mic on a Follower phone (or tap Take Leader on another phone first).';
+      } else if (!snap.hasActiveLeader || !snap.hasClockSync) {
+        autoCalibrateStatus.textContent = 'Waiting for clock sync with Band Leader...';
+      } else {
+        autoCalibrateStatus.textContent =
+          'Put both phones side-by-side (open speakers, Bluetooth off), metronome stopped, then tap TweetSync.';
       }
     }
   }
@@ -3753,9 +3909,51 @@ resyncNowBtn.addEventListener('click', () => {
 
 const TAP_CAL_INTERVAL_MS = 800; // 75 BPM: comfortable pulse & wide window for Bluetooth latency
 const TAP_CAL_COUNTIN_BEATS = 4; // 1 bar 4/4 count-in before tapping begins
-const TAP_CAL_TARGET_TAPS = 6;
+const TAP_CAL_TARGET_TAPS = 8;
 const TAP_CAL_MAX_TAP_BEATS = 24;
 const TAP_CAL_MAX_BEATS = TAP_CAL_COUNTIN_BEATS + TAP_CAL_MAX_TAP_BEATS;
+
+function renderLeaderBtReminder(snap) {
+  if (!leaderBtReminder || !leaderBtReminderText || !leaderBtActionBtn) return;
+  if (snap.status !== 'connected' || !snap.isLeader || isCalibrating) {
+    leaderBtReminder.hidden = true;
+    return;
+  }
+
+  const btDetectedOnSpeaker =
+    !isSwitchBtReminderDismissed &&
+    snap.offsetProfile === 'speaker' &&
+    Boolean(detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel));
+
+  if (btDetectedOnSpeaker) {
+    leaderBtReminder.dataset.mode = 'switch-bt';
+    leaderBtReminderText.textContent =
+      `Bluetooth detected ("${detectedOutputLabel}") — switch to your Bluetooth profile so you stay in sync with the band.`;
+    leaderBtActionBtn.textContent = 'Switch to BT';
+    leaderBtReminder.hidden = false;
+    return;
+  }
+
+  if (snap.offsetProfile === 'bluetooth' && snap.latencyOffsetMs === -160 && !isLeaderBtCalibrated) {
+    leaderBtReminder.dataset.mode = 'calibrate-bt';
+    leaderBtReminderText.textContent =
+      'Using default -160 ms for Bluetooth. Calibrate your own earbuds with 8-Tap (or Test 4 Beats + ±5 ms) so you stay locked with the band.';
+    leaderBtActionBtn.textContent = '8-Tap Calibrate';
+    leaderBtReminder.hidden = false;
+    return;
+  }
+
+  leaderBtReminder.hidden = true;
+}
+
+function applySinkForActiveProfile(snap = bandSync.getSnapshot()) {
+  if (isTemporarySinkOverride || !engine.supportsOutputRouting()) return;
+  const activeProf = snap.activeOffsetProfile;
+  const targetSink = activeProf?.sinkId || '';
+  if (targetSink || engine.getOutputSinkId()) {
+    engine.setOutputSinkId(targetSink);
+  }
+}
 
 function renderOffsetProfilesUI(snap) {
   if (!offsetProfileGroup) return;
@@ -3783,16 +3981,32 @@ function renderOffsetProfilesUI(snap) {
   if (deleteOffsetProfileBtn) deleteOffsetProfileBtn.hidden = !isCustom;
 
   if (linkOutputDeviceBtn && outputDeviceDetectNote) {
+    const canPickSink =
+      engine.supportsOutputRouting() &&
+      typeof navigator.mediaDevices?.selectAudioOutput === 'function';
     if (detectedOutputLabel) {
       const normDetected = detectedOutputLabel.toLowerCase();
       const isLinkedHere = Boolean(
-        activeProfile?.deviceHint && activeProfile.deviceHint === normDetected
+        (activeProfile?.sinkId &&
+          detectedOutputSinkId &&
+          detectedOutputSinkId !== 'default' &&
+          activeProfile.sinkId === detectedOutputSinkId) ||
+          (activeProfile?.deviceHint && activeProfile.deviceHint === normDetected)
       );
       linkOutputDeviceBtn.hidden = false;
       linkOutputDeviceBtn.textContent = isLinkedHere ? 'Unlink Output' : 'Link Output';
+      const routingSuffix = engine.supportsOutputRouting()
+        ? ' (app will also switch audio output automatically)'
+        : '';
       outputDeviceDetectNote.textContent = isLinkedHere
-        ? `Detected "${detectedOutputLabel}" — linked to auto-select "${activeProfile.name}".`
-        : `Detected "${detectedOutputLabel}". Tap "Link Output" to auto-select "${activeProfile?.name || 'this profile'}" when connected.`;
+        ? `Detected "${detectedOutputLabel}" — linked to "${activeProfile.name}"${routingSuffix}.`
+        : `Detected "${detectedOutputLabel}". Tap "Link Output" to bind it to "${activeProfile?.name || 'this profile'}"${routingSuffix}.`;
+    } else if (canPickSink) {
+      linkOutputDeviceBtn.hidden = false;
+      linkOutputDeviceBtn.textContent = activeProfile?.sinkId ? 'Change Output' : 'Pick Output';
+      outputDeviceDetectNote.textContent = activeProfile?.deviceHint
+        ? `Linked to "${activeProfile.deviceHint}". Tap "Change Output" to pick a different speaker/headphone.`
+        : 'Tap "Pick Output" to link a speaker or headset directly to this profile.';
     } else {
       linkOutputDeviceBtn.hidden = true;
       outputDeviceDetectNote.textContent =
@@ -3818,6 +4032,8 @@ function isLikelyBluetoothLabel(label) {
 async function refreshAudioOutputDetection({ autoSwitch = false } = {}) {
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
     detectedOutputLabel = '';
+    detectedOutputSinkId = '';
+    detectedSpeakerSinkId = '';
     renderOffsetProfilesUI(bandSync.getSnapshot());
     return;
   }
@@ -3826,23 +4042,51 @@ async function refreshAudioOutputDetection({ autoSwitch = false } = {}) {
     const outputs = devices.filter((d) => d.kind === 'audiooutput' && d.label && d.label.trim());
     const defaultOut = outputs.find((d) => d.deviceId === 'default') || outputs[0];
     const nextLabel = defaultOut ? cleanAudioOutputLabel(defaultOut.label) : '';
-    detectedOutputLabel = nextLabel;
+    const matchedPhysical = nextLabel
+      ? outputs.find(
+          (d) =>
+            d.deviceId &&
+            d.deviceId !== 'default' &&
+            d.deviceId !== 'communications' &&
+            cleanAudioOutputLabel(d.label).toLowerCase() === nextLabel.toLowerCase()
+        )
+      : null;
+    const nextSinkId = matchedPhysical?.deviceId || defaultOut?.deviceId || '';
+    const speakerDevice = outputs.find(
+      (d) =>
+        d.deviceId &&
+        d.deviceId !== 'default' &&
+        d.deviceId !== 'communications' &&
+        !isLikelyBluetoothLabel(cleanAudioOutputLabel(d.label))
+    );
 
-    if (autoSwitch && nextLabel && nextLabel !== lastAutoMatchedOutputLabel) {
-      const matched = bandSync.matchProfileForDevice(nextLabel);
-      if (matched && matched.id !== bandSync.getSnapshot().offsetProfile) {
+    detectedOutputLabel = nextLabel;
+    detectedOutputSinkId = nextSinkId;
+    detectedSpeakerSinkId = speakerDevice?.deviceId || '';
+
+    const outputKey = nextLabel ? `${nextSinkId}::${nextLabel}` : '';
+    if (autoSwitch && outputKey && outputKey !== lastAutoMatchedOutputKey) {
+      isSwitchBtReminderDismissed = false;
+      const currentProfileId = bandSync.getSnapshot().offsetProfile;
+      const matched = bandSync.matchProfileForDevice(nextLabel, nextSinkId);
+      if (matched && matched.id !== currentProfileId) {
         bandSync.setOffsetProfile(matched.id);
         showToast(`Output detected: ${matched.name}`);
-      } else if (!matched && isLikelyBluetoothLabel(nextLabel) && bandSync.getSnapshot().offsetProfile === 'speaker') {
+      } else if (!matched && isLikelyBluetoothLabel(nextLabel) && currentProfileId === 'speaker') {
         bandSync.setOffsetProfile('bluetooth');
         showToast(`Bluetooth detected (${nextLabel}) — switched to Bluetooth profile`, 2800);
+      } else if (!matched && !isLikelyBluetoothLabel(nextLabel) && currentProfileId === 'bluetooth') {
+        bandSync.setOffsetProfile('speaker');
+        showToast(`Output switched to Speaker / Wired (${nextLabel})`, 2800);
       }
-      lastAutoMatchedOutputLabel = nextLabel;
-    } else if (!nextLabel) {
-      lastAutoMatchedOutputLabel = '';
+      lastAutoMatchedOutputKey = outputKey;
+    } else if (!outputKey) {
+      lastAutoMatchedOutputKey = '';
     }
   } catch {
     detectedOutputLabel = '';
+    detectedOutputSinkId = '';
+    detectedSpeakerSinkId = '';
   }
   renderOffsetProfilesUI(bandSync.getSnapshot());
 }
@@ -3858,7 +4102,12 @@ if (addOffsetProfileBtn) {
     const suggestion = detectedOutputLabel || 'AirPods / Buds';
     const name = window.prompt('New listener profile name (e.g. AirPods Pro, Sony Buds):', suggestion);
     if (!name || !name.trim()) return;
-    const created = bandSync.addOffsetProfile(name, bandSync.latencyOffsetMs, detectedOutputLabel);
+    const created = bandSync.addOffsetProfile(
+      name,
+      bandSync.latencyOffsetMs,
+      detectedOutputLabel,
+      detectedOutputSinkId
+    );
     if (!created) {
       showToast('Maximum number of profiles reached');
       return;
@@ -3889,16 +4138,48 @@ if (deleteOffsetProfileBtn) {
 }
 
 if (linkOutputDeviceBtn) {
-  linkOutputDeviceBtn.addEventListener('click', () => {
-    if (!detectedOutputLabel) return;
+  linkOutputDeviceBtn.addEventListener('click', async () => {
     const active = bandSync.getSnapshot().activeOffsetProfile;
+    if (!active) return;
+
+    if (
+      !detectedOutputLabel &&
+      engine.supportsOutputRouting() &&
+      typeof navigator.mediaDevices?.selectAudioOutput === 'function'
+    ) {
+      try {
+        const picked = await navigator.mediaDevices.selectAudioOutput();
+        if (!picked) return;
+        const pickedLabel = cleanAudioOutputLabel(picked.label) || 'Selected Output';
+        bandSync.bindDeviceHintToActiveProfile(pickedLabel, picked.deviceId || '');
+        await engine.setOutputSinkId(picked.deviceId || '');
+        showToast(`Linked & routed "${pickedLabel}" to "${active.name}"`);
+      } catch {
+        // User cancelled output selection
+      }
+      return;
+    }
+
+    if (!detectedOutputLabel) return;
     const normDetected = detectedOutputLabel.toLowerCase();
-    const isLinkedHere = Boolean(active?.deviceHint && active.deviceHint === normDetected);
-    bandSync.bindDeviceHintToActiveProfile(isLinkedHere ? '' : detectedOutputLabel);
+    const isLinkedHere = Boolean(
+      (active.sinkId &&
+        detectedOutputSinkId &&
+        detectedOutputSinkId !== 'default' &&
+        active.sinkId === detectedOutputSinkId) ||
+        (active.deviceHint && active.deviceHint === normDetected)
+    );
+    bandSync.bindDeviceHintToActiveProfile(
+      isLinkedHere ? '' : detectedOutputLabel,
+      isLinkedHere ? '' : detectedOutputSinkId
+    );
+    if (!isLinkedHere && engine.supportsOutputRouting() && detectedOutputSinkId) {
+      await engine.setOutputSinkId(detectedOutputSinkId);
+    }
     showToast(
       isLinkedHere
         ? `Unlinked "${detectedOutputLabel}"`
-        : `Linked "${detectedOutputLabel}" to "${active?.name}"`
+        : `Linked "${detectedOutputLabel}" to "${active.name}"`
     );
   });
 }
@@ -3976,6 +4257,7 @@ async function startTapCalibration() {
     }
   }
   stopSyncCheckSequence();
+  stopTapTestSequence();
 
   engine.unlockAudio();
   await engine.ensureRunning(150);
@@ -4065,7 +4347,7 @@ async function startTapCalibration() {
     if (now > lastBeatMs + 480) {
       stopTapCalibration({ cancelled: true });
       if (tapCalResult) {
-        tapCalResult.textContent = 'Timed out before 6 taps — tap Start and follow the steady beat.';
+        tapCalResult.textContent = `Timed out before ${TAP_CAL_TARGET_TAPS} taps — tap Start and follow the steady beat.`;
       }
       showToast('Calibration timed out — try again');
     }
@@ -4124,6 +4406,9 @@ function recordTapCalTap(tapPerfMs) {
     const activeName = bandSync.getSnapshot().activeOffsetProfile?.name || 'Profile';
 
     stopTapCalibration();
+    if (bandSync.getSnapshot().offsetProfile !== 'speaker') {
+      markLeaderBtCalibrated();
+    }
     bandSync.setLatencyOffsetMs(finalOffset);
 
     const sign = finalOffset > 0 ? '+' : '';
@@ -4143,22 +4428,56 @@ function handleTapCalPadDown(e) {
   recordTapCalTap(tapPerfMs);
 }
 
+function setSecondaryCalOpen(nextOpen, { scroll = true } = {}) {
+  if (!secondaryCalDetails || !secondaryCalBody || !secondaryCalToggleBtn) return;
+  secondaryCalDetails.classList.toggle('is-open', nextOpen);
+  secondaryCalBody.hidden = !nextOpen;
+  secondaryCalToggleBtn.setAttribute('aria-expanded', String(nextOpen));
+  if (nextOpen && scroll) {
+    requestAnimationFrame(() => {
+      secondaryCalDetails.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  }
+}
+
 if (secondaryCalToggleBtn && secondaryCalDetails && secondaryCalBody) {
   secondaryCalToggleBtn.addEventListener('click', () => {
-    const nextOpen = secondaryCalBody.hidden;
-    secondaryCalDetails.classList.toggle('is-open', nextOpen);
-    secondaryCalBody.hidden = !nextOpen;
-    secondaryCalToggleBtn.setAttribute('aria-expanded', String(nextOpen));
-    if (nextOpen) {
-      requestAnimationFrame(() => {
-        secondaryCalDetails.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      });
+    setSecondaryCalOpen(secondaryCalBody.hidden);
+  });
+}
+
+if (leaderBtActionBtn && leaderBtReminder) {
+  leaderBtActionBtn.addEventListener('click', () => {
+    const mode = leaderBtReminder.dataset.mode;
+    if (mode === 'switch-bt') {
+      const matched = detectedOutputLabel
+        ? bandSync.matchProfileForDevice(detectedOutputLabel, detectedOutputSinkId)
+        : null;
+      bandSync.setOffsetProfile(matched?.id || 'bluetooth');
+      showToast('Switched to Bluetooth profile');
+    } else {
+      setSecondaryCalOpen(true, { scroll: false });
+      startTapCalibration();
     }
+  });
+}
+
+if (leaderBtDismissBtn) {
+  leaderBtDismissBtn.addEventListener('click', () => {
+    if (leaderBtReminder?.dataset.mode === 'switch-bt') {
+      isSwitchBtReminderDismissed = true;
+    } else {
+      markLeaderBtCalibrated();
+    }
+    renderLeaderBtReminder(bandSync.getSnapshot());
   });
 }
 
 if (tapCalBtn) {
   tapCalBtn.addEventListener('click', startTapCalibration);
+}
+if (tapCalTestBtn) {
+  tapCalTestBtn.addEventListener('click', playTapTestSequence);
 }
 if (tapCalCancelBtn) {
   tapCalCancelBtn.addEventListener('click', () => stopTapCalibration({ cancelled: true }));
@@ -4172,7 +4491,11 @@ if (tapCalPad) {
 }
 
 syncOffsetSlider.addEventListener('input', (e) => {
-  bandSync.setLatencyOffsetMs(Number(e.target.value));
+  const nextVal = Number(e.target.value);
+  if (bandSync.getSnapshot().offsetProfile === 'bluetooth' && nextVal !== -160) {
+    markLeaderBtCalibrated();
+  }
+  bandSync.setLatencyOffsetMs(nextVal);
 });
 
 resetOffsetBtn.addEventListener('click', () => {
@@ -4182,6 +4505,9 @@ resetOffsetBtn.addEventListener('click', () => {
 offsetNudgeButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
     const delta = Number(btn.dataset.offsetDelta || 0);
+    if (bandSync.getSnapshot().offsetProfile === 'bluetooth') {
+      markLeaderBtCalibrated();
+    }
     bandSync.setLatencyOffsetMs(bandSync.latencyOffsetMs + delta);
   });
 });
@@ -4208,7 +4534,32 @@ async function runLeaderBtCalibration() {
   // Safeguard: Leader phone must use its own speaker + mic (Bluetooth on Leader triggers A2DP->HFP skew)
   await refreshAudioOutputDetection({ autoSwitch: false });
   const snap = bandSync.getSnapshot();
-  if (detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel)) {
+  const speakerProfile = (snap.offsetProfiles || []).find((p) => p.id === 'speaker');
+  const targetSpeakerSink = speakerProfile?.sinkId || detectedSpeakerSinkId || '';
+  let autoSwitchedFromProfileId = '';
+  let prevSinkId = '';
+
+  if (
+    engine.supportsOutputRouting() &&
+    targetSpeakerSink &&
+    Math.abs(speakerProfile?.offsetMs ?? 0) <= 40 &&
+    (snap.offsetProfile !== 'speaker' || (detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel)))
+  ) {
+    prevSinkId = engine.getOutputSinkId();
+    autoSwitchedFromProfileId = snap.offsetProfile;
+    isTemporarySinkOverride = true;
+    const routed = await engine.setOutputSinkId(targetSpeakerSink);
+    if (routed.ok) {
+      bandSync.setOffsetProfile('speaker');
+      showToast('Auto-switched Leader to Speaker for TweetSync', 2200);
+    } else {
+      isTemporarySinkOverride = false;
+      autoSwitchedFromProfileId = '';
+    }
+  }
+
+  const snapAfterRoute = bandSync.getSnapshot();
+  if (!autoSwitchedFromProfileId && detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel)) {
     if (btAutoCalStatus) {
       btAutoCalStatus.dataset.calibrated = '0';
       btAutoCalStatus.textContent =
@@ -4217,7 +4568,7 @@ async function runLeaderBtCalibration() {
     showToast('Turn OFF Bluetooth on Leader phone first', 3000);
     return;
   }
-  if (snap.offsetProfile === 'bluetooth' || Math.abs(bandSync.latencyOffsetMs) > 40) {
+  if (snapAfterRoute.offsetProfile === 'bluetooth' || Math.abs(bandSync.latencyOffsetMs) > 40) {
     if (btAutoCalStatus) {
       btAutoCalStatus.dataset.calibrated = '0';
       btAutoCalStatus.textContent =
@@ -4228,6 +4579,7 @@ async function runLeaderBtCalibration() {
   }
 
   stopSyncCheckSequence();
+  stopTapTestSequence();
 
   const selectedPeerVal = btCalPeerSelect?.value || '';
   const allPeers = Array.from(bandSync.peers.values());
@@ -4241,16 +4593,22 @@ async function runLeaderBtCalibration() {
   }
   if (targets.length === 0) return;
 
+  const tweetMode = leaderTweetMode === 'speaker' ? 'speaker' : 'bt';
+  const isSpeakerMode = tweetMode === 'speaker';
+
   isCalibrating = true;
   btCalActiveTargetCount = targets.length;
   btCalErrorMap = new Map();
   if (btAutoCalBtn) btAutoCalBtn.disabled = true;
   if (btAutoCalStatus) {
     btAutoCalStatus.dataset.calibrated = '0';
-    btAutoCalStatus.textContent =
-      targets.length > 1
-        ? `Opening Leader mic for ${targets.length} bandmates (keep earbuds clustered 1–3 cm from mic)...`
-        : `Opening Leader mic & preparing BT calibration for ${targets[0].name}...`;
+    btAutoCalStatus.textContent = isSpeakerMode
+      ? targets.length > 1
+        ? `Opening Leader mic for ${targets.length} speaker phones...`
+        : `Opening Leader mic & preparing Speaker TweetSync for ${targets[0].name}...`
+      : targets.length > 1
+      ? `Opening Leader mic for ${targets.length} bandmates (keep earbuds clustered 1–3 cm from mic)...`
+      : `Opening Leader mic & preparing BT calibration for ${targets[0].name}...`;
   }
   engine.unlockAudio();
 
@@ -4266,7 +4624,7 @@ async function runLeaderBtCalibration() {
     const leaderOffsetMs = bandSync.latencyOffsetMs;
 
     plan.targetPlans.forEach((tp) => {
-      bandSync.sendBtCalibrationChirps(tp.id, tp.times);
+      bandSync.sendBtCalibrationChirps(tp.id, tp.times, tweetMode);
     });
     plan.leaderTimes.forEach((t) => engine.scheduleCalibrationChirp(t + leaderOffsetMs));
 
@@ -4274,7 +4632,9 @@ async function runLeaderBtCalibration() {
       if (!btAutoCalStatus) return;
       const now = performance.now();
       if (!plan.isBatch) {
-        btAutoCalStatus.textContent = `Hold ${targets[0].name}'s BT earbud 1–2 cm from this phone's mic (~3.5s)...`;
+        btAutoCalStatus.textContent = isSpeakerMode
+          ? `Listening to Leader + ${targets[0].name} speaker tweets (~3.5s)...`
+          : `Hold ${targets[0].name}'s BT earbud 1–2 cm from this phone's mic (~3.5s)...`;
         return;
       }
       if (now < plan.leaderTimes[2] + 500) {
@@ -4288,7 +4648,9 @@ async function runLeaderBtCalibration() {
           return;
         }
       }
-      btAutoCalStatus.textContent = 'Analyzing all earbuds...';
+      btAutoCalStatus.textContent = isSpeakerMode
+        ? 'Analyzing speaker timings...'
+        : 'Analyzing all earbuds...';
     };
     updateProgressText();
     if (plan.isBatch) {
@@ -4374,6 +4736,7 @@ async function runLeaderBtCalibration() {
         offsetMs: finalOffset,
         matchedCount: memberDelays.length,
         spreadMs,
+        mode: tweetMode,
       });
       const sign = finalOffset > 0 ? '+' : '';
       summaryParts.push(`${tp.name} ${sign}${finalOffset}ms (${memberDelays.length}/3)`);
@@ -4382,19 +4745,24 @@ async function runLeaderBtCalibration() {
 
     if (calibratedCount === 0) {
       if (btAutoCalStatus) {
-        btAutoCalStatus.textContent = plan.isBatch
+        btAutoCalStatus.textContent = isSpeakerMode
+          ? `Could not hear speaker tweets (${summaryParts.join(' · ')}). Keep phones side-by-side on open speakers & arm audio first.`
+          : plan.isBatch
           ? `No earbuds detected (${summaryParts.join(' · ')}). Hold earbuds 1–3 cm from mic & arm audio first.`
           : `Could not detect ${targets[0].name}'s earbud clicks. Hold the earbud closer to the mic (1–2 cm) and ensure ${targets[0].name} tapped Test & Arm BT Sound.`;
       }
-      showToast('BT calibration failed — earbuds not detected');
+      showToast(isSpeakerMode ? 'TweetSync failed — speakers too quiet' : 'BT calibration failed — earbuds not detected');
       return;
     }
 
     if (btAutoCalStatus) {
       btAutoCalStatus.dataset.calibrated = '1';
-      btAutoCalStatus.textContent = plan.isBatch
+      const baseSummary = plan.isBatch
         ? `Batch (${calibratedCount}/${plan.targetPlans.length}): ${summaryParts.join(' · ')}`
         : `Sent to ${summaryParts[0]}`;
+      btAutoCalStatus.textContent = isSpeakerMode
+        ? baseSummary
+        : `${baseSummary} — Wearing BT earbuds too? Reconnect yours & calibrate with 8-Tap below.`;
     }
     showToast(
       plan.isBatch
@@ -4415,6 +4783,13 @@ async function runLeaderBtCalibration() {
     btCalAbortFn = null;
     btCalActiveTargetCount = 0;
     if (recorder) recorder.stop();
+    if (autoSwitchedFromProfileId) {
+      bandSync.setOffsetProfile(autoSwitchedFromProfileId);
+      if (engine.supportsOutputRouting()) {
+        await engine.setOutputSinkId(prevSinkId);
+      }
+      isTemporarySinkOverride = false;
+    }
     isCalibrating = false;
     renderSyncUI(bandSync.getSnapshot());
   }
@@ -4423,7 +4798,7 @@ async function runLeaderBtCalibration() {
 async function runAcousticCalibration() {
   if (isCalibrating) return;
   if (!bandSync.isConnected || bandSync.isLeader) {
-    showToast('Run Auto Calibrate on the Follower phone');
+    showToast('Run TweetSync · Room Speakers + Mic on a Follower phone');
     return;
   }
   if (!bandSync.hasClockSync) {
@@ -4431,9 +4806,22 @@ async function runAcousticCalibration() {
     return;
   }
   if (engine.isPlaying || bandSync.isLeaderPlaying) {
-    showToast('Stop the metronome first to auto-calibrate');
+    showToast('Stop the metronome first to run TweetSync');
     return;
   }
+
+  await refreshAudioOutputDetection({ autoSwitch: false });
+  const snap = bandSync.getSnapshot();
+  if (snap.offsetProfile === 'bluetooth' || (detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel))) {
+    autoCalibrateStatus.dataset.calibrated = '0';
+    autoCalibrateStatus.textContent =
+      'Turn OFF Bluetooth and switch to Speaker / Wired before running TweetSync · Room Speakers + Mic.';
+    showToast('Use open phone speakers (not Bluetooth)', 3000);
+    return;
+  }
+
+  stopSyncCheckSequence();
+  stopTapTestSequence();
 
   isCalibrating = true;
   autoCalibrateBtn.disabled = true;
@@ -4456,9 +4844,9 @@ async function runAcousticCalibration() {
     followerLocalTimes.forEach((t) => engine.scheduleCalibrationChirp(t));
 
     autoCalibrateStatus.textContent =
-      'Listening to 6 alternating clicks (~3s)... Keep phones side-by-side.';
+      'Listening to 6 alternating tweets (~3s)... Keep phones side-by-side.';
 
-    const waitMs = Math.max(400, followerLocalTimes[2] + 460 - performance.now());
+    const waitMs = Math.max(400, followerLocalTimes[2] + 500 - performance.now());
     await new Promise((r) => setTimeout(r, waitMs));
 
     const chunks = recorder.getChunks();
@@ -4474,14 +4862,14 @@ async function runAcousticCalibration() {
         chunks,
         sampleRate,
         leaderLocalTimes[k] - 80,
-        leaderLocalTimes[k] + 420,
+        leaderLocalTimes[k] + 480,
         noiseRms
       );
       const heardF = detectChirpOnsetCrossCorr(
         chunks,
         sampleRate,
         followerLocalTimes[k] - 80,
-        followerLocalTimes[k] + 420,
+        followerLocalTimes[k] + 480,
         noiseRms
       );
       if (heardL !== null && heardF !== null) {
@@ -4493,19 +4881,26 @@ async function runAcousticCalibration() {
 
     if (pairOffsets.length < 2) {
       autoCalibrateStatus.textContent =
-        'Could not hear enough clicks. Turn up both speakers, place phones side-by-side, and try again.';
-      showToast('Calibration failed — clicks too quiet');
+        'Could not hear enough tweets. Turn up both speakers, place phones side-by-side, and try again.';
+      showToast('TweetSync failed — tweets too quiet');
       return;
     }
 
     const { median: medianMs, spread: spreadMs } = computeMedianAndSpread(pairOffsets);
+    if (spreadMs > 45) {
+      autoCalibrateStatus.textContent =
+        `Room noise / mismatch too high (spread ${spreadMs} ms). Move to a quieter spot, keep phones steady side-by-side, and retry.`;
+      showToast(`Noisy measurement (spread ${spreadMs}ms) — try again`, 3200);
+      return;
+    }
+
     const finalOffset = Math.max(-450, Math.min(450, Math.round(medianMs)));
 
     bandSync.setLatencyOffsetMs(finalOffset);
     autoCalibrateStatus.dataset.calibrated = '1';
     const sign = finalOffset > 0 ? '+' : '';
-    autoCalibrateStatus.textContent = `Calibrated: ${sign}${finalOffset} ms (${pairOffsets.length}/3 pairs · spread ${spreadMs}ms)`;
-    showToast(`Auto-calibrated: ${sign}${finalOffset} ms`);
+    autoCalibrateStatus.textContent = `TweetSync: ${sign}${finalOffset} ms (${pairOffsets.length}/3 pairs · spread ${spreadMs}ms)`;
+    showToast(`TweetSync calibrated: ${sign}${finalOffset} ms`);
   } catch (err) {
     autoCalibrateStatus.textContent =
       err?.name === 'NotAllowedError'
@@ -4522,6 +4917,15 @@ async function runAcousticCalibration() {
 if (btAutoCalBtn) {
   btAutoCalBtn.addEventListener('click', runLeaderBtCalibration);
 }
+btCalModeButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const next = btn.dataset.tweetMode === 'speaker' ? 'speaker' : 'bt';
+    if (next === leaderTweetMode) return;
+    leaderTweetMode = next;
+    if (btAutoCalStatus) btAutoCalStatus.dataset.calibrated = '0';
+    renderSyncUI(bandSync.getSnapshot());
+  });
+});
 if (btCalPeerSelect) {
   btCalPeerSelect.addEventListener('change', () => {
     if (btAutoCalStatus) btAutoCalStatus.dataset.calibrated = '0';
@@ -4723,6 +5127,7 @@ if (!hasIncomingHash) {
   }
 }
 refreshAudioOutputDetection({ autoSwitch: true });
+applySinkForActiveProfile();
 
 // Register Service Worker for offline PWA support
 if ('serviceWorker' in navigator) {

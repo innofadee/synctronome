@@ -2381,6 +2381,36 @@ button:active:not(:disabled) {
   gap: 8px;
 }
 
+.tap-cal-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tap-cal-test-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--border-strong);
+  transition: transform 0.06s ease, background-color 0.06s ease, box-shadow 0.06s ease;
+}
+
+.tap-cal-test-dot.is-flash {
+  background: var(--accent-bright);
+  box-shadow: 0 0 10px var(--accent-glow);
+  transform: scale(1.35);
+}
+
+.tap-cal-actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.tap-cal-actions .secondary-pill-btn {
+  padding: 0 14px;
+}
+
 .tap-cal-live-est {
   font-size: 11px;
   font-weight: 800;
@@ -3330,8 +3360,8 @@ button:active:not(:disabled) {
   }
 
   .stage-ramp-opt {
-    min-width: 23px;
-    padding: 0 5px;
+    min-width: 20px;
+    padding: 0 4px;
     font-size: 11px;
   }
 }
@@ -3751,6 +3781,52 @@ button:active:not(:disabled) {
 .stage-pad.is-transition-target {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px rgba(var(--flash-rgb), 0.35);
+}
+
+.bt-cal-mode-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.bt-cal-mode-btn {
+  height: 30px;
+  border-radius: calc(var(--radius-sm) - 2px);
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--text-muted);
+  background: transparent;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.bt-cal-mode-btn.is-active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.leader-bt-reminder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(var(--flash-rgb), 0.11);
+  border: 1px solid rgba(var(--flash-rgb), 0.42);
+}
+
+.leader-bt-reminder-text {
+  color: var(--text);
+}
+
+.leader-bt-reminder-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .bt-cal-peer-row {

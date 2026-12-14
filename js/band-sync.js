@@ -207,12 +207,16 @@ function normalizeDeviceHint(hint) {
   return String(hint || '').trim().toLowerCase().slice(0, 80);
 }
 
+function normalizeSinkId(sinkId) {
+  return String(sinkId || '').trim().slice(0, 160);
+}
+
 function buildDefaultOffsetStore(legacyOffset = 0) {
   return {
     activeId: 'speaker',
     profiles: [
-      { id: 'speaker', name: 'Speaker / Wired', offsetMs: clampOffset(legacyOffset), builtIn: true, deviceHint: '' },
-      { id: 'bluetooth', name: 'Bluetooth', offsetMs: -160, builtIn: true, deviceHint: '' },
+      { id: 'speaker', name: 'Speaker / Wired', offsetMs: clampOffset(legacyOffset), builtIn: true, deviceHint: '', sinkId: '' },
+      { id: 'bluetooth', name: 'Bluetooth', offsetMs: -160, builtIn: true, deviceHint: '', sinkId: '' },
     ],
   };
 }
@@ -250,6 +254,7 @@ export function loadOffsetProfiles() {
         offsetMs: clampOffset(item?.offsetMs ?? (isBluetooth ? -160 : 0)),
         builtIn: isSpeaker || isBluetooth || Boolean(item?.builtIn),
         deviceHint: normalizeDeviceHint(item?.deviceHint),
+        sinkId: normalizeSinkId(item?.sinkId),
       });
     }
 
@@ -755,7 +760,7 @@ export class BandSyncClient {
     return true;
   }
 
-  addOffsetProfile(name, initialOffsetMs = this.latencyOffsetMs, deviceHint = '') {
+  addOffsetProfile(name, initialOffsetMs = this.latencyOffsetMs, deviceHint = '', sinkId = '') {
     if (this.offsetProfiles.profiles.length >= MAX_CUSTOM_PROFILES + 2) {
       return null;
     }
@@ -766,6 +771,7 @@ export class BandSyncClient {
       offsetMs: clampOffset(initialOffsetMs),
       builtIn: false,
       deviceHint: normalizeDeviceHint(deviceHint),
+      sinkId: normalizeSinkId(sinkId),
     };
     this.offsetProfiles.profiles.push(profile);
     this.offsetProfiles.activeId = id;
@@ -798,24 +804,31 @@ export class BandSyncClient {
     return true;
   }
 
-  bindDeviceHintToActiveProfile(deviceHint) {
+  bindDeviceHintToActiveProfile(deviceHint, sinkId = '') {
     const active = this._getActiveProfile();
     const norm = normalizeDeviceHint(deviceHint);
-    if (norm) {
-      // Unbind the same hint from other profiles so matching remains unambiguous
+    const cleanSink = normalizeSinkId(sinkId);
+    if (norm || cleanSink) {
+      // Unbind the same hint/sink from other profiles so matching remains unambiguous
       for (const p of this.offsetProfiles.profiles) {
-        if (p.id !== active.id && p.deviceHint === norm) {
-          p.deviceHint = '';
-        }
+        if (p.id === active.id) continue;
+        if (norm && p.deviceHint === norm) p.deviceHint = '';
+        if (cleanSink && cleanSink !== 'default' && p.sinkId === cleanSink) p.sinkId = '';
       }
     }
     active.deviceHint = norm;
+    active.sinkId = norm ? cleanSink : '';
     saveOffsetProfiles(this.offsetProfiles);
     this._emitStatus();
     return active.deviceHint;
   }
 
-  matchProfileForDevice(deviceLabel) {
+  matchProfileForDevice(deviceLabel, sinkId = '') {
+    const cleanSink = normalizeSinkId(sinkId);
+    if (cleanSink && cleanSink !== 'default') {
+      const bySink = this.offsetProfiles.profiles.find((p) => p.sinkId && p.sinkId === cleanSink);
+      if (bySink) return bySink;
+    }
     const norm = normalizeDeviceHint(deviceLabel);
     if (!norm) return null;
     return (
@@ -1589,7 +1602,8 @@ export class BandSyncClient {
           });
         if (localPerfTimes.length > 0) {
           const fromName = this.peers.get(peerId)?.name || 'Band Leader';
-          this.onBtCalChirps({ localPerfTimes, fromName });
+          const mode = msg.mode === 'speaker' ? 'speaker' : 'bt';
+          this.onBtCalChirps({ localPerfTimes, fromName, mode });
         }
         break;
       }
@@ -1597,11 +1611,13 @@ export class BandSyncClient {
       case 'bt-cal-result': {
         if (this.isLeader || peerId !== this.leaderId || typeof msg.offsetMs !== 'number') return;
         const fromName = this.peers.get(peerId)?.name || 'Band Leader';
+        const mode = msg.mode === 'speaker' ? 'speaker' : 'bt';
         this.onBtCalResult({
           offsetMs: clampOffset(msg.offsetMs),
           matchedCount: Number(msg.matchedCount || 0),
           spreadMs: Number(msg.spreadMs || 0),
           fromName,
+          mode,
         });
         break;
       }
@@ -1929,23 +1945,25 @@ export class BandSyncClient {
     return true;
   }
 
-  sendBtCalibrationChirps(targetPeerId, masterTimes) {
+  sendBtCalibrationChirps(targetPeerId, masterTimes, mode = 'bt') {
     if (!this.isConnected || !this.isLeader || !targetPeerId) return false;
     this._publishDirect(targetPeerId, {
       t: 'bt-cal-chirps',
       sentMasterMs: performance.now(),
       masterTimes,
+      mode: mode === 'speaker' ? 'speaker' : 'bt',
     });
     return true;
   }
 
-  sendBtCalibrationResult(targetPeerId, { offsetMs, matchedCount, spreadMs }) {
+  sendBtCalibrationResult(targetPeerId, { offsetMs, matchedCount, spreadMs, mode = 'bt' }) {
     if (!this.isConnected || !this.isLeader || !targetPeerId) return false;
     this._publishDirect(targetPeerId, {
       t: 'bt-cal-result',
       offsetMs: clampOffset(offsetMs),
       matchedCount,
       spreadMs,
+      mode: mode === 'speaker' ? 'speaker' : 'bt',
     });
     return true;
   }

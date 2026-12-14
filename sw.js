@@ -1,4 +1,4 @@
-const CACHE_NAME = 'synctronome-cache-v52';
+const CACHE_NAME = 'synctronome-cache-v54';
 const ASSETS = [
   './',
   './index.html',

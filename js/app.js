@@ -35,7 +35,7 @@ import {
   tSoundTag,
 } from './i18n.js';
 
-const APP_VERSION = 'v4.1.1';
+const APP_VERSION = 'v4.1.2';
 const STORAGE_KEY = 'synctronome:v2';
 
 const THEME_META_COLORS = {

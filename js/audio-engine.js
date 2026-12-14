@@ -198,37 +198,77 @@ export function getPatternGridSubdivisions(patternId, beatsPerBar = 4) {
 
 export function buildCalibrationChirpSpec(sampleRate = 48000) {
   const sr = Math.max(8000, Number(sampleRate) || 48000);
-  const durSec = 0.028;
-  const length = Math.max(64, Math.round(sr * durSec));
-  const f0 = 1600;
-  const f1 = 3400;
-  const taperSamples = Math.max(1, Math.round(sr * 0.004));
+  // Expressive two-syllable bird chirp ("chii — twee-oo!"):
+  // Syllable 1: 45ms rising flick (2200 -> 3750 Hz) + 55ms breath gap
+  // Syllable 2: 65ms arched bird whistle (2500 -> 4350 -> 3550 Hz)
+  const dur1Sec = 0.045;
+  const gapSec = 0.055;
+  const dur2Sec = 0.065;
+  const totalSec = dur1Sec + gapSec + dur2Sec;
+  const length = Math.max(64, Math.round(sr * totalSec));
+
+  const len1 = Math.round(sr * dur1Sec);
+  const gapLen = Math.round(sr * gapSec);
+  const start2 = len1 + gapLen;
+  const len2 = Math.max(16, length - start2);
 
   const playSamples = new Float32Array(length);
   const cosRef = new Float32Array(length);
   const sinRef = new Float32Array(length);
   let envEnergy = 0;
 
-  for (let i = 0; i < length; i++) {
-    const t = i / sr;
-    let win = 1.0;
-    if (i < taperSamples) {
-      win = 0.5 * (1 - Math.cos((Math.PI * i) / taperSamples));
-    } else if (i > length - 1 - taperSamples) {
-      win = 0.5 * (1 - Math.cos((Math.PI * (length - 1 - i)) / taperSamples));
+  const writeTaper = (i, len, atkSec, relSec) => {
+    const atkSamples = Math.max(1, Math.round(sr * atkSec));
+    const relSamples = Math.max(1, Math.round(sr * relSec));
+    if (i < atkSamples) {
+      return 0.5 * (1 - Math.cos((Math.PI * i) / atkSamples));
     }
-    const phase = 2 * Math.PI * (f0 * t + 0.5 * ((f1 - f0) / durSec) * t * t);
-    const c = win * Math.cos(phase);
-    const s = win * Math.sin(phase);
+    if (i > len - 1 - relSamples) {
+      return 0.5 * (1 - Math.cos((Math.PI * (len - 1 - i)) / relSamples));
+    }
+    return 1.0;
+  };
+
+  let phase1 = 0;
+  for (let i = 0; i < len1; i++) {
+    const u = i / len1;
+    const freq = 2200 + 1550 * Math.pow(u, 1.3);
+    phase1 += (2 * Math.PI * freq) / sr;
+    const w = 0.48 * writeTaper(i, len1, 0.008, 0.012);
+    const c = w * Math.cos(phase1);
+    const s = w * Math.sin(phase1);
     cosRef[i] = c;
     sinRef[i] = s;
-    playSamples[i] = 0.62 * s;
-    envEnergy += win * win;
+    playSamples[i] = s;
+    envEnergy += w * w;
+  }
+
+  let phase2 = 0;
+  for (let i = 0; i < len2; i++) {
+    const idx = start2 + i;
+    const u = i / len2;
+    const freq =
+      u < 0.72
+        ? 2500 + 1850 * Math.sin((Math.PI / 2) * (u / 0.72))
+        : 4350 - 800 * Math.pow((u - 0.72) / 0.28, 1.4);
+    phase2 += (2 * Math.PI * freq) / sr;
+    const w = 0.68 * writeTaper(i, len2, 0.007, 0.018);
+    const c = w * Math.cos(phase2);
+    const s = w * Math.sin(phase2);
+    cosRef[idx] = c;
+    sinRef[idx] = s;
+    playSamples[idx] = s;
+    envEnergy += w * w;
   }
 
   return {
     sampleRate: sr,
     length,
+    activeRanges: [
+      [0, len1],
+      [start2, start2 + len2],
+    ],
+    activeSamples: len1 + len2,
     cosRef,
     sinRef,
     playSamples,
@@ -283,7 +323,8 @@ export function computeAmbientRms(chunks, sampleRate, startMs, endMs) {
 // Phase-invariant I/Q matched-filter chirp detector (detects quiet earbuds even in ambient noise)
 export function detectChirpOnsetCrossCorr(chunks, sampleRate, startMs, endMs, noiseRms = 0) {
   const spec = buildCalibrationChirpSpec(sampleRate);
-  const { length: refLen, cosRef, sinRef, refEnergy } = spec;
+  const { length: refLen, activeRanges, activeSamples, cosRef, sinRef, refEnergy } = spec;
+  const [[s1Start, s1End], [s2Start, s2End]] = activeRanges;
   const chirpDurMs = (refLen / sampleRate) * 1000;
 
   const flat = flattenChunksInWindow(chunks, sampleRate, startMs, endMs + chirpDurMs + 10);
@@ -305,17 +346,23 @@ export function detectChirpOnsetCrossCorr(chunks, sampleRate, startMs, endMs, no
   const minRms = Math.max(0.001, noiseRms * 1.35);
   const minNcc = 0.30;
 
-  // Coarse pass (stride 6, kStep 2)
+  // Coarse pass (stride 6, kStep 2 across active bird-chirp syllables only)
   let bestCoarseLag = -1;
   let bestCoarseScore = 0;
   for (let lag = minLag; lag <= maxLag; lag += 6) {
-    const winEnergy = sqPrefix[lag + refLen] - sqPrefix[lag];
-    const sigRms = Math.sqrt(winEnergy / refLen);
+    const winEnergy =
+      sqPrefix[lag + s1End] - sqPrefix[lag + s1Start] + (sqPrefix[lag + s2End] - sqPrefix[lag + s2Start]);
+    const sigRms = Math.sqrt(winEnergy / activeSamples);
     if (sigRms < minRms) continue;
 
     let re = 0;
     let im = 0;
-    for (let k = 0; k < refLen; k += 2) {
+    for (let k = s1Start; k < s1End; k += 2) {
+      const s = buffer[lag + k];
+      re += s * cosRef[k];
+      im += s * sinRef[k];
+    }
+    for (let k = s2Start; k < s2End; k += 2) {
       const s = buffer[lag + k];
       re += s * cosRef[k];
       im += s * sinRef[k];
@@ -333,20 +380,26 @@ export function detectChirpOnsetCrossCorr(chunks, sampleRate, startMs, endMs, no
 
   if (bestCoarseLag === -1) return null;
 
-  // Fine pass (stride 1, full reference) around coarse peak
+  // Fine pass (stride 1, full active syllables) around coarse peak
   const fineStart = Math.max(minLag, bestCoarseLag - 16);
   const fineEnd = Math.min(maxLag, bestCoarseLag + 16);
   let bestLag = -1;
   let bestMag = 0;
 
   for (let lag = fineStart; lag <= fineEnd; lag++) {
-    const winEnergy = sqPrefix[lag + refLen] - sqPrefix[lag];
-    const sigRms = Math.sqrt(winEnergy / refLen);
+    const winEnergy =
+      sqPrefix[lag + s1End] - sqPrefix[lag + s1Start] + (sqPrefix[lag + s2End] - sqPrefix[lag + s2Start]);
+    const sigRms = Math.sqrt(winEnergy / activeSamples);
     if (sigRms < minRms) continue;
 
     let re = 0;
     let im = 0;
-    for (let k = 0; k < refLen; k++) {
+    for (let k = s1Start; k < s1End; k++) {
+      const s = buffer[lag + k];
+      re += s * cosRef[k];
+      im += s * sinRef[k];
+    }
+    for (let k = s2Start; k < s2End; k++) {
       const s = buffer[lag + k];
       re += s * cosRef[k];
       im += s * sinRef[k];

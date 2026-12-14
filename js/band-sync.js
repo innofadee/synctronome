@@ -39,7 +39,7 @@ export function buildLeaderBtBatchSchedule(peers, baseMasterMs) {
       isBatch: false,
       leaderTimes,
       targetPlans,
-      waitUntilMs: lastTime + 540,
+      waitUntilMs: lastTime + 700,
     };
   }
 
@@ -60,7 +60,7 @@ export function buildLeaderBtBatchSchedule(peers, baseMasterMs) {
     isBatch: true,
     leaderTimes,
     targetPlans,
-    waitUntilMs: lastPlan.times[2] + 540,
+    waitUntilMs: lastPlan.times[2] + 700,
   };
 }
 const PRESENCE_STALE_MS = 2 * 60 * 60 * 1000; // Ignore stale retained messages > 2h old

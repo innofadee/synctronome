@@ -27,7 +27,7 @@
     <div class="launch-splash-inner">
       <img class="launch-splash-icon" src="./icons/icon.svg" alt="Synctronome" width="92" height="92" />
       <div class="launch-splash-name">SYNCTRONOME</div>
-      <div class="launch-splash-sub" id="launchSplashSub">PRECISION BAND METRONOME · v4.1.0</div>
+      <div class="launch-splash-sub" id="launchSplashSub">PRECISION BAND METRONOME · v4.1.1</div>
     </div>
   </div>
 
@@ -41,7 +41,7 @@
         <div class="brand">
           <span class="brand-dot" id="brandDot" aria-hidden="true"></span>
           <span class="brand-name">SYNCTRONOME</span>
-          <span class="brand-version" id="appVersionBadge">v4.1.0</span>
+          <span class="brand-version" id="appVersionBadge">v4.1.1</span>
         </div>
 
         <div class="topbar-actions">
@@ -544,18 +544,6 @@
           <div class="sheet-desc" data-i18n="settings.voiceDesc">Select voice for Stage Mode cues (toggle On/Off directly inside Stage Mode).</div>
         </div>
 
-        <!-- Step Meter Visibility -->
-        <div class="sheet-group sheet-toggle-row">
-          <div>
-            <div class="sheet-label" data-i18n="settings.showStepMeter">SHOW STEP METER</div>
-            <div class="sheet-desc" data-i18n="settings.showStepMeterDesc">Subdivision breakdown bar in main &amp; stage views</div>
-          </div>
-          <label class="switch">
-            <input type="checkbox" id="stepMeterToggle" checked />
-            <span class="switch-track"></span>
-          </label>
-        </div>
-
         <!-- Wake Lock -->
         <div class="sheet-group sheet-toggle-row">
           <div>
@@ -570,7 +558,7 @@
 
         <div class="sheet-credit">
           <img class="credit-logo" src="./icons/icon.svg" alt="" width="18" height="18" />
-          <span>Synctronome <span id="creditVersionText">v4.1.0</span> · by innofadee</span>
+          <span>Synctronome <span id="creditVersionText">v4.1.1</span> · by innofadee</span>
         </div>
       </div>
     </div>
@@ -1105,30 +1093,30 @@
         </div>
         <button class="close-btn" id="closeTweetGuideBtn" type="button" aria-label="Close">✕</button>
       </div>
-      <h3 class="sheet-title" id="tweetSyncGuideTitle" data-i18n="guide.title">Lock Every Earphone &amp; Phone to Beat 1</h3>
+      <h3 class="sheet-title" id="tweetSyncGuideTitle" data-i18n="guide.title">Sync Every Phone &amp; Earphone Together</h3>
       <p class="modal-desc" data-i18n-html="guide.introHtml">
-        Bluetooth earphones add <strong>150–250 ms</strong> of wireless delay, and different phones' speakers vary too. <strong>TweetSync</strong> fixes this automatically in ~3 seconds.
+        Bluetooth earphones add <strong>150–250 ms</strong> of wireless delay, and phone speakers differ too. <strong>TweetSync</strong> measures and compensates for this automatically in ~3 seconds.
       </p>
       <div class="tweet-guide-list">
         <div class="tweet-guide-item">
           <span class="tweet-guide-num">1</span>
           <div>
             <strong data-i18n="guide.step1Title">How TweetSync Works</strong>
-            <p class="sync-note" data-i18n="guide.step1Desc">Phones emit short high-pitched acoustic "tweets" into one mic to measure true speaker &amp; Bluetooth delay down to the millisecond.</p>
+            <p class="sync-note" data-i18n="guide.step1Desc">Phones take turns playing short acoustic "tweets" into the Leader mic to measure each device's true audio delay down to the millisecond.</p>
           </div>
         </div>
         <div class="tweet-guide-item">
           <span class="tweet-guide-num">2</span>
           <div>
             <strong data-i18n="guide.step2Title">Band Leader + Members</strong>
-            <p class="sync-note" data-i18n-html="guide.step2DescHtml">Leader turns OFF Bluetooth (0 ms speaker). Bandmates hold earbuds 1–3 cm from Leader's mic (or place speaker phones side-by-side) and tap <strong>TweetSync</strong>.</p>
+            <p class="sync-note" data-i18n-html="guide.step2DescHtml">Keep the Leader phone on its built-in speaker (Bluetooth OFF). Bandmates hold one earbud 1–3 cm from the Leader's mic — or place speaker phones side-by-side — then tap <strong>TweetSync</strong>.</p>
           </div>
         </div>
         <div class="tweet-guide-item">
           <span class="tweet-guide-num">3</span>
           <div>
             <strong data-i18n="guide.step3Title">Solo or Leader on Bluetooth</strong>
-            <p class="sync-note" data-i18n-html="guide.step3DescHtml">Open <strong>Advanced &amp; Manual Calibration</strong> in SYNC to run <strong>8-Tap Calibration</strong> + <strong>Test 4 Beats</strong> for your own earphones.</p>
+            <p class="sync-note" data-i18n-html="guide.step3DescHtml">Open <strong>Advanced &amp; Manual Calibration</strong> in <strong>BandRoom</strong> to calibrate your earphones with <strong>8-Tap Calibration</strong> and <strong>Test 4 Beats</strong>.</p>
           </div>
         </div>
       </div>

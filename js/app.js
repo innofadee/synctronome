@@ -35,7 +35,7 @@ import {
   tSoundTag,
 } from './i18n.js';
 
-const APP_VERSION = 'v4.1.0';
+const APP_VERSION = 'v4.1.1';
 const STORAGE_KEY = 'synctronome:v2';
 
 const THEME_META_COLORS = {
@@ -515,7 +515,6 @@ const spectrumPad = document.getElementById('spectrumPad');
 const spectrumPadThumb = document.getElementById('spectrumPadThumb');
 const spectrumHueBar = document.getElementById('spectrumHueBar');
 const spectrumHueThumb = document.getElementById('spectrumHueThumb');
-const stepMeterToggle = document.getElementById('stepMeterToggle');
 const wakeLockToggle = document.getElementById('wakeLockToggle');
 
 // Rhythm Sheet
@@ -1710,9 +1709,6 @@ function renderStepMeterVisibility() {
   if (stageStepMeterBtn) {
     stageStepMeterBtn.classList.toggle('is-active', visible);
     stageStepMeterBtn.setAttribute('aria-pressed', String(visible));
-  }
-  if (stepMeterToggle) {
-    stepMeterToggle.checked = visible;
   }
   if (!visible) {
     clearStepMeterCells({ includeCal: false });
@@ -4002,12 +3998,6 @@ stageRampButtons.forEach((btn) => {
     showToast(msg, 1800);
   });
 });
-
-if (stepMeterToggle) {
-  stepMeterToggle.addEventListener('change', () => {
-    setShowStepMeter(stepMeterToggle.checked);
-  });
-}
 
 stageBpmTrigger.addEventListener('click', () => {
   restartFromBeatOne(stageBpmTrigger);

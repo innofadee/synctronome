@@ -4509,10 +4509,15 @@ button:active:not(:disabled) {
   border: 1px solid var(--border);
 }
 
-.tweet-guide-item strong {
+.tweet-guide-item > div > strong {
   display: block;
   font-size: 12.5px;
-  margin-bottom: 2px;
+  margin-bottom: 3px;
+}
+
+.tweet-guide-item p strong {
+  color: var(--text);
+  font-weight: 700;
 }
 
 .tweet-guide-num {

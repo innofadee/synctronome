@@ -28,6 +28,7 @@ import {
 import { renderQrSvg } from './qr.js';
 import {
   applyI18nToDom,
+  getActiveLanguage,
   setActiveLanguagePref,
   t,
   tPattern,
@@ -35,7 +36,7 @@ import {
   tSoundTag,
 } from './i18n.js';
 
-const APP_VERSION = 'v4.1.7';
+const APP_VERSION = 'v4.2.0';
 const RAMP_BAR_OPTIONS = [0, 1, 2, 3, 4, 5, 6, 8];
 const STORAGE_KEY = 'synctronome:v2';
 
@@ -305,6 +306,7 @@ function loadState() {
     stageRampBars: 0,
     stageCueMode: 'on',
     stageCueVoice: 'male',
+    stageCueLang: 'auto',
     stageCueStyle: 'now',
     stageCueDeckHidden: false,
     language: 'auto',
@@ -340,6 +342,7 @@ function loadState() {
           ? 'off'
           : 'on',
       stageCueVoice: p.stageCueVoice === 'female' ? 'female' : 'male',
+      stageCueLang: ['auto', 'en', 'zh-HK'].includes(p.stageCueLang) ? p.stageCueLang : 'auto',
       stageCueStyle: p.stageCueStyle === 'nextbar' ? 'nextbar' : 'now',
       stageCueDeckHidden: Boolean(p.stageCueDeckHidden),
       language: ['auto', 'en', 'zh-HK'].includes(p.language) ? p.language : 'auto',
@@ -367,6 +370,7 @@ function savePreferences(state) {
         stageRampBars: state.stageRampBars,
         stageCueMode: state.stageCueMode,
         stageCueVoice: state.stageCueVoice,
+        stageCueLang: state.stageCueLang || 'auto',
         stageCueStyle: state.stageCueStyle === 'nextbar' ? 'nextbar' : 'now',
         stageCueDeckHidden: Boolean(state.stageCueDeckHidden),
         language: state.language || 'auto',
@@ -492,6 +496,7 @@ const accentPowerSlider = document.getElementById('accentPowerSlider');
 const accentPowerValue = document.getElementById('accentPowerValue');
 const flashModeButtons = document.querySelectorAll('#flashModeGroup .segment-btn');
 const cueModeButtons = document.querySelectorAll('#cueModeGroup [data-cue-mode]');
+const cueLangButtons = document.querySelectorAll('#cueLangGroup [data-cue-lang]');
 const cueVoiceButtons = document.querySelectorAll('#cueVoiceGroup [data-cue-voice]');
 const previewCueBtn = document.getElementById('previewCueBtn');
 const langButtons = document.querySelectorAll('#langGroup [data-lang]');
@@ -533,6 +538,9 @@ const syncBackdrop = document.getElementById('syncBackdrop');
 const syncSheetBody = document.getElementById('syncSheetBody');
 const syncStepRoom = document.getElementById('syncStepRoom');
 const syncStepCalibrate = document.getElementById('syncStepCalibrate');
+const syncStep2EmptyHint = document.getElementById('syncStep2EmptyHint');
+const offsetSummaryValue = document.getElementById('offsetSummaryValue');
+const openAdvancedOffsetBtn = document.getElementById('openAdvancedOffsetBtn');
 const syncStepSetlist = document.getElementById('syncStepSetlist');
 const syncOpenSetlistBtn = document.getElementById('syncOpenSetlistBtn');
 const syncGoStageBtn = document.getElementById('syncGoStageBtn');
@@ -1416,12 +1424,11 @@ const bandSync = new BandSyncClient({
     const valid = localPerfTimes.filter((t) => typeof t === 'number');
     if (valid.length > 0) {
       if (mode !== 'speaker') {
-        // Keep Bluetooth A2DP amplifier awake across all chirps (120Hz sub-HPF carrier)
-        const spanSec = Math.max(
-          1.2,
-          (valid[valid.length - 1] - valid[0]) / 1000 + 0.9
-        );
-        engine.scheduleCalibrationWakeup(valid[0] - 320, spanSec);
+        // Keep Bluetooth A2DP amplifier awake immediately upon receipt through final chirp
+        const now = performance.now();
+        const wakeStart = Math.min(now + 20, valid[0] - 500);
+        const spanSec = Math.max(1.5, (valid[valid.length - 1] - wakeStart) / 1000 + 0.75);
+        engine.scheduleCalibrationWakeup(wakeStart, spanSec);
       }
       valid.forEach((t) => engine.scheduleCalibrationChirp(t));
     }
@@ -1576,6 +1583,12 @@ function broadcastStateIfLeader(immediate = false) {
 // ============================================================================
 // Engine Sync & Renderers
 // ============================================================================
+function getResolvedStageCueLang() {
+  if (state.stageCueLang === 'zh-HK') return 'zh-HK';
+  if (state.stageCueLang === 'en') return 'en';
+  return getActiveLanguage() === 'zh-HK' ? 'zh-HK' : 'en';
+}
+
 function syncEngineWithState() {
   engine.setBpm(state.bpm);
   engine.setBeatsPerBar(state.beatsPerBar);
@@ -1588,6 +1601,7 @@ function syncEngineWithState() {
   engine.setLatencyOffsetMs(bandSync.latencyOffsetMs);
   engine.setVoiceCueMode(state.stageCueMode);
   engine.setVoiceCueGender(state.stageCueVoice);
+  engine.setVoiceCueLang(getResolvedStageCueLang());
 }
 
 function renderCustomThemeControls() {
@@ -1623,6 +1637,7 @@ function applyLanguage(pref = state.language) {
   const clean = ['auto', 'en', 'zh-HK'].includes(pref) ? pref : 'auto';
   state.language = clean;
   setActiveLanguagePref(clean);
+  engine.setVoiceCueLang(getResolvedStageCueLang());
   if (langButtons && langButtons.length > 0) {
     langButtons.forEach((btn) => {
       const active = btn.dataset.lang === clean;
@@ -1892,6 +1907,7 @@ function setStageSettingsOpen(open) {
 function renderStageCueMode() {
   const mode = state.stageCueMode && state.stageCueMode !== 'off' ? 'on' : 'off';
   const voice = state.stageCueVoice === 'female' ? 'female' : 'male';
+  const cueLang = ['auto', 'en', 'zh-HK'].includes(state.stageCueLang) ? state.stageCueLang : 'auto';
   const cueStyle = state.stageCueStyle === 'nextbar' ? 'nextbar' : 'now';
   if (cueModeButtons && cueModeButtons.length > 0) {
     cueModeButtons.forEach((btn) => {
@@ -1903,6 +1919,13 @@ function renderStageCueMode() {
   if (stageCueGroupButtons && stageCueGroupButtons.length > 0) {
     stageCueGroupButtons.forEach((btn) => {
       const active = btn.dataset.stageCueMode === mode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+  if (cueLangButtons && cueLangButtons.length > 0) {
+    cueLangButtons.forEach((btn) => {
+      const active = btn.dataset.cueLang === cueLang;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
     });
@@ -2003,11 +2026,21 @@ function setStageCueVoice(voice) {
   state.stageCueVoice = clean;
   engine.setVoiceCueGender(clean);
   if (clean) {
-    engine.preloadVoiceCues(clean);
+    engine.preloadVoiceCues(clean, getResolvedStageCueLang());
   }
   renderStageCueMode();
   savePreferences(state);
   requestAnimationFrame(updateStageScrollIndicators);
+}
+
+function setStageCueLang(lang) {
+  const clean = ['auto', 'en', 'zh-HK'].includes(lang) ? lang : 'auto';
+  state.stageCueLang = clean;
+  const resolved = getResolvedStageCueLang();
+  engine.setVoiceCueLang(resolved);
+  engine.preloadVoiceCues(state.stageCueVoice, resolved);
+  renderStageCueMode();
+  savePreferences(state);
 }
 
 function renderStageBeatBars() {
@@ -2244,6 +2277,7 @@ function closeQrScanner({ fromHistory = false } = {}) {
 async function performJoinRoom(rawCode, mode = 'joined') {
   const code = normalizeRoomCode(rawCode);
   engine.unlockAudio();
+  await engine.ensureRunning(220);
   if (engine.isPlaying) {
     engine.stop();
     releaseWakeLock();
@@ -2507,8 +2541,7 @@ async function confirmLeaderBtProfileBeforeStart() {
   const snap = bandSync.getSnapshot();
   if (snap.offsetProfile !== 'speaker') return true;
   const btDetected = Boolean(detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel));
-  const needsPostTweetConfirm = postTweetReminderState?.role === 'leader';
-  if (!needsPostTweetConfirm && (isSwitchBtReminderDismissed || !btDetected)) return true;
+  if (isSwitchBtReminderDismissed || !btDetected) return true;
 
   const matched = detectedOutputLabel
     ? bandSync.matchProfileForDevice(detectedOutputLabel, detectedOutputSinkId)
@@ -2770,7 +2803,14 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
           totalBeats: state.beatsPerBar,
         });
       }
-      const label = cueKey ? cueKey.charAt(0).toUpperCase() + cueKey.slice(1) : t('cue.count');
+      const cueI18nKey = cueKey ? `cue.${cueKey}` : 'cue.count';
+      const translated = t(cueI18nKey);
+      const label =
+        translated && translated !== cueI18nKey
+          ? translated
+          : cueKey
+          ? cueKey.charAt(0).toUpperCase() + cueKey.slice(1)
+          : t('cue.count');
       showToast(
         t('toast.nextBarQueued', { label, seq: `2-${state.beatsPerBar}` }),
         1300
@@ -4084,6 +4124,11 @@ function createPeerTweetBadge(tweetSync) {
 
   syncOffsetSlider.value = String(snap.latencyOffsetMs);
   syncOffsetValue.textContent = `${snap.latencyOffsetMs > 0 ? '+' : ''}${snap.latencyOffsetMs} ms`;
+  if (offsetSummaryValue) {
+    const activeProf = snap.activeOffsetProfile;
+    const sign = snap.latencyOffsetMs > 0 ? '+' : '';
+    offsetSummaryValue.textContent = `${activeProf?.name || 'Speaker / Wired'} · ${sign}${snap.latencyOffsetMs} ms`;
+  }
   updateSliderFill(syncOffsetSlider);
   renderOffsetProfilesUI(snap);
   renderLeaderBtReminder(snap);
@@ -4098,8 +4143,12 @@ function createPeerTweetBadge(tweetSync) {
     tapCalTestBtn.disabled = isCalibrating || tapCalState.active || engine.isPlaying;
   }
 
+  const showBtAutoCal = connected && (snap.isLeader ? snap.peerCount > 0 : snap.hasActiveLeader);
+  if (syncStep2EmptyHint) {
+    syncStep2EmptyHint.hidden = showBtAutoCal;
+  }
+
   if (btAutoCalCard && btAutoCalBtn) {
-    const showBtAutoCal = connected && (snap.isLeader ? snap.peerCount > 0 : snap.hasActiveLeader);
     btAutoCalCard.hidden = !showBtAutoCal;
     if (showBtAutoCal) {
       if (snap.isLeader) {
@@ -4202,20 +4251,22 @@ function createPeerTweetBadge(tweetSync) {
   }
 
   if (autoCalCard && autoCalibrateBtn) {
-    autoCalCard.hidden = false;
-    const canRunRoomMic =
-      connected && !snap.isLeader && !isCalibrating && !tapCalState.active && snap.hasActiveLeader && snap.hasClockSync;
-    autoCalibrateBtn.hidden = false;
-    autoCalibrateBtn.disabled = !canRunRoomMic;
-    if (autoCalibrateStatus && !isCalibrating && autoCalibrateStatus.dataset.calibrated !== '1') {
-      if (!connected) {
-        autoCalibrateStatus.textContent = t('band.roomMicJoinHint');
-      } else if (snap.isLeader) {
-        autoCalibrateStatus.textContent = t('band.roomMicLeaderHint');
-      } else if (!snap.hasActiveLeader || !snap.hasClockSync) {
-        autoCalibrateStatus.textContent = t('band.roomMicWaitHint');
-      } else {
-        autoCalibrateStatus.textContent = t('band.roomMicReadyHint');
+    const showFollowerSpk = connected && !snap.isLeader && snap.hasActiveLeader;
+    autoCalCard.hidden = !showFollowerSpk;
+    if (showFollowerSpk) {
+      const canRunRoomMic =
+        !isCalibrating && !tapCalState.active && snap.hasClockSync;
+      autoCalibrateBtn.hidden = false;
+      autoCalibrateBtn.disabled = !canRunRoomMic;
+      if (autoCalibrateStatus) {
+        const hasStatusMsg =
+          isCalibrating || autoCalibrateStatus.dataset.calibrated === '1' || !snap.hasClockSync;
+        autoCalibrateStatus.hidden = !hasStatusMsg;
+        if (!isCalibrating && autoCalibrateStatus.dataset.calibrated !== '1') {
+          autoCalibrateStatus.textContent = !snap.hasClockSync
+            ? t('band.roomMicWaitHint')
+            : '';
+        }
       }
     }
   }
@@ -4465,7 +4516,21 @@ openSetlistBtn.addEventListener('click', () => {
 });
 openSyncBtn.addEventListener('click', () => openSyncSheet('room'));
 if (openSyncCalBtn) {
-  openSyncCalBtn.addEventListener('click', () => openSyncSheet('calibrate'));
+  openSyncCalBtn.addEventListener('click', () => {
+    setSecondaryCalOpen(true, { scroll: false });
+    openSyncSheet('calibrate');
+    requestAnimationFrame(() => {
+      syncOffsetGroup?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  });
+}
+if (openAdvancedOffsetBtn) {
+  openAdvancedOffsetBtn.addEventListener('click', () => {
+    setSecondaryCalOpen(true, { scroll: false });
+    requestAnimationFrame(() => {
+      syncOffsetGroup?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  });
 }
 syncStatusBadge.addEventListener('click', () => openSyncSheet('room'));
 stageSyncPill.addEventListener('click', () => openSyncSheet('room'));
@@ -4747,6 +4812,12 @@ if (langButtons && langButtons.length > 0) {
   });
 }
 
+cueLangButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setStageCueLang(btn.dataset.cueLang);
+  });
+});
+
 cueVoiceButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
     setStageCueVoice(btn.dataset.cueVoice);
@@ -4757,9 +4828,10 @@ if (previewCueBtn) {
   previewCueBtn.addEventListener('click', async () => {
     stopVerbalCues();
     const token = previewCueToken;
+    const cueLang = getResolvedStageCueLang();
     engine.unlockAudio();
     await engine.ensureRunning(260);
-    await engine.preloadVoiceCues(state.stageCueVoice);
+    await engine.preloadVoiceCues(state.stageCueVoice, cueLang);
     if (previewCueToken !== token) return;
 
     const beats = Math.max(2, Math.min(4, state.beatsPerBar || 4));
@@ -4777,7 +4849,10 @@ if (previewCueBtn) {
     const voiceLabel = state.stageCueVoice === 'male'
       ? t('settings.voiceMale')
       : t('settings.voiceFemale');
-    showToast(t('toast.previewingCue', { voice: voiceLabel }), 2000);
+    const langLabel = cueLang === 'zh-HK'
+      ? t('settings.voiceLangYue')
+      : t('settings.voiceLangEn');
+    showToast(t('toast.previewingCue', { lang: langLabel, voice: voiceLabel }), 2000);
   });
 }
 
@@ -5453,6 +5528,14 @@ if (navigator.mediaDevices?.addEventListener) {
     refreshAudioOutputDetection({ autoSwitch: true });
   });
 }
+window.addEventListener('focus', () => {
+  refreshAudioOutputDetection({ autoSwitch: true });
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    refreshAudioOutputDetection({ autoSwitch: true });
+  }
+});
 
 if (addOffsetProfileBtn) {
   addOffsetProfileBtn.addEventListener('click', () => {
@@ -5590,6 +5673,17 @@ function computeMedianAndSpread(values) {
     sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
   const spread = Math.round(sorted[sorted.length - 1] - sorted[0]);
   return { median, spread };
+}
+
+function computeRobustChirpDelay(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  if (sorted.length < 3 || sorted[sorted.length - 1] - sorted[0] <= 55) {
+    return computeMedianAndSpread(sorted);
+  }
+  const lowSpan = sorted[1] - sorted[0];
+  const highSpan = sorted[2] - sorted[1];
+  const bestPair = lowSpan <= highSpan ? [sorted[0], sorted[1]] : [sorted[1], sorted[2]];
+  return computeMedianAndSpread(bestPair);
 }
 
 function computeFilteredMedianAndSpread(values, maxDeviationMs = 85) {
@@ -5928,27 +6022,6 @@ async function runLeaderBtCalibration(overridePeerId = null) {
     return;
   }
 
-  // Ensure Leader calibrated their own earphones (or explicitly confirmed Open Speaker 0 ms) BEFORE running TweetSync
-  const preCheckSnap = bandSync.getSnapshot();
-  if (!hasLeaderCalibratedOwnDevice(preCheckSnap) && !isLeaderSpeakerConfirmed) {
-    const choice = await openLeaderActionModal({
-      badge: t('band.leaderCalModalBadge'),
-      title: t('band.leaderCalModalTitle'),
-      desc: t('band.leaderCalModalDesc'),
-      primaryLabel: t('band.leaderCalModalPrimary'),
-      secondaryLabel: t('band.leaderCalModalSecondary'),
-    });
-    if (choice === 'primary') {
-      startLeaderOwnBtTapCalibration();
-      return;
-    }
-    if (choice !== 'secondary') {
-      return;
-    }
-    isLeaderSpeakerConfirmed = true;
-    renderLeaderSelfCalBanner(preCheckSnap);
-  }
-
   // Safeguard: Leader phone must use its own speaker + mic (Bluetooth on Leader triggers A2DP->HFP skew)
   await refreshAudioOutputDetection({ autoSwitch: false });
   const snap = bandSync.getSnapshot();
@@ -5985,13 +6058,13 @@ async function runLeaderBtCalibration(overridePeerId = null) {
     showToast(t('band.btOffLeaderToast'), 3000);
     return;
   }
-  if (snapAfterRoute.offsetProfile === 'bluetooth' || Math.abs(bandSync.latencyOffsetMs) > 40) {
-    if (btAutoCalStatus) {
-      btAutoCalStatus.dataset.calibrated = '0';
-      btAutoCalStatus.textContent = t('band.leaderNeedSpkDesc');
+  if (snapAfterRoute.offsetProfile !== 'speaker' || Math.abs(bandSync.latencyOffsetMs) > 40) {
+    // When browser reports no active Bluetooth output (e.g. iOS Safari or BT already turned off),
+    // temporarily switch profile to Speaker (0 ms) for TweetSync and restore automatically afterward.
+    if (!autoSwitchedFromProfileId) {
+      autoSwitchedFromProfileId = snapAfterRoute.offsetProfile;
     }
-    showToast(t('band.leaderNeedSpkToast'), 3000);
-    return;
+    bandSync.setOffsetProfile('speaker');
   }
 
   stopSyncCheckSequence();
@@ -6038,7 +6111,7 @@ async function runLeaderBtCalibration(overridePeerId = null) {
     recorder = cap.recorder;
     const { ambientStart, ambientEnd } = cap;
 
-    const baseMasterMs = performance.now() + 800;
+    const baseMasterMs = performance.now() + 1150;
     const plan = buildLeaderBtBatchSchedule(targets, baseMasterMs);
     const leaderOffsetMs = bandSync.latencyOffsetMs;
 
@@ -6146,7 +6219,7 @@ async function runLeaderBtCalibration(overridePeerId = null) {
       return;
     }
 
-    const { median: leaderMedianDelay, spread: leaderSpread } = computeMedianAndSpread(leaderDelays);
+    const { median: leaderMedianDelay, spread: leaderSpread } = computeRobustChirpDelay(leaderDelays);
     if (!autoSwitchedFromProfileId && snapAfterRoute.offsetProfile === 'speaker') {
       bandSync.setTweetSyncStatus({
         status: 'synced',
@@ -6170,7 +6243,7 @@ async function runLeaderBtCalibration(overridePeerId = null) {
       }
       const memberDelays = [];
       for (const ft of tp.times) {
-        const heardF = detectChirpOnsetCrossCorr(chunks, sampleRate, ft - 60, ft + 520, noiseRms);
+        const heardF = detectChirpOnsetCrossCorr(chunks, sampleRate, ft - 60, ft + 560, noiseRms);
         if (heardF !== null) {
           memberDelays.push(heardF - ft);
         }
@@ -6184,7 +6257,7 @@ async function runLeaderBtCalibration(overridePeerId = null) {
         summaryParts.push(`${tp.name}: ${t('band.tooQuietShort')}`);
         continue;
       }
-      const { median: memberMedianDelay, spread: memberSpread } = computeMedianAndSpread(memberDelays);
+      const { median: memberMedianDelay, spread: memberSpread } = computeRobustChirpDelay(memberDelays);
       const finalOffset = Math.max(-450, Math.min(450, Math.round(leaderMedianDelay - memberMedianDelay)));
       const spreadMs = Math.max(leaderSpread, memberSpread);
 
@@ -6239,7 +6312,7 @@ async function runLeaderBtCalibration(overridePeerId = null) {
         : t('band.calibratedOneToast', { summary: summaryParts[0] }),
       3200
     );
-    if (!autoSwitchedFromProfileId || autoSwitchedFromProfileId === 'speaker') {
+    if (!autoSwitchedFromProfileId && tweetMode === 'bt') {
       postTweetReminderState = {
         role: 'leader',
         mode: tweetMode,
@@ -6263,11 +6336,12 @@ async function runLeaderBtCalibration(overridePeerId = null) {
     if (recorder) recorder.stop();
     if (autoSwitchedFromProfileId) {
       bandSync.setOffsetProfile(autoSwitchedFromProfileId);
-      if (engine.supportsOutputRouting()) {
+      if (isTemporarySinkOverride && engine.supportsOutputRouting()) {
         await engine.setOutputSinkId(prevSinkId);
       }
       isTemporarySinkOverride = false;
     }
+    await refreshAudioOutputDetection({ autoSwitch: true });
     isCalibrating = false;
     renderSyncUI(bandSync.getSnapshot());
   }
@@ -6649,17 +6723,6 @@ if (!hasIncomingHash) {
 refreshAudioOutputDetection({ autoSwitch: true });
 applySinkForActiveProfile();
 
-let shouldShowTweetGuideOnLaunch = false;
-if (!hasIncomingHash) {
-  let seenGuide = false;
-  try {
-    seenGuide = localStorage.getItem(TWEETSYNC_GUIDE_SEEN_KEY) === '1';
-  } catch {
-    seenGuide = true;
-  }
-  shouldShowTweetGuideOnLaunch = !seenGuide;
-}
-
 if (launchSplash) {
   if (hasIncomingHash) {
     launchSplash.hidden = true;
@@ -6673,18 +6736,12 @@ if (launchSplash) {
       launchSplash.classList.add('is-leaving');
       setTimeout(() => {
         launchSplash.hidden = true;
-        if (shouldShowTweetGuideOnLaunch) {
-          shouldShowTweetGuideOnLaunch = false;
-          openTweetSyncGuide();
-        }
       }, 280);
     };
     splashTimer = setTimeout(dismissLaunchSplash, 720);
     launchSplash.addEventListener('pointerdown', dismissLaunchSplash, { once: true });
     launchSplash.addEventListener('click', dismissLaunchSplash, { once: true });
   }
-} else if (shouldShowTweetGuideOnLaunch) {
-  openTweetSyncGuide();
 }
 
 // Register Service Worker for offline PWA support (bypass stale HTTP cache on sw.js)

@@ -28,24 +28,24 @@ export const MAX_BT_BATCH_PEERS = 8;
 export function buildLeaderBtBatchSchedule(peers, baseMasterMs) {
   const list = Array.isArray(peers) ? peers.slice(0, MAX_BT_BATCH_PEERS) : [];
   if (list.length <= 1) {
-    const leaderTimes = [baseMasterMs, baseMasterMs + 1150, baseMasterMs + 2300];
+    const leaderTimes = [baseMasterMs, baseMasterMs + 1300, baseMasterMs + 2600];
     const targetPlans = list.map((p) => ({
       id: p.id,
       name: p.name || 'Bandmate',
-      times: [baseMasterMs + 550, baseMasterMs + 1700, baseMasterMs + 2850],
+      times: [baseMasterMs + 600, baseMasterMs + 1900, baseMasterMs + 3200],
     }));
     const lastTime = targetPlans.length > 0 ? targetPlans[0].times[2] : leaderTimes[2];
     return {
       isBatch: false,
       leaderTimes,
       targetPlans,
-      waitUntilMs: lastTime + 700,
+      waitUntilMs: lastTime + 750,
     };
   }
 
-  const slotMs = 700;
+  const slotMs = 750;
   const chirpsPerMember = 3;
-  const memberWindowMs = slotMs * chirpsPerMember; // 2100ms
+  const memberWindowMs = slotMs * chirpsPerMember; // 2250ms
   const leaderTimes = [baseMasterMs, baseMasterMs + slotMs, baseMasterMs + slotMs * 2];
   const targetPlans = list.map((p, idx) => {
     const mStart = baseMasterMs + (idx + 1) * memberWindowMs;
@@ -60,7 +60,7 @@ export function buildLeaderBtBatchSchedule(peers, baseMasterMs) {
     isBatch: true,
     leaderTimes,
     targetPlans,
-    waitUntilMs: lastPlan.times[2] + 700,
+    waitUntilMs: lastPlan.times[2] + 750,
   };
 }
 const PRESENCE_STALE_MS = 2 * 60 * 60 * 1000; // Ignore stale retained messages > 2h old

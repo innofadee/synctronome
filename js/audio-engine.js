@@ -198,9 +198,9 @@ export function getPatternGridSubdivisions(patternId, beatsPerBar = 4) {
 
 export function buildCalibrationChirpSpec(sampleRate = 48000) {
   const sr = Math.max(8000, Number(sampleRate) || 48000);
-  // Expressive two-syllable bird chirp ("chii — twee-oo!"):
-  // Syllable 1: 45ms rising flick (2200 -> 3750 Hz) + 55ms breath gap
-  // Syllable 2: 65ms arched bird whistle (2500 -> 4350 -> 3550 Hz)
+  // Expressive two-syllable bird chirp ("chii — twee-oo!") tuned to mic/BT codec sweet spot:
+  // Syllable 1: 45ms rising flick (1750 -> 2950 Hz) + 55ms breath gap
+  // Syllable 2: 65ms arched bird whistle (1950 -> 3450 -> 2750 Hz)
   const dur1Sec = 0.045;
   const gapSec = 0.055;
   const dur2Sec = 0.065;
@@ -215,7 +215,8 @@ export function buildCalibrationChirpSpec(sampleRate = 48000) {
   const playSamples = new Float32Array(length);
   const cosRef = new Float32Array(length);
   const sinRef = new Float32Array(length);
-  let envEnergy = 0;
+  let energy1 = 0;
+  let energy2 = 0;
 
   const writeTaper = (i, len, atkSec, relSec) => {
     const atkSamples = Math.max(1, Math.round(sr * atkSec));
@@ -232,15 +233,15 @@ export function buildCalibrationChirpSpec(sampleRate = 48000) {
   let phase1 = 0;
   for (let i = 0; i < len1; i++) {
     const u = i / len1;
-    const freq = 2200 + 1550 * Math.pow(u, 1.3);
+    const freq = 1750 + 1200 * Math.pow(u, 1.3);
     phase1 += (2 * Math.PI * freq) / sr;
-    const w = 0.48 * writeTaper(i, len1, 0.008, 0.012);
+    const w = 0.58 * writeTaper(i, len1, 0.008, 0.012);
     const c = w * Math.cos(phase1);
     const s = w * Math.sin(phase1);
     cosRef[i] = c;
     sinRef[i] = s;
     playSamples[i] = s;
-    envEnergy += w * w;
+    energy1 += w * w;
   }
 
   let phase2 = 0;
@@ -249,16 +250,16 @@ export function buildCalibrationChirpSpec(sampleRate = 48000) {
     const u = i / len2;
     const freq =
       u < 0.72
-        ? 2500 + 1850 * Math.sin((Math.PI / 2) * (u / 0.72))
-        : 4350 - 800 * Math.pow((u - 0.72) / 0.28, 1.4);
+        ? 1950 + 1500 * Math.sin((Math.PI / 2) * (u / 0.72))
+        : 3450 - 700 * Math.pow((u - 0.72) / 0.28, 1.4);
     phase2 += (2 * Math.PI * freq) / sr;
-    const w = 0.68 * writeTaper(i, len2, 0.007, 0.018);
+    const w = 0.78 * writeTaper(i, len2, 0.007, 0.018);
     const c = w * Math.cos(phase2);
     const s = w * Math.sin(phase2);
     cosRef[idx] = c;
     sinRef[idx] = s;
     playSamples[idx] = s;
-    envEnergy += w * w;
+    energy2 += w * w;
   }
 
   return {
@@ -269,10 +270,14 @@ export function buildCalibrationChirpSpec(sampleRate = 48000) {
       [start2, start2 + len2],
     ],
     activeSamples: len1 + len2,
+    len1,
+    len2,
     cosRef,
     sinRef,
     playSamples,
-    refEnergy: envEnergy * 0.5,
+    s1Energy: energy1 * 0.5,
+    s2Energy: energy2 * 0.5,
+    refEnergy: (energy1 + energy2) * 0.5,
   };
 }
 
@@ -313,17 +318,25 @@ export function computeAmbientRms(chunks, sampleRate, startMs, endMs) {
   const i0 = Math.max(0, Math.floor(((startMs - baseMs) / 1000) * sampleRate));
   const i1 = Math.min(buffer.length, Math.ceil(((endMs - baseMs) / 1000) * sampleRate));
   if (i1 <= i0) return 0;
-  let sumSq = 0;
-  for (let i = i0; i < i1; i++) {
-    sumSq += buffer[i] * buffer[i];
+  const blockSamples = Math.max(64, Math.round(sampleRate * 0.04));
+  const blockRms = [];
+  for (let s = i0; s < i1; s += blockSamples) {
+    const e = Math.min(i1, s + blockSamples);
+    let sumSq = 0;
+    for (let i = s; i < e; i++) {
+      sumSq += buffer[i] * buffer[i];
+    }
+    blockRms.push(Math.sqrt(sumSq / Math.max(1, e - s)));
   }
-  return Math.sqrt(sumSq / (i1 - i0));
+  if (blockRms.length === 0) return 0;
+  blockRms.sort((a, b) => a - b);
+  return blockRms[Math.floor(blockRms.length / 2)];
 }
 
-// Phase-invariant I/Q matched-filter chirp detector (detects quiet earbuds even in ambient noise)
+// Per-syllable I/Q matched-filter bird-chirp detector (immune to inter-device crystal drift & BT wake clipping)
 export function detectChirpOnsetCrossCorr(chunks, sampleRate, startMs, endMs, noiseRms = 0) {
   const spec = buildCalibrationChirpSpec(sampleRate);
-  const { length: refLen, activeRanges, activeSamples, cosRef, sinRef, refEnergy } = spec;
+  const { length: refLen, activeRanges, activeSamples, len2, cosRef, sinRef, s1Energy, s2Energy } = spec;
   const [[s1Start, s1End], [s2Start, s2End]] = activeRanges;
   const chirpDurMs = (refLen / sampleRate) * 1000;
 
@@ -343,71 +356,71 @@ export function detectChirpOnsetCrossCorr(chunks, sampleRate, startMs, endMs, no
     sqPrefix[i + 1] = sqPrefix[i] + buffer[i] * buffer[i];
   }
 
-  const minRms = Math.max(0.001, noiseRms * 1.35);
-  const minNcc = 0.30;
+  const minRms = Math.max(0.0005, noiseRms * 1.25);
+  const minNcc = 0.24;
+  const minS2Ncc = 0.42;
 
-  // Coarse pass (stride 6, kStep 2 across active bird-chirp syllables only)
+  const scoreLag = (lag, step) => {
+    const e1 = sqPrefix[lag + s1End] - sqPrefix[lag + s1Start];
+    const e2 = sqPrefix[lag + s2End] - sqPrefix[lag + s2Start];
+    const winEnergy = e1 + e2;
+    const sigRms = Math.sqrt(winEnergy / activeSamples);
+    const s2Rms = Math.sqrt(e2 / len2);
+    if (sigRms < minRms && s2Rms < minRms * 1.3) return null;
+
+    let re1 = 0;
+    let im1 = 0;
+    for (let k = s1Start; k < s1End; k += step) {
+      const s = buffer[lag + k];
+      re1 += s * cosRef[k];
+      im1 += s * sinRef[k];
+    }
+    let re2 = 0;
+    let im2 = 0;
+    for (let k = s2Start; k < s2End; k += step) {
+      const s = buffer[lag + k];
+      re2 += s * cosRef[k];
+      im2 += s * sinRef[k];
+    }
+    const mag1 = Math.hypot(re1, im1) * step;
+    const mag2 = Math.hypot(re2, im2) * step;
+    const magBoth = mag1 + mag2;
+    const denomBoth = Math.sqrt(s1Energy * e1) + Math.sqrt(s2Energy * e2) + 1e-9;
+    const nccBoth = sigRms >= minRms ? magBoth / denomBoth : 0;
+    const ncc2 = s2Rms >= minRms * 1.3 ? mag2 / (Math.sqrt(s2Energy * e2) + 1e-9) : 0;
+
+    if (nccBoth >= minNcc) {
+      return { mag: magBoth, score: magBoth * nccBoth };
+    }
+    if (ncc2 >= minS2Ncc) {
+      return { mag: mag2, score: mag2 * ncc2 * 0.85 };
+    }
+    return null;
+  };
+
+  // Coarse pass (stride 6, kStep 2)
   let bestCoarseLag = -1;
   let bestCoarseScore = 0;
   for (let lag = minLag; lag <= maxLag; lag += 6) {
-    const winEnergy =
-      sqPrefix[lag + s1End] - sqPrefix[lag + s1Start] + (sqPrefix[lag + s2End] - sqPrefix[lag + s2Start]);
-    const sigRms = Math.sqrt(winEnergy / activeSamples);
-    if (sigRms < minRms) continue;
-
-    let re = 0;
-    let im = 0;
-    for (let k = s1Start; k < s1End; k += 2) {
-      const s = buffer[lag + k];
-      re += s * cosRef[k];
-      im += s * sinRef[k];
-    }
-    for (let k = s2Start; k < s2End; k += 2) {
-      const s = buffer[lag + k];
-      re += s * cosRef[k];
-      im += s * sinRef[k];
-    }
-    const mag = Math.hypot(re, im) * 2;
-    const ncc = mag / (Math.sqrt(refEnergy * winEnergy) + 1e-9);
-    if (ncc >= minNcc) {
-      const score = mag * ncc;
-      if (score > bestCoarseScore) {
-        bestCoarseScore = score;
-        bestCoarseLag = lag;
-      }
+    const res = scoreLag(lag, 2);
+    if (res && res.score > bestCoarseScore) {
+      bestCoarseScore = res.score;
+      bestCoarseLag = lag;
     }
   }
 
   if (bestCoarseLag === -1) return null;
 
-  // Fine pass (stride 1, full active syllables) around coarse peak
+  // Fine pass (stride 1, full samples) around coarse peak
   const fineStart = Math.max(minLag, bestCoarseLag - 16);
   const fineEnd = Math.min(maxLag, bestCoarseLag + 16);
   let bestLag = -1;
-  let bestMag = 0;
+  let bestScore = 0;
 
   for (let lag = fineStart; lag <= fineEnd; lag++) {
-    const winEnergy =
-      sqPrefix[lag + s1End] - sqPrefix[lag + s1Start] + (sqPrefix[lag + s2End] - sqPrefix[lag + s2Start]);
-    const sigRms = Math.sqrt(winEnergy / activeSamples);
-    if (sigRms < minRms) continue;
-
-    let re = 0;
-    let im = 0;
-    for (let k = s1Start; k < s1End; k++) {
-      const s = buffer[lag + k];
-      re += s * cosRef[k];
-      im += s * sinRef[k];
-    }
-    for (let k = s2Start; k < s2End; k++) {
-      const s = buffer[lag + k];
-      re += s * cosRef[k];
-      im += s * sinRef[k];
-    }
-    const mag = Math.hypot(re, im);
-    const ncc = mag / (Math.sqrt(refEnergy * winEnergy) + 1e-9);
-    if (ncc >= minNcc && mag > bestMag) {
-      bestMag = mag;
+    const res = scoreLag(lag, 1);
+    if (res && res.score > bestScore) {
+      bestScore = res.score;
       bestLag = lag;
     }
   }
@@ -467,11 +480,12 @@ export class MetronomeEngine {
     // Smoothed AudioContext.currentTime <-> performance.now() offset (reduces render-quantum jitter)
     this._smoothedAudioOffsetSec = null;
 
-    // Stage Mode transition & live verbal cues ('off' | 'count' | 'full', voice: 'female' | 'male')
+    // Stage Mode transition & live verbal cues ('off' | 'on', voice: 'female' | 'male', lang: 'en' | 'zh-HK')
     this.voiceCueMode = 'off';
     this.voiceCueGender = 'male';
-    this._voiceCueCache = { female: new Map(), male: new Map() };
-    this._voiceCueLoading = { female: null, male: null };
+    this.voiceCueLang = 'en';
+    this._voiceCueCache = new Map();
+    this._voiceCueLoading = new Map();
 
     // Tempo ramp transition & live count-in overlay state (Stage Mode)
     this.pendingTransition = null;
@@ -1100,41 +1114,68 @@ export class MetronomeEngine {
     this.accentPower = Math.max(0, Math.min(1, power));
   }
 
+  _normalizeCueLang(lang = this.voiceCueLang) {
+    return lang === 'zh-HK' ? 'zh-HK' : 'en';
+  }
+
+  _normalizeCueGender(gender = this.voiceCueGender) {
+    return gender === 'female' ? 'female' : 'male';
+  }
+
+  _getCuePackKey(gender = this.voiceCueGender, lang = this.voiceCueLang) {
+    return `${this._normalizeCueLang(lang)}:${this._normalizeCueGender(gender)}`;
+  }
+
   setVoiceCueMode(mode) {
     this.voiceCueMode = mode && mode !== 'off' ? 'on' : 'off';
     if (this.voiceCueMode !== 'off' && this.audioCtx) {
-      this.preloadVoiceCues(this.voiceCueGender);
+      this.preloadVoiceCues(this.voiceCueGender, this.voiceCueLang);
     }
   }
 
   setVoiceCueGender(gender) {
-    this.voiceCueGender = gender === 'male' ? 'male' : 'female';
+    this.voiceCueGender = this._normalizeCueGender(gender);
     if (this.voiceCueMode !== 'off' && this.audioCtx) {
-      this.preloadVoiceCues(this.voiceCueGender);
+      this.preloadVoiceCues(this.voiceCueGender, this.voiceCueLang);
     }
   }
 
-  preloadVoiceCues(gender = this.voiceCueGender) {
-    const v = gender === 'male' ? 'male' : 'female';
-    if (this._voiceCueLoading[v] || typeof fetch !== 'function') {
-      return this._voiceCueLoading[v] || Promise.resolve();
+  setVoiceCueLang(lang) {
+    this.voiceCueLang = this._normalizeCueLang(lang);
+    if (this.voiceCueMode !== 'off' && this.audioCtx) {
+      this.preloadVoiceCues(this.voiceCueGender, this.voiceCueLang);
+    }
+  }
+
+  preloadVoiceCues(gender = this.voiceCueGender, lang = this.voiceCueLang) {
+    const v = this._normalizeCueGender(gender);
+    const l = this._normalizeCueLang(lang);
+    const packKey = `${l}:${v}`;
+    const pending = this._voiceCueLoading.get(packKey);
+    if (pending || typeof fetch !== 'function') {
+      return pending || Promise.resolve();
     }
     const AudioCtx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
     if (!this.audioCtx && !AudioCtx) {
       return Promise.resolve();
     }
     const ctx = this.ensureAudioContext();
-    const cache = this._voiceCueCache[v];
+    let cache = this._voiceCueCache.get(packKey);
+    if (!cache) {
+      cache = new Map();
+      this._voiceCueCache.set(packKey, cache);
+    }
+    const basePath = l === 'zh-HK' ? `./audio/cues/zh-HK/${v}` : `./audio/cues/${v}`;
     const keys = [
       '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12',
       'music', 'verse', 'chorus', 'bridge', 'ending',
       'go', 'ready', 'bars',
     ];
-    this._voiceCueLoading[v] = Promise.all(
+    const loadPromise = Promise.all(
       keys.map(async (key) => {
         if (cache.has(key)) return;
         try {
-          const res = await fetch(`./audio/cues/${v}/${key}.mp3`);
+          const res = await fetch(`${basePath}/${key}.mp3`);
           if (!res.ok) return;
           const arr = await res.arrayBuffer();
           const audioBuf = await ctx.decodeAudioData(arr);
@@ -1144,25 +1185,41 @@ export class MetronomeEngine {
           while (firstIdx < ch.length && Math.abs(ch[firstIdx]) < 0.004) {
             firstIdx += 1;
           }
-          const preRoll = Math.round(sr * 0.008);
+          const preRoll = Math.round(sr * 0.004);
           const trimmedStart = firstIdx >= ch.length ? 0 : Math.max(0, firstIdx - preRoll);
           const offsetSec = trimmedStart / sr;
           const durationSec = Math.max(0.06, audioBuf.duration - offsetSec);
-          cache.set(key, { buffer: audioBuf, offsetSec, durationSec });
+          let peak = 0;
+          for (let i = trimmedStart; i < ch.length; i++) {
+            const a = Math.abs(ch[i]);
+            if (a > peak) peak = a;
+          }
+          let coreIdx = trimmedStart;
+          if (peak > 0.02) {
+            const coreThresh = peak * 0.26;
+            while (coreIdx < ch.length && Math.abs(ch[coreIdx]) < coreThresh) {
+              coreIdx += 1;
+            }
+          }
+          const attackDelaySec = Math.max(0, (coreIdx - trimmedStart) / sr);
+          const leadSec = Math.min(0.028, attackDelaySec * 0.65);
+          cache.set(key, { buffer: audioBuf, offsetSec, durationSec, leadSec });
         } catch {
           // Ignore individual cue load errors
         }
       })
     ).catch(() => {});
-    return this._voiceCueLoading[v];
+    this._voiceCueLoading.set(packKey, loadPromise);
+    return loadPromise;
   }
 
   scheduleVoiceCueClip(key, audioTime, maxDurSec = 1.2) {
-    const v = this.voiceCueGender === 'male' ? 'male' : 'female';
-    const entry = this._voiceCueCache[v]?.get(String(key));
+    const packKey = this._getCuePackKey(this.voiceCueGender, this.voiceCueLang);
+    const entry = this._voiceCueCache.get(packKey)?.get(String(key));
     if (!entry || !this.audioCtx || !this.masterGain) return false;
     const playDur = Math.max(0.08, Math.min(entry.durationSec, maxDurSec));
-    const safeAt = Math.max(this.audioCtx.currentTime + 0.005, audioTime);
+    const alignedAt = audioTime - (entry.leadSec || 0);
+    const safeAt = Math.max(this.audioCtx.currentTime + 0.004, alignedAt);
     const src = this.audioCtx.createBufferSource();
     src.buffer = entry.buffer;
     const cueGain = this.audioCtx.createGain();
@@ -1182,7 +1239,7 @@ export class MetronomeEngine {
   }
 
   async playImmediateVoiceCue(key, targetAudioTime = null) {
-    await this.preloadVoiceCues(this.voiceCueGender);
+    await this.preloadVoiceCues(this.voiceCueGender, this.voiceCueLang);
     if (!this.audioCtx) return false;
     const at = Number.isFinite(targetAudioTime)
       ? Math.max(this.audioCtx.currentTime + 0.01, targetAudioTime)
@@ -1246,7 +1303,7 @@ export class MetronomeEngine {
     const ctx = this.ensureAudioContext();
     const hwMs = this.getAppliedHardwareLatencyMs();
     const audioTime = Math.max(ctx.currentTime + 0.015, this.perfToAudioTime(targetPerfMs - hwMs));
-    const dur = Math.max(0.4, Math.min(6.0, durationSec));
+    const dur = Math.max(0.4, Math.min(25.0, durationSec));
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -1254,8 +1311,8 @@ export class MetronomeEngine {
     osc.frequency.setValueAtTime(120, audioTime);
 
     gain.gain.setValueAtTime(0.0001, audioTime);
-    gain.gain.linearRampToValueAtTime(0.005, audioTime + 0.08);
-    gain.gain.setValueAtTime(0.005, audioTime + dur - 0.08);
+    gain.gain.linearRampToValueAtTime(0.015, audioTime + 0.08);
+    gain.gain.setValueAtTime(0.015, audioTime + dur - 0.08);
     gain.gain.exponentialRampToValueAtTime(0.0001, audioTime + dur);
 
     osc.connect(gain);
@@ -1264,7 +1321,7 @@ export class MetronomeEngine {
     osc.stop(audioTime + dur + 0.02);
   }
 
-  // Schedule a deterministic linear-sweep chirp (1600->3400Hz, 28ms) for I/Q matched-filter detection
+  // Schedule expressive two-syllable bird chirp for I/Q matched-filter detection
   scheduleCalibrationChirp(targetPerfMs) {
     const ctx = this.ensureAudioContext();
     const hwMs = this.getAppliedHardwareLatencyMs();
@@ -1280,7 +1337,7 @@ export class MetronomeEngine {
 
     const src = ctx.createBufferSource();
     const calGain = ctx.createGain();
-    calGain.gain.value = Math.max(0.45, Math.min(0.9, this.volume));
+    calGain.gain.value = Math.max(0.75, Math.min(0.96, this.volume));
     src.buffer = this._calChirpBuffer;
     src.connect(calGain);
     calGain.connect(ctx.destination);

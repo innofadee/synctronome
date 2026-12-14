@@ -1,4 +1,4 @@
-const CACHE_NAME = 'synctronome-cache-v54';
+const CACHE_NAME = 'synctronome-cache-v55';
 const ASSETS = [
   './',
   './index.html',
@@ -59,7 +59,9 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(ASSETS))
+      .then((cache) =>
+        cache.addAll(ASSETS.map((url) => new Request(url, { cache: 'reload' })))
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -79,15 +81,32 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Network-First for same-origin assets: always fresh when online, instant cache fallback when offline
+function isAppShellRequest(request, url) {
+  if (request.mode === 'navigate') return true;
+  const p = url.pathname || '';
+  return (
+    p.endsWith('/') ||
+    p.endsWith('.html') ||
+    p.endsWith('.js') ||
+    p.endsWith('.css') ||
+    p.endsWith('.webmanifest')
+  );
+}
+
+// Network-First for same-origin assets; revalidate app shell with no-cache to bypass CDN/GitHub Pages max-age=600
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
+  const isShell = isAppShellRequest(event.request, url);
+  const fetchPromise = isShell
+    ? fetch(event.request, { cache: 'no-cache' })
+    : fetch(event.request);
+
   event.respondWith(
-    fetch(event.request)
+    fetchPromise
       .then((networkResponse) => {
         if (
           networkResponse &&
@@ -99,6 +118,10 @@ self.addEventListener('fetch', (event) => {
         }
         return networkResponse;
       })
-      .catch(() => caches.match(event.request))
+      .catch(() =>
+        caches.match(event.request, {
+          ignoreSearch: event.request.mode === 'navigate',
+        })
+      )
   );
 });

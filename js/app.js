@@ -35,7 +35,7 @@ import {
   tSoundTag,
 } from './i18n.js';
 
-const APP_VERSION = 'v4.1.2';
+const APP_VERSION = 'v4.1.3';
 const STORAGE_KEY = 'synctronome:v2';
 
 const THEME_META_COLORS = {
@@ -5996,9 +5996,12 @@ if (launchSplash) {
   openTweetSyncGuide();
 }
 
-// Register Service Worker for offline PWA support
+// Register Service Worker for offline PWA support (bypass stale HTTP cache on sw.js)
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker
+      .register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
   });
 }

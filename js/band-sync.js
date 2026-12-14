@@ -1933,24 +1933,6 @@ export class BandSyncClient {
     this._publishRetainedRoomState();
   }
 
-  broadcastLiveCue({ kind = 'clip', clipKey = '', targetMasterMs = null, targetAbsBeat = null, totalBeats = 4 } = {}) {
-    if (!this.isConnected || !this.isLeader) return;
-    const now = performance.now();
-    this._publishBroadcast({
-      t: 'live-cue',
-      leaderId: this.leaderId,
-      leaderEpoch: this.leaderEpoch,
-      cue: {
-        kind,
-        clipKey,
-        masterMs: Number.isFinite(targetMasterMs) ? targetMasterMs : now + (this.isP2pActive ? 90 : 180),
-        sentMasterMs: now,
-        targetAbsBeat: Number.isFinite(targetAbsBeat) ? Math.round(targetAbsBeat) : null,
-        totalBeats,
-      },
-    });
-  }
-
   broadcastStop() {
     if (!this.isLeader) return;
     const now = performance.now();
@@ -1982,24 +1964,6 @@ export class BandSyncClient {
       transport: transportOverride || this._snapshotActiveTransport(),
     });
     this._publishRetainedRoomState();
-  }
-
-  broadcastLiveCue({ kind = 'clip', clipKey = '', targetMasterMs = null, targetAbsBeat = null, totalBeats = 4 } = {}) {
-    if (!this.isConnected || !this.isLeader) return;
-    const now = performance.now();
-    this._publishBroadcast({
-      t: 'live-cue',
-      leaderId: this.leaderId,
-      leaderEpoch: this.leaderEpoch,
-      cue: {
-        kind,
-        clipKey,
-        masterMs: Number.isFinite(targetMasterMs) ? targetMasterMs : now + (this.isP2pActive ? 90 : 180),
-        sentMasterMs: now,
-        targetAbsBeat: Number.isFinite(targetAbsBeat) ? Math.round(targetAbsBeat) : null,
-        totalBeats,
-      },
-    });
   }
 
   pushSetlistToRoom(setlist) {

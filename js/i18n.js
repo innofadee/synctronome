@@ -501,6 +501,7 @@ const DICT = {
     'band.postFollowerBtReminder': 'Calibrated {sign}{ms} ms on "{name}". Put both earphones back in and stay on this profile (switch back to Speaker / Wired if you unplug).',
     'band.switchedToProfileToast': 'Switched profile to "{name}" ({sign}{ms} ms)',
     'band.switchProfileChip': 'Use {name} ({sign}{ms}ms)',
+    'band.confirmSwitchBtBeforePlay': 'You are still on "Speaker / Wired (0 ms)" after TweetSync.\n\nSwitch back to "{name} ({sign}{ms} ms)" before starting the song?\n\n• OK = Switch to {name} & Start\n• Cancel = Keep Speaker (0 ms) & Start',
   },
   'zh-HK': {
     'app.title': 'Synctronome',
@@ -942,6 +943,7 @@ const DICT = {
     'band.postFollowerBtReminder': '已將 {sign}{ms} ms 校準結果套用至「{name}」。請戴回雙耳並確認保持使用此設定檔（若拔下耳機用喇叭請切換回 Speaker / Wired）。',
     'band.switchedToProfileToast': '已切換至設定檔「{name}」（{sign}{ms} ms）',
     'band.switchProfileChip': '切換至 {name} ({sign}{ms}ms)',
+    'band.confirmSwitchBtBeforePlay': '完成 TweetSync 後，您目前仍使用「Speaker / Wired (0 ms)」設定檔。\n\n開始播放歌曲前，是否切換回「{name}（{sign}{ms} ms）」？\n\n• 按「確定」：切換回「{name}」並立即開始\n• 按「取消」：維持喇叭 (0 ms) 並開始',
   },
 };
 

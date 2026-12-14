@@ -35,7 +35,7 @@ import {
   tSoundTag,
 } from './i18n.js';
 
-const APP_VERSION = 'v4.1.5';
+const APP_VERSION = 'v4.1.6';
 const STORAGE_KEY = 'synctronome:v2';
 
 const THEME_META_COLORS = {
@@ -1235,18 +1235,21 @@ const bandSync = new BandSyncClient({
   },
   onStatusChange: (snap) => {
     engine.setRoomKeepAlive(snap.status === 'connected' && !snap.isLeader);
+    if (snap.status === 'connected' && !snap.isLeader && engine.audioCtx) {
+      engine.preloadVoiceCues();
+    }
     renderSyncUI(snap);
   },
   onRemoteState: (remoteState) => applyRemoteSyncState(remoteState),
-  onRemoteStart: ({ localPerfStart, anchorBeat, state: remoteState }) => {
+  onRemoteStart: async ({ localPerfStart, anchorBeat, state: remoteState }) => {
     if (tapCalState.active) stopTapCalibration({ cancelled: true });
     if (remoteState) applyRemoteSyncState(remoteState);
     syncEngineWithState();
-    const targetAudioTime = acousticPerfToAudioTime(localPerfStart);
-    if (remoteState?.countFirstBar && state.stageCueMode !== 'off') {
-      engine.preloadVoiceCues();
+    if (remoteState?.countFirstBar) {
+      await engine.preloadVoiceCues();
       engine.armCountOverlay(state.beatsPerBar);
     }
+    const targetAudioTime = acousticPerfToAudioTime(localPerfStart);
     engine.startAt(targetAudioTime, anchorBeat || 0, anchorBeat || 0);
     requestWakeLock();
     renderPlayState();
@@ -1268,8 +1271,13 @@ const bandSync = new BandSyncClient({
       bandSync.setLastPhaseErrorMs(errMs);
     }
   },
-  onRemoteRamp: ({ localPerfStart, startAbsBeat, startBpm, targetBpm, totalBeats, state: remoteState }) => {
+  onRemoteRamp: async ({ localPerfStart, startAbsBeat, startBpm, targetBpm, totalBeats, state: remoteState }) => {
     if (tapCalState.active) stopTapCalibration({ cancelled: true });
+    const wantVoiceCues =
+      remoteState?.voiceCueMode ? remoteState.voiceCueMode !== 'off' : state.stageCueMode !== 'off';
+    if (wantVoiceCues) {
+      await engine.preloadVoiceCues();
+    }
     const startAudioTime = acousticPerfToAudioTime(localPerfStart);
     if (!engine.isPlaying) {
       if (remoteState) applyRemoteSyncState(remoteState);
@@ -1290,12 +1298,14 @@ const bandSync = new BandSyncClient({
       accents: remoteState?.accents || state.accents,
       patternId: remoteState?.patternId || state.patternId,
       sound: remoteState?.sound || state.sound,
+      forceVoiceCues: wantVoiceCues,
       meta: { fromRemote: true, remoteState },
     });
   },
-  onRemoteLiveCue: ({ kind, clipKey, localPerfMs, targetAbsBeat, totalBeats }) => {
-    if (state.stageCueMode === 'off') return;
-    engine.preloadVoiceCues();
+  onRemoteLiveCue: async ({ kind, clipKey, localPerfMs, targetAbsBeat, totalBeats }) => {
+    engine.unlockAudio();
+    await engine.ensureRunning(220);
+    await engine.preloadVoiceCues();
     if (kind === 'count') {
       engine.armCountOverlay(totalBeats || state.beatsPerBar, {
         targetAbsBeat,
@@ -2363,10 +2373,54 @@ function setBeatsPerBar(next, customAccents = null) {
   broadcastStateIfLeader(true);
 }
 
+function confirmLeaderBtProfileBeforeStart() {
+  if (!bandSync.isConnected || !bandSync.isLeader) return;
+  const snap = bandSync.getSnapshot();
+  if (snap.offsetProfile !== 'speaker') return;
+  const btDetected = Boolean(detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel));
+  const needsPostTweetConfirm = postTweetReminderState?.role === 'leader';
+  if (!needsPostTweetConfirm && (isSwitchBtReminderDismissed || !btDetected)) return;
+
+  const matched = detectedOutputLabel
+    ? bandSync.matchProfileForDevice(detectedOutputLabel, detectedOutputSinkId)
+    : null;
+  const btTarget =
+    (matched && matched.id !== 'speaker' ? matched : null) ||
+    (snap.offsetProfiles || []).find((p) => p.id === 'bluetooth') ||
+    (snap.offsetProfiles || []).find((p) => p.id !== 'speaker');
+  if (!btTarget) return;
+
+  const sign = btTarget.offsetMs > 0 ? '+' : '';
+  const ok = window.confirm(
+    t('band.confirmSwitchBtBeforePlay', {
+      name: btTarget.name,
+      sign,
+      ms: btTarget.offsetMs,
+    })
+  );
+  postTweetReminderState = null;
+  if (ok) {
+    bandSync.setOffsetProfile(btTarget.id);
+    applySinkForActiveProfile(bandSync.getSnapshot());
+    showToast(
+      t('band.switchedToProfileToast', {
+        name: btTarget.name,
+        sign,
+        ms: btTarget.offsetMs,
+      }),
+      2400
+    );
+  } else if (btDetected) {
+    isSwitchBtReminderDismissed = true;
+  }
+  renderSyncUI(bandSync.getSnapshot());
+}
+
 async function startFromBeatOne({ countFirstBar = false } = {}) {
   stopSyncCheckSequence();
-  syncEngineWithState();
   engine.unlockAudio();
+  confirmLeaderBtProfileBeforeStart();
+  syncEngineWithState();
   isStartingPlay = true;
   try {
     // Ensure AudioContext clock is actually running before computing synced start timestamp
@@ -2397,6 +2451,7 @@ async function togglePlay() {
     // Synchronously unlock Web Audio on iOS/Android inside the tap gesture
     engine.unlockAudio();
     await engine.ensureRunning(260);
+    engine.preloadVoiceCues();
     if (bandSync.isLeaderPlaying && bandSync.activeTransport) {
       const anchor = bandSync.transportToLocalAnchor(bandSync.activeTransport);
       if (anchor) {
@@ -2447,6 +2502,8 @@ function transitionToSongInStage(songIdx) {
     engine.preloadVoiceCues();
   }
 
+  const minLeadSec =
+    bandSync.isLeader && bandSync.peers.size > 0 ? (bandSync.isP2pActive ? 0.16 : 0.34) : 0.04;
   const boundary = engine.queueBarTransition({
     bpm: song.bpm,
     beatsPerBar: song.beatsPerBar,
@@ -2455,6 +2512,8 @@ function transitionToSongInStage(songIdx) {
     patternId: song.patternId,
     sound: song.sound,
     accentPower: song.accentPower / 100,
+    minLeadSec,
+    forceVoiceCues: state.stageCueMode !== 'off',
     meta: { songIdx, songTitle: song.title },
   });
 
@@ -2474,6 +2533,7 @@ function transitionToSongInStage(songIdx) {
         patternId: song.patternId,
         sound: song.sound,
         songTitle: song.title,
+        voiceCueMode: state.stageCueMode,
       },
       {
         startMasterMs,
@@ -2536,7 +2596,9 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
   if (style === 'nextbar') {
     const leadWord = cueKey === 'count' ? null : cueKey;
     if (engine.isPlaying) {
-      const nextBar = engine.getNextBarBoundary(0.05);
+      const minLeadSec =
+        bandSync.isLeader && bandSync.peers.size > 0 ? (bandSync.isP2pActive ? 0.16 : 0.34) : 0.05;
+      const nextBar = engine.getNextBarBoundary(minLeadSec);
       engine.armCountOverlay(state.beatsPerBar, {
         targetAbsBeat: nextBar.absoluteBeat,
         leadWord,
@@ -2571,9 +2633,9 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
       btnEl.classList.add('is-fired');
       setTimeout(() => btnEl.classList.remove('is-fired'), 360);
     }
-    const delaySec = bandSync.isLeader && bandSync.peers.size > 0 ? 0.14 : 0.02;
+    const delaySec =
+      bandSync.isLeader && bandSync.peers.size > 0 ? (bandSync.isP2pActive ? 0.18 : 0.34) : 0.02;
     const playAt = (engine.audioCtx?.currentTime || 0) + delaySec;
-    playStandaloneLiveCount(state.beatsPerBar, playAt, leadWord);
     if (bandSync.isLeader) {
       const masterMs =
         performance.now() + delaySec * 1000 + engine.getAppliedHardwareLatencyMs() - bandSync.latencyOffsetMs;
@@ -2584,6 +2646,7 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
         totalBeats: state.beatsPerBar,
       });
     }
+    playStandaloneLiveCount(state.beatsPerBar, playAt, leadWord);
     return;
   }
 
@@ -2594,9 +2657,9 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
     setTimeout(() => btnEl.classList.remove('is-fired'), 320);
   }
 
-  const delaySec = bandSync.isLeader && bandSync.peers.size > 0 ? 0.12 : 0.02;
+  const delaySec =
+    bandSync.isLeader && bandSync.peers.size > 0 ? (bandSync.isP2pActive ? 0.18 : 0.34) : 0.02;
   const playAt = (engine.audioCtx?.currentTime || 0) + delaySec;
-  await engine.playImmediateVoiceCue(cueKey, playAt);
   if (bandSync.isLeader) {
     const masterMs =
       performance.now() + delaySec * 1000 + engine.getAppliedHardwareLatencyMs() - bandSync.latencyOffsetMs;
@@ -2606,6 +2669,7 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
       targetMasterMs: masterMs,
     });
   }
+  await engine.playImmediateVoiceCue(cueKey, playAt);
 }
 
 // ============================================================================
@@ -3059,6 +3123,7 @@ function startWithCountIn(songIdx) {
   }
 
   engine.unlockAudio();
+  confirmLeaderBtProfileBeforeStart();
   if (state.stageCueMode !== 'off') {
     engine.preloadVoiceCues();
   }

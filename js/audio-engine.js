@@ -978,6 +978,7 @@ export class MetronomeEngine {
           targetBpm,
           totalBeats,
           stepIndex: stepIdx,
+          forceVoiceCues: Boolean(config.forceVoiceCues),
           meta: config.meta || null,
         };
         this.onTempoTransition({
@@ -990,7 +991,8 @@ export class MetronomeEngine {
         return boundary;
       }
     } else {
-      boundary = this.getNextBarBoundary(0.03);
+      const minLeadSec = Number.isFinite(config.minLeadSec) ? config.minLeadSec : 0.03;
+      boundary = this.getNextBarBoundary(minLeadSec);
     }
 
     this.pendingTransition = {
@@ -1003,6 +1005,7 @@ export class MetronomeEngine {
       accentPower: typeof config.accentPower === 'number' ? config.accentPower : this.accentPower,
       targetAbsBeat: boundary ? boundary.absoluteBeat : null,
       totalBeats,
+      forceVoiceCues: Boolean(config.forceVoiceCues),
       meta: config.meta || null,
     };
     return boundary;
@@ -1476,12 +1479,13 @@ export class MetronomeEngine {
           this.setAccentPower(nextCfg.accentPower);
           this.currentBeat = 0;
 
-          if (startBpm !== nextCfg.bpm || this.voiceCueMode !== 'off') {
+          if (startBpm !== nextCfg.bpm || this.voiceCueMode !== 'off' || nextCfg.forceVoiceCues) {
             this.activeRamp = {
               startBpm,
               targetBpm: nextCfg.bpm,
               totalBeats: nextCfg.totalBeats,
               stepIndex: 0,
+              forceVoiceCues: Boolean(nextCfg.forceVoiceCues),
               meta: nextCfg.meta || null,
             };
             this.onTempoTransition({
@@ -1523,24 +1527,22 @@ export class MetronomeEngine {
       const stepBeatDur = 60.0 / stepBpm;
 
       this._scheduleBeat(this.currentBeat, this.nextBeatTime, stepBeatDur, Math.round(stepBpm));
-      if (this.voiceCueMode !== 'off') {
-        if (this.activeRamp) {
-          this._scheduleRampVoiceCue(this.activeRamp.stepIndex, stepBeatDur, this.nextBeatTime);
-        } else if (this.activeCountOverlay) {
-          if (this.activeCountOverlay.stepIndex === 0 && this.activeCountOverlay.leadWord) {
-            this.scheduleVoiceCueClip(
-              this.activeCountOverlay.leadWord,
-              this.nextBeatTime,
-              stepBeatDur * 0.96
-            );
-          } else {
-            const cueNum = this.activeCountOverlay.stepIndex + 1;
-            this.scheduleVoiceCueNumber(cueNum, this.nextBeatTime, stepBeatDur);
-          }
-          this.activeCountOverlay.stepIndex += 1;
-          if (this.activeCountOverlay.stepIndex >= this.activeCountOverlay.totalBeats) {
-            this.activeCountOverlay = null;
-          }
+      if (this.activeRamp && (this.voiceCueMode !== 'off' || this.activeRamp.forceVoiceCues)) {
+        this._scheduleRampVoiceCue(this.activeRamp.stepIndex, stepBeatDur, this.nextBeatTime);
+      } else if (this.activeCountOverlay) {
+        if (this.activeCountOverlay.stepIndex === 0 && this.activeCountOverlay.leadWord) {
+          this.scheduleVoiceCueClip(
+            this.activeCountOverlay.leadWord,
+            this.nextBeatTime,
+            stepBeatDur * 0.96
+          );
+        } else {
+          const cueNum = this.activeCountOverlay.stepIndex + 1;
+          this.scheduleVoiceCueNumber(cueNum, this.nextBeatTime, stepBeatDur);
+        }
+        this.activeCountOverlay.stepIndex += 1;
+        if (this.activeCountOverlay.stepIndex >= this.activeCountOverlay.totalBeats) {
+          this.activeCountOverlay = null;
         }
       }
       this.lastScheduledBeatTime = this.nextBeatTime;

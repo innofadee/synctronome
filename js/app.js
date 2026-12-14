@@ -35,7 +35,7 @@ import {
   tSoundTag,
 } from './i18n.js';
 
-const APP_VERSION = 'v4.1.3';
+const APP_VERSION = 'v4.1.4';
 const STORAGE_KEY = 'synctronome:v2';
 
 const THEME_META_COLORS = {
@@ -302,7 +302,7 @@ function loadState() {
     autoHwLatency: true,
     showStepMeter: true,
     stageRampBars: 0,
-    stageCueMode: 'off',
+    stageCueMode: 'on',
     stageCueVoice: 'female',
     stageCueNowCollapsed: false,
     stageCueBarCollapsed: false,
@@ -335,7 +335,10 @@ function loadState() {
         : p.stageRamp
         ? 1
         : 0,
-      stageCueMode: ['on', 'count', 'full'].includes(p.stageCueMode) ? 'on' : 'off',
+      stageCueMode:
+        p.stageCueMode === 'off'
+          ? 'off'
+          : 'on',
       stageCueVoice: p.stageCueVoice === 'male' ? 'male' : 'female',
       stageCueNowCollapsed:
         typeof p.stageCueNowCollapsed === 'boolean'
@@ -592,6 +595,15 @@ const leaderBtReminder = document.getElementById('leaderBtReminder');
 const leaderBtReminderText = document.getElementById('leaderBtReminderText');
 const leaderBtActionBtn = document.getElementById('leaderBtActionBtn');
 const leaderBtDismissBtn = document.getElementById('leaderBtDismissBtn');
+const leaderSelfCalBanner = document.getElementById('leaderSelfCalBanner');
+const leaderSelfCalText = document.getElementById('leaderSelfCalText');
+const leaderSelfCalActions = document.getElementById('leaderSelfCalActions');
+const leaderSelfCalTapBtn = document.getElementById('leaderSelfCalTapBtn');
+const leaderSelfSpeakerOkBtn = document.getElementById('leaderSelfSpeakerOkBtn');
+const postTweetReminder = document.getElementById('postTweetReminder');
+const postTweetReminderText = document.getElementById('postTweetReminderText');
+const postTweetActions = document.getElementById('postTweetActions');
+const postTweetDismissBtn = document.getElementById('postTweetDismissBtn');
 const syncOffsetSlider = document.getElementById('syncOffsetSlider');
 const syncOffsetValue = document.getElementById('syncOffsetValue');
 const resetOffsetBtn = document.getElementById('resetOffsetBtn');
@@ -696,6 +708,8 @@ let isTapTestActive = false;
 let isTemporarySinkOverride = false;
 let leaderTweetMode = 'bt';
 let isSwitchBtReminderDismissed = false;
+let isLeaderSpeakerConfirmed = false;
+let postTweetReminderState = null;
 const LEADER_BT_CALIBRATED_KEY = 'synctronome:leaderBtCalibrated';
 let isLeaderBtCalibrated = false;
 try {
@@ -1414,6 +1428,15 @@ const bandSync = new BandSyncClient({
     }
     if (mode !== 'speaker') markLeaderBtCalibrated();
     bandSync.setLatencyOffsetMs(offsetMs);
+    const snapAfter = bandSync.getSnapshot();
+    const activeProfileName = snapAfter.activeOffsetProfile?.name || t('band.profileDefault');
+    postTweetReminderState = {
+      role: 'follower',
+      mode: mode === 'speaker' ? 'speaker' : 'bt',
+      offsetMs,
+      profileName: activeProfileName,
+    };
+    renderPostTweetReminder(snapAfter);
     const sign = offsetMs > 0 ? '+' : '';
     const modeLabel = mode === 'speaker' ? t('band.modeSpeaker') : t('band.modeBt');
     const summaryText = t('band.tweetByResult', {
@@ -3756,6 +3779,8 @@ function renderSyncUI(snap) {
   updateSliderFill(syncOffsetSlider);
   renderOffsetProfilesUI(snap);
   renderLeaderBtReminder(snap);
+  renderLeaderSelfCalBanner(snap);
+  renderPostTweetReminder(snap);
   renderHwLatencyUI();
 
   if (tapCalBtn) {
@@ -4668,6 +4693,8 @@ copyRoomLinkBtn.addEventListener('click', () => {
 leaveRoomBtn.addEventListener('click', () => {
   bandSync.leaveRoom();
   syncedSongTitle = '';
+  isLeaderSpeakerConfirmed = false;
+  postTweetReminderState = null;
   renderSongBar();
   showToast(t('toast.leftRoom'));
 });
@@ -4734,6 +4761,121 @@ function renderLeaderBtReminder(snap) {
   leaderBtReminder.hidden = true;
 }
 
+function hasLeaderCalibratedOwnDevice(snap = bandSync.getSnapshot()) {
+  if (isLeaderBtCalibrated) return true;
+  return (snap.offsetProfiles || []).some(
+    (p) => p.id !== 'speaker' && p.offsetMs !== -160 && p.offsetMs !== 0
+  );
+}
+
+function startLeaderOwnBtTapCalibration() {
+  const snap = bandSync.getSnapshot();
+  if (snap.offsetProfile === 'speaker') {
+    const matched = detectedOutputLabel
+      ? bandSync.matchProfileForDevice(detectedOutputLabel, detectedOutputSinkId)
+      : null;
+    const btTarget =
+      (matched && matched.id !== 'speaker' ? matched : null) ||
+      (snap.offsetProfiles || []).find((p) => p.id === 'bluetooth') ||
+      (snap.offsetProfiles || []).find((p) => p.id !== 'speaker');
+    if (btTarget) {
+      bandSync.setOffsetProfile(btTarget.id);
+      showToast(t('band.switchedToBtCalToast', { name: btTarget.name }), 2600);
+    }
+  }
+  setSecondaryCalOpen(true, { scroll: false });
+  startTapCalibration();
+}
+
+function renderLeaderSelfCalBanner(snap) {
+  if (!leaderSelfCalBanner || !leaderSelfCalText || !leaderSelfCalActions) return;
+  if (snap.status !== 'connected' || !snap.isLeader || snap.peerCount === 0) {
+    leaderSelfCalBanner.hidden = true;
+    return;
+  }
+  const hasCal = hasLeaderCalibratedOwnDevice(snap);
+  const done = hasCal || isLeaderSpeakerConfirmed;
+  leaderSelfCalBanner.hidden = false;
+  leaderSelfCalBanner.classList.toggle('leader-bt-reminder--done', done);
+  leaderSelfCalActions.hidden = done;
+  if (!done) {
+    leaderSelfCalText.textContent = t('band.leaderSelfNeedCal');
+  } else {
+    const statusLabel = hasCal
+      ? t('band.leaderSelfBtStatus')
+      : t('band.leaderSelfSpeakerStatus');
+    leaderSelfCalText.textContent = t('band.leaderSelfReady', { status: statusLabel });
+  }
+}
+
+function renderPostTweetReminder(snap) {
+  if (!postTweetReminder || !postTweetReminderText || !postTweetActions) return;
+  if (!postTweetReminderState || isCalibrating || snap.status !== 'connected') {
+    postTweetReminder.hidden = true;
+    return;
+  }
+
+  const profiles = snap.offsetProfiles || [];
+  const activeProfile = snap.activeOffsetProfile || profiles[0];
+  const activeName =
+    postTweetReminderState.profileName || activeProfile?.name || t('band.profileDefault');
+  const sign = (postTweetReminderState.offsetMs ?? 0) > 0 ? '+' : '';
+
+  if (postTweetReminderState.role === 'leader') {
+    postTweetReminderText.textContent = t('band.postLeaderBtReminder', {
+      name: activeProfile?.name || activeName,
+    });
+  } else if (postTweetReminderState.mode === 'speaker') {
+    postTweetReminderText.textContent = t('band.postFollowerSpkReminder', {
+      sign,
+      ms: postTweetReminderState.offsetMs ?? 0,
+      name: activeName,
+    });
+  } else {
+    postTweetReminderText.textContent = t('band.postFollowerBtReminder', {
+      sign,
+      ms: postTweetReminderState.offsetMs ?? 0,
+      name: activeName,
+    });
+  }
+
+  postTweetActions.innerHTML = '';
+  const switchTargets = profiles.filter((p) => {
+    if (p.id === snap.offsetProfile) return false;
+    if (postTweetReminderState.role === 'leader' || postTweetReminderState.mode === 'speaker') {
+      return p.id !== 'speaker';
+    }
+    return true;
+  });
+
+  switchTargets.slice(0, 3).forEach((profile) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'small-action-btn';
+    const pSign = profile.offsetMs > 0 ? '+' : '';
+    btn.textContent = t('band.switchProfileChip', {
+      name: profile.name,
+      sign: pSign,
+      ms: profile.offsetMs,
+    });
+    btn.addEventListener('click', () => {
+      postTweetReminderState = null;
+      bandSync.setOffsetProfile(profile.id);
+      showToast(
+        t('band.switchedToProfileToast', {
+          name: profile.name,
+          sign: pSign,
+          ms: profile.offsetMs,
+        }),
+        2400
+      );
+    });
+    postTweetActions.appendChild(btn);
+  });
+
+  postTweetReminder.hidden = false;
+}
+
 function applySinkForActiveProfile(snap = bandSync.getSnapshot()) {
   if (isTemporarySinkOverride || !engine.supportsOutputRouting()) return;
   const activeProf = snap.activeOffsetProfile;
@@ -4759,6 +4901,7 @@ function renderOffsetProfilesUI(snap) {
     const linkBadge = profile.deviceHint ? '<span class="profile-chip-link">AUTO</span>' : '';
     btn.innerHTML = `<span>${escapeHtml(profile.name)}</span><span class="profile-chip-offset">${sign}${profile.offsetMs}ms</span>${linkBadge}`;
     btn.addEventListener('click', () => {
+      postTweetReminderState = null;
       bandSync.setOffsetProfile(profile.id);
     });
     offsetProfileGroup.appendChild(btn);
@@ -5276,6 +5419,26 @@ if (leaderBtActionBtn && leaderBtReminder) {
   });
 }
 
+if (leaderSelfCalTapBtn) {
+  leaderSelfCalTapBtn.addEventListener('click', () => {
+    startLeaderOwnBtTapCalibration();
+  });
+}
+
+if (leaderSelfSpeakerOkBtn) {
+  leaderSelfSpeakerOkBtn.addEventListener('click', () => {
+    isLeaderSpeakerConfirmed = true;
+    renderLeaderSelfCalBanner(bandSync.getSnapshot());
+  });
+}
+
+if (postTweetDismissBtn) {
+  postTweetDismissBtn.addEventListener('click', () => {
+    postTweetReminderState = null;
+    renderPostTweetReminder(bandSync.getSnapshot());
+  });
+}
+
 if (leaderBtDismissBtn) {
   leaderBtDismissBtn.addEventListener('click', () => {
     if (leaderBtReminder?.dataset.mode === 'switch-bt') {
@@ -5343,6 +5506,18 @@ async function runLeaderBtCalibration() {
   if (engine.isPlaying || bandSync.isLeaderPlaying) {
     showToast(t('cal.stopFirst'));
     return;
+  }
+
+  // Ensure Leader calibrated their own earphones (or explicitly confirmed Open Speaker 0 ms) BEFORE running TweetSync
+  const preCheckSnap = bandSync.getSnapshot();
+  if (!hasLeaderCalibratedOwnDevice(preCheckSnap) && !isLeaderSpeakerConfirmed) {
+    const confirmedSpeaker = window.confirm(t('band.leaderCalFirstConfirm'));
+    if (!confirmedSpeaker) {
+      startLeaderOwnBtTapCalibration();
+      return;
+    }
+    isLeaderSpeakerConfirmed = true;
+    renderLeaderSelfCalBanner(preCheckSnap);
   }
 
   // Safeguard: Leader phone must use its own speaker + mic (Bluetooth on Leader triggers A2DP->HFP skew)
@@ -5593,6 +5768,15 @@ async function runLeaderBtCalibration() {
         : t('band.calibratedOneToast', { summary: summaryParts[0] }),
       3200
     );
+    if (!autoSwitchedFromProfileId || autoSwitchedFromProfileId === 'speaker') {
+      postTweetReminderState = {
+        role: 'leader',
+        mode: tweetMode,
+        profileName: bandSync.getSnapshot().activeOffsetProfile?.name || 'Speaker / Wired',
+      };
+    } else {
+      postTweetReminderState = null;
+    }
   } catch (err) {
     if (btAutoCalStatus) {
       btAutoCalStatus.textContent =
@@ -5716,6 +5900,13 @@ async function runAcousticCalibration() {
     const finalOffset = Math.max(-450, Math.min(450, Math.round(medianMs)));
 
     bandSync.setLatencyOffsetMs(finalOffset);
+    const snapAfterSpk = bandSync.getSnapshot();
+    postTweetReminderState = {
+      role: 'follower',
+      mode: 'speaker',
+      offsetMs: finalOffset,
+      profileName: snapAfterSpk.activeOffsetProfile?.name || 'Speaker / Wired',
+    };
     autoCalibrateStatus.dataset.calibrated = '1';
     const sign = finalOffset > 0 ? '+' : '';
     autoCalibrateStatus.textContent = t('band.tweetSyncResultSummary', {

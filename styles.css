@@ -3451,6 +3451,7 @@ button:active:not(:disabled) {
   font-weight: 700;
   color: var(--text-muted);
   margin-right: 3px;
+  white-space: nowrap;
 }
 
 .stage-ramp-unit {
@@ -3458,6 +3459,7 @@ button:active:not(:disabled) {
   font-weight: 700;
   color: var(--text-muted);
   margin-left: 3px;
+  white-space: nowrap;
 }
 
 .stage-ramp-opt {
@@ -3468,6 +3470,7 @@ button:active:not(:disabled) {
   font-size: 12px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: var(--text-muted);
   background: transparent;
   white-space: nowrap;
@@ -3528,8 +3531,8 @@ button:active:not(:disabled) {
 }
 
 .stage-cue-col--bar {
-  background: rgba(var(--accent-rgb), 0.045);
-  border-color: rgba(var(--accent-rgb), 0.42);
+  background: rgba(var(--flash-rgb), 0.055);
+  border-color: rgba(var(--flash-rgb), 0.45);
 }
 
 .stage-cue-col.is-collapsed {
@@ -3619,8 +3622,8 @@ button:active:not(:disabled) {
 }
 
 .stage-cue-pad.is-counted {
-  border-color: rgba(var(--accent-rgb), 0.42);
-  background: linear-gradient(165deg, rgba(var(--accent-rgb), 0.12) 0%, var(--surface) 100%);
+  border-color: rgba(var(--flash-rgb), 0.42);
+  background: linear-gradient(165deg, rgba(var(--flash-rgb), 0.12) 0%, var(--surface) 100%);
 }
 
 .stage-cue-pad-title {
@@ -3925,7 +3928,7 @@ button:active:not(:disabled) {
 }
 
 .stage-song-col-wrap.is-active-col {
-  border-color: rgba(var(--accent-rgb), 0.38);
+  border-color: rgba(var(--flash-rgb), 0.38);
 }
 
 .stage-song-col {
@@ -4323,6 +4326,19 @@ button:active:not(:disabled) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.leader-bt-reminder--done {
+  background: rgba(34, 197, 94, 0.09);
+  border-color: rgba(34, 197, 94, 0.36);
+}
+
+.post-tweet-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .bt-cal-peer-row {

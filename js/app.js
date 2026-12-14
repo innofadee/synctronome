@@ -27,7 +27,7 @@ import {
 } from './band-sync.js';
 import { renderQrSvg } from './qr.js';
 
-const APP_VERSION = 'v3.7.0';
+const APP_VERSION = 'v4.0.0';
 const STORAGE_KEY = 'synctronome:v2';
 
 const THEME_META_COLORS = {

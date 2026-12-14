@@ -203,6 +203,24 @@ function sanitizeProfileName(name, fallback = 'Listener') {
   return clean || fallback;
 }
 
+function normalizeTweetSyncStatus(raw, fallbackOffset = 0) {
+  const status =
+    raw && (raw.status === 'synced' || raw.status === 'failed')
+      ? raw.status
+      : 'uncalibrated';
+  return {
+    status,
+    offsetMs: clampOffset(raw?.offsetMs ?? fallbackOffset),
+    mode: String(raw?.mode || '').slice(0, 16),
+    reason: String(raw?.reason || '').slice(0, 40),
+    ts: Number(raw?.ts || 0),
+  };
+}
+
+function normalizeRoomDelayKey(name) {
+  return String(name || '').trim().toLowerCase().slice(0, 24);
+}
+
 function normalizeDeviceHint(hint) {
   return String(hint || '').trim().toLowerCase().slice(0, 80);
 }
@@ -215,8 +233,8 @@ function buildDefaultOffsetStore(legacyOffset = 0) {
   return {
     activeId: 'speaker',
     profiles: [
-      { id: 'speaker', name: 'Speaker / Wired', offsetMs: clampOffset(legacyOffset), builtIn: true, deviceHint: '', sinkId: '' },
-      { id: 'bluetooth', name: 'Bluetooth', offsetMs: -160, builtIn: true, deviceHint: '', sinkId: '' },
+      { id: 'speaker', name: 'Speaker / Wired', offsetMs: clampOffset(legacyOffset), builtIn: true, deviceHint: '', sinkId: '', calibrated: false },
+      { id: 'bluetooth', name: 'Bluetooth', offsetMs: -160, builtIn: true, deviceHint: '', sinkId: '', calibrated: false },
     ],
   };
 }
@@ -255,6 +273,7 @@ export function loadOffsetProfiles() {
         builtIn: isSpeaker || isBluetooth || Boolean(item?.builtIn),
         deviceHint: normalizeDeviceHint(item?.deviceHint),
         sinkId: normalizeSinkId(item?.sinkId),
+        calibrated: Boolean(item?.calibrated),
       });
     }
 
@@ -607,6 +626,7 @@ export class BandSyncClient {
     onSyncCheckStop,
     onRemoteRamp,
     onRemoteLiveCue,
+    onOfferRoomDelay,
     getLocalStateSnapshot,
     getLocalSetlistSnapshot,
     getLiveTransportAnchor,
@@ -626,6 +646,7 @@ export class BandSyncClient {
     this.onSyncCheckStop = onSyncCheckStop || (() => {});
     this.onRemoteRamp = onRemoteRamp || (() => {});
     this.onRemoteLiveCue = onRemoteLiveCue || (() => {});
+    this.onOfferRoomDelay = onOfferRoomDelay || (() => {});
     this.getLocalStateSnapshot = getLocalStateSnapshot || (() => ({}));
     this.getLocalSetlistSnapshot = getLocalSetlistSnapshot || (() => null);
     this.getLiveTransportAnchor = getLiveTransportAnchor || null;
@@ -638,6 +659,9 @@ export class BandSyncClient {
     this.displayName = loadSavedDisplayName();
     this.offsetProfiles = loadOffsetProfiles();
     this.latencyOffsetMs = this._getActiveProfile().offsetMs;
+    this.selfTweetSync = this._buildProfileTweetSync(this._getActiveProfile());
+    this.roomDelays = new Map(); // normalizedName -> { name, status, offsetMs, mode, reason, ts }
+    this._offeredRoomDelayKey = '';
 
     this.status = 'disconnected'; // 'disconnected' | 'connecting' | 'connected' | 'error'
     this.errorMessage = '';
@@ -730,6 +754,7 @@ export class BandSyncClient {
         name: this.displayName,
         leaderId: this.leaderId,
         leaderEpoch: this.leaderEpoch,
+        tweetSync: this.selfTweetSync,
       });
     }
     this._emitStatus();
@@ -744,12 +769,130 @@ export class BandSyncClient {
     return this.offsetProfiles.profiles[0];
   }
 
+  _buildProfileTweetSync(profile) {
+    if (profile?.calibrated) {
+      return normalizeTweetSyncStatus({
+        status: 'synced',
+        offsetMs: profile.offsetMs,
+        mode: profile.id === 'speaker' ? 'speaker' : 'bt',
+        ts: Date.now(),
+      });
+    }
+    return normalizeTweetSyncStatus({ status: 'uncalibrated', offsetMs: profile?.offsetMs ?? 0 });
+  }
+
+  _recordRoomDelay(name, tweetSync) {
+    const key = normalizeRoomDelayKey(name);
+    if (!key) return;
+    const clean = normalizeTweetSyncStatus(tweetSync);
+    if (clean.status === 'uncalibrated') return;
+    const prev = this.roomDelays.get(key);
+    if (!prev || clean.ts >= (prev.ts || 0)) {
+      this.roomDelays.set(key, {
+        name: String(name || '').slice(0, 20),
+        ...clean,
+      });
+    }
+  }
+
+  _serializeRoomDelays() {
+    const out = {};
+    for (const [key, val] of this.roomDelays.entries()) {
+      out[key] = { ...val };
+    }
+    return out;
+  }
+
+  _applyRoomDelays(delaysObj) {
+    if (!delaysObj || typeof delaysObj !== 'object') return;
+    for (const [rawKey, item] of Object.entries(delaysObj)) {
+      const key = normalizeRoomDelayKey(item?.name || rawKey);
+      if (!key || !item) continue;
+      this._recordRoomDelay(item.name || rawKey, item);
+      for (const peer of this.peers.values()) {
+        if (normalizeRoomDelayKey(peer.name) === key) {
+          const clean = normalizeTweetSyncStatus(item);
+          if (!peer.tweetSync || clean.ts >= (peer.tweetSync.ts || 0)) {
+            peer.tweetSync = clean;
+          }
+        }
+      }
+    }
+    this._maybeOfferSelfRoomDelay();
+  }
+
+  _maybeOfferSelfRoomDelay() {
+    if (!this.isConnected || this.isLeader) return;
+    if (this.selfTweetSync && this.selfTweetSync.status === 'synced') return;
+    const selfKey = normalizeRoomDelayKey(this.displayName);
+    if (!selfKey || this._offeredRoomDelayKey === selfKey) return;
+    const saved = this.roomDelays.get(selfKey);
+    if (!saved || saved.status !== 'synced') return;
+    this._offeredRoomDelayKey = selfKey;
+    this.onOfferRoomDelay({
+      name: this.displayName,
+      offsetMs: clampOffset(saved.offsetMs),
+      mode: saved.mode || 'bt',
+      roomCode: this.roomCode || '',
+    });
+  }
+
+  setTweetSyncStatus({ status = 'synced', offsetMs = this.latencyOffsetMs, mode = '', reason = '' } = {}) {
+    const clean = normalizeTweetSyncStatus({
+      status,
+      offsetMs,
+      mode,
+      reason,
+      ts: Date.now(),
+    });
+    this.selfTweetSync = clean;
+    if (clean.status === 'synced') {
+      const active = this._getActiveProfile();
+      active.calibrated = true;
+      saveOffsetProfiles(this.offsetProfiles);
+    }
+    this._recordRoomDelay(this.displayName, clean);
+    if (this.isConnected) {
+      this._publishPresence();
+      this._publishBroadcast({ t: 'tweet-status', tweetSync: clean });
+      if (this.isLeader) {
+        this._publishRetainedRoomState();
+      }
+    }
+    this._emitStatus();
+  }
+
+  reportPeerTweetSync(peerId, { status = 'synced', offsetMs = 0, mode = '', reason = '' } = {}) {
+    const peer = this.peers.get(peerId);
+    const clean = normalizeTweetSyncStatus({
+      status,
+      offsetMs,
+      mode,
+      reason,
+      ts: Date.now(),
+    });
+    if (peer) {
+      peer.tweetSync = clean;
+      this._recordRoomDelay(peer.name, clean);
+    }
+    if (this.isConnected && this.isLeader) {
+      const delays = this._serializeRoomDelays();
+      this._publishBroadcast({ t: 'room-delays', delays });
+      this._publishRetainedRoomState();
+    }
+    this._emitStatus();
+  }
+
   _applyActiveProfileOffset() {
     const active = this._getActiveProfile();
     this.latencyOffsetMs = active.offsetMs;
+    this.selfTweetSync = this._buildProfileTweetSync(active);
     saveOffsetProfiles(this.offsetProfiles);
     saveOffsetMs(this.latencyOffsetMs);
     this.onOffsetChange(this.latencyOffsetMs);
+    if (this.isConnected) {
+      this._publishPresence();
+    }
     if (!this.isLeader && this.activeTransport?.isPlaying) {
       this._emitPhaseSync(null);
     }
@@ -861,11 +1004,21 @@ export class BandSyncClient {
   }
 
   getSnapshot() {
-    const peerList = Array.from(this.peers.values()).map((p) => ({
-      id: p.id,
-      name: p.name,
-      isLeader: p.id === this.leaderId,
-    }));
+    const peerList = Array.from(this.peers.values()).map((p) => {
+      const fallback = this.roomDelays.get(normalizeRoomDelayKey(p.name));
+      const tweetSync =
+        p.tweetSync && p.tweetSync.status !== 'uncalibrated'
+          ? { ...p.tweetSync }
+          : fallback
+          ? normalizeTweetSyncStatus(fallback)
+          : { status: 'uncalibrated', offsetMs: 0, mode: '', reason: '', ts: 0 };
+      return {
+        id: p.id,
+        name: p.name,
+        isLeader: p.id === this.leaderId,
+        tweetSync,
+      };
+    });
     return {
       status: this.status,
       errorMessage: this.errorMessage,
@@ -874,6 +1027,8 @@ export class BandSyncClient {
       roomCode: this.roomCode,
       selfId: this.selfId,
       displayName: this.displayName,
+      selfTweetSync: { ...this.selfTweetSync },
+      roomDelays: this._serializeRoomDelays(),
       isLeader: this.isLeader,
       leaderId: this.leaderId,
       hasActiveLeader: this.hasActiveLeader,
@@ -951,6 +1106,7 @@ export class BandSyncClient {
       JSON.stringify({
         id: this.selfId,
         name: this.displayName,
+        tweetSync: this.selfTweetSync,
         wallTs: Date.now(),
       }),
       true
@@ -968,6 +1124,7 @@ export class BandSyncClient {
         leaderName: this.displayName,
         state: this.getLocalStateSnapshot(),
         transport: this._snapshotActiveTransport(),
+        delays: this._serializeRoomDelays(),
         wallTs: Date.now(),
       }),
       true
@@ -1004,6 +1161,8 @@ export class BandSyncClient {
       this.leaderId = asCreator ? this.selfId : null;
       this.leaderEpoch = asCreator ? 1 : 0;
       this.peers.clear();
+      this.roomDelays.clear();
+      this._offeredRoomDelayKey = '';
       this.activeTransport = null;
       this._resetNtp();
     }
@@ -1072,6 +1231,7 @@ export class BandSyncClient {
       name: this.displayName,
       leaderId: this.leaderId,
       leaderEpoch: this.leaderEpoch,
+      tweetSync: this.selfTweetSync,
     });
 
     if (this.isLeader) {
@@ -1143,10 +1303,19 @@ export class BandSyncClient {
           return;
         }
         const isNew = !this.peers.has(peerId);
+        const existing = this.peers.get(peerId);
+        const name = String(data.name || 'Bandmate').slice(0, 20);
+        const incomingTs = data.tweetSync ? normalizeTweetSyncStatus(data.tweetSync) : null;
+        if (incomingTs) this._recordRoomDelay(name, incomingTs);
+        const mergedTs =
+          incomingTs && (!existing?.tweetSync || incomingTs.ts >= (existing.tweetSync.ts || 0))
+            ? incomingTs
+            : existing?.tweetSync || this.roomDelays.get(normalizeRoomDelayKey(name)) || null;
         this.peers.set(peerId, {
           id: peerId,
-          name: String(data.name || 'Bandmate').slice(0, 20),
+          name,
           lastSeenWall: Date.now(),
+          tweetSync: mergedTs,
         });
         if (isNew && this.isLeader) {
           this._sendWelcomeTo(peerId);
@@ -1175,6 +1344,7 @@ export class BandSyncClient {
             this._maybeAdoptLeader(data.leaderId, data.leaderEpoch);
             if (!this.isLeader && data.leaderId === this.leaderId) {
               this.isSearchingRoom = false;
+              if (data.delays) this._applyRoomDelays(data.delays);
               if (data.state) this.onRemoteState(data.state);
               if (data.transport) {
                 this._applyRemoteTransport(data.transport, data.state, true);
@@ -1192,6 +1362,7 @@ export class BandSyncClient {
               ) {
                 this._maybeAdoptLeader(data.leaderId, data.leaderEpoch);
                 this.isSearchingRoom = false;
+                if (data.delays) this._applyRoomDelays(data.delays);
                 if (data.state) this.onRemoteState(data.state);
                 if (data.transport) {
                   this._applyRemoteTransport(data.transport, data.state, true);
@@ -1254,6 +1425,8 @@ export class BandSyncClient {
       name: this.displayName,
       leaderId: this.leaderId,
       leaderEpoch: this.leaderEpoch,
+      tweetSync: this.selfTweetSync,
+      delays: this.isLeader ? this._serializeRoomDelays() : null,
       state: this.isLeader ? this.getLocalStateSnapshot() : null,
       transport: this.isLeader ? this._snapshotActiveTransport() : null,
       setlist: activeSetlist && Array.isArray(activeSetlist.songs) && activeSetlist.songs.length > 0 ? activeSetlist : null,
@@ -1328,15 +1501,26 @@ export class BandSyncClient {
     }
 
     if (!this.peers.has(peerId)) {
+      const name = String(msg.name || 'Bandmate').slice(0, 20);
+      const ts = msg.tweetSync ? normalizeTweetSyncStatus(msg.tweetSync) : null;
+      if (ts) this._recordRoomDelay(name, ts);
       this.peers.set(peerId, {
         id: peerId,
-        name: String(msg.name || 'Bandmate').slice(0, 20),
+        name,
         lastSeenWall: Date.now(),
+        tweetSync: ts || this.roomDelays.get(normalizeRoomDelayKey(name)) || null,
       });
     } else {
       const existing = this.peers.get(peerId);
       existing.lastSeenWall = Date.now();
       if (msg.name) existing.name = String(msg.name).slice(0, 20);
+      if (msg.tweetSync) {
+        const ts = normalizeTweetSyncStatus(msg.tweetSync);
+        this._recordRoomDelay(existing.name, ts);
+        if (!existing.tweetSync || ts.ts >= (existing.tweetSync.ts || 0)) {
+          existing.tweetSync = ts;
+        }
+      }
     }
 
     switch (msg.t) {
@@ -1358,6 +1542,7 @@ export class BandSyncClient {
           if (!this.rtcPeers.has(this.leaderId)) {
             this._initiateRtcToLeader(this.leaderId);
           }
+          if (msg.delays) this._applyRoomDelays(msg.delays);
           if (msg.state) this.onRemoteState(msg.state);
           if (msg.transport) {
             this._applyRemoteTransport(msg.transport, msg.state, true);
@@ -1711,6 +1896,27 @@ export class BandSyncClient {
         break;
       }
 
+      case 'tweet-status': {
+        const peer = this.peers.get(peerId);
+        if (peer && msg.tweetSync) {
+          const ts = normalizeTweetSyncStatus(msg.tweetSync);
+          this._recordRoomDelay(peer.name, ts);
+          if (!peer.tweetSync || ts.ts >= (peer.tweetSync.ts || 0)) {
+            peer.tweetSync = ts;
+          }
+          this._emitStatus();
+        }
+        break;
+      }
+
+      case 'room-delays': {
+        if (peerId === this.leaderId && msg.delays) {
+          this._applyRoomDelays(msg.delays);
+          this._emitStatus();
+        }
+        break;
+      }
+
       default:
         break;
     }
@@ -1833,6 +2039,8 @@ export class BandSyncClient {
     this.leaderEpoch = 0;
     this.isSearchingRoom = false;
     this.peers.clear();
+    this.roomDelays.clear();
+    this._offeredRoomDelayKey = '';
     this.activeTransport = null;
     this._pendingRetainedRoom = null;
     this._resetNtp();

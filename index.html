@@ -27,7 +27,7 @@
     <div class="launch-splash-inner">
       <img class="launch-splash-icon" src="./icons/icon.svg" alt="Synctronome" width="92" height="92" />
       <div class="launch-splash-name">SYNCTRONOME</div>
-      <div class="launch-splash-sub" id="launchSplashSub">PRECISION BAND METRONOME · v4.1.6</div>
+      <div class="launch-splash-sub" id="launchSplashSub">PRECISION BAND METRONOME · v4.1.7</div>
     </div>
   </div>
 
@@ -41,7 +41,7 @@
         <div class="brand">
           <span class="brand-dot" id="brandDot" aria-hidden="true"></span>
           <span class="brand-name">SYNCTRONOME</span>
-          <span class="brand-version" id="appVersionBadge">v4.1.6</span>
+          <span class="brand-version" id="appVersionBadge">v4.1.7</span>
         </div>
 
         <div class="topbar-actions">
@@ -273,6 +273,34 @@
           <button class="stage-sync-pill" id="stageSyncPill" type="button" aria-label="Open BandRoom Settings" hidden>LEADER</button>
         </div>
 
+        <div class="stage-top-actions">
+          <button class="stage-tools-toggle stage-deck-toggle is-active" id="stageCueDeckToggleBtn" type="button" aria-pressed="true" aria-controls="stageLiveCues" aria-label="Show or hide live cue buttons">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+              <line x1="15" y1="3" x2="15" y2="21"></line>
+            </svg>
+            <span data-i18n="stage.cuePadBtn">Cues</span>
+          </button>
+
+          <button class="stage-tools-toggle" id="stageToolsToggleBtn" type="button" aria-expanded="false" aria-controls="stageSettingsDrawer" aria-label="Toggle Stage Settings">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="4" y1="21" x2="4" y2="14"></line>
+              <line x1="4" y1="10" x2="4" y2="3"></line>
+              <line x1="12" y1="21" x2="12" y2="12"></line>
+              <line x1="12" y1="8" x2="12" y2="3"></line>
+              <line x1="20" y1="21" x2="20" y2="16"></line>
+              <line x1="20" y1="12" x2="20" y2="3"></line>
+              <line x1="1" y1="14" x2="7" y2="14"></line>
+              <line x1="9" y1="8" x2="15" y2="8"></line>
+              <line x1="17" y1="16" x2="23" y2="16"></line>
+            </svg>
+            <span data-i18n="stage.tools">Setup</span>
+            <span class="stage-tools-chevron" aria-hidden="true">▾</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="stage-settings-drawer" id="stageSettingsDrawer" hidden>
         <div class="stage-bar-tools">
           <button class="stage-flash-btn" id="stageFlashBtn" type="button" aria-label="Cycle Screen Flash Mode" title="Tap to toggle Screen Flash">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -285,49 +313,49 @@
             <span data-i18n="stage.steps">Steps</span>
           </button>
         </div>
-      </div>
 
-      <div class="stage-controls-row">
-        <div class="stage-ramp-group stage-cue-group" id="stageCueGroup" role="group" aria-label="Stage Voice Cues">
-          <span class="stage-ramp-label" aria-hidden="true" data-i18n="stage.cues">Cues</span>
-          <button class="stage-ramp-opt" type="button" data-stage-cue-mode="off" aria-pressed="false" data-i18n="stage.off">Off</button>
-          <button class="stage-ramp-opt is-active" type="button" data-stage-cue-mode="on" aria-pressed="true" data-i18n="stage.on">On</button>
-        </div>
+        <div class="stage-controls-row">
+          <div class="stage-ramp-group stage-cue-group" id="stageCueGroup" role="group" aria-label="Stage Voice Cues">
+            <span class="stage-ramp-label" aria-hidden="true" data-i18n="stage.cues">Cues</span>
+            <button class="stage-ramp-opt" type="button" data-stage-cue-mode="off" aria-pressed="false" data-i18n="stage.off">Off</button>
+            <button class="stage-ramp-opt is-active" type="button" data-stage-cue-mode="on" aria-pressed="true" data-i18n="stage.on">On</button>
+          </div>
 
-        <div class="stage-ramp-group" id="stageRampGroup" role="group" aria-label="Tempo Ramp Bars (0, 1, 2, or 4)" title="Tempo transition bars when switching songs">
-          <span class="stage-ramp-label" aria-hidden="true" data-i18n="stage.ramp">Ramp</span>
-          <button class="stage-ramp-opt is-active" type="button" data-ramp-bars="0" aria-pressed="true" aria-label="0 bar transition (Instant)">0</button>
-          <button class="stage-ramp-opt" type="button" data-ramp-bars="1" aria-pressed="false" aria-label="1 bar tempo ramp">1</button>
-          <button class="stage-ramp-opt" type="button" data-ramp-bars="2" aria-pressed="false" aria-label="2 bar tempo ramp">2</button>
-          <button class="stage-ramp-opt" type="button" data-ramp-bars="4" aria-pressed="false" aria-label="4 bar tempo ramp">4</button>
-          <span class="stage-ramp-unit" aria-hidden="true" data-i18n="stage.bar">bar</span>
+          <div class="stage-ramp-group stage-ramp-picker" id="stageRampGroup" role="group" aria-label="Tempo Ramp Bars">
+            <span class="stage-ramp-label" aria-hidden="true" data-i18n="stage.ramp">Ramp</span>
+            <button class="stage-ramp-step" id="stageRampDecBtn" type="button" aria-label="Decrease ramp bars">−</button>
+            <button class="stage-ramp-value-btn" id="stageRampOpenBtn" type="button" aria-haspopup="dialog" aria-label="Choose ramp bars">
+              <span id="stageRampValueText">0</span>
+              <span class="stage-ramp-unit" aria-hidden="true" data-i18n="stage.bar">bar</span>
+              <span class="stage-ramp-caret" aria-hidden="true">▾</span>
+            </button>
+            <button class="stage-ramp-step" id="stageRampIncBtn" type="button" aria-label="Increase ramp bars">+</button>
+          </div>
         </div>
       </div>
     </div>
 
     <div class="stage-workspace" id="stageWorkspace">
       <div class="stage-songs-pane" id="stagePagesViewport">
-        <div class="stage-songs-bar" id="stageSongsBar">
-          <span class="stage-col-range" id="stageCol1Range">COL 1</span>
-          <div class="stage-split-ctrl" id="stageSplitCtrl" role="group" aria-label="Adjust column split">
-            <button class="stage-split-btn" id="stageSplitMinusBtn" type="button" aria-label="Move split earlier">‹</button>
-            <span class="stage-split-label" id="stageSplitLabel">Split</span>
-            <button class="stage-split-btn" id="stageSplitPlusBtn" type="button" aria-label="Move split later">›</button>
-          </div>
-          <span class="stage-col-range" id="stageCol2Range">COL 2</span>
-        </div>
-
         <div class="stage-songs-cols" id="stageSongsCols">
           <div class="stage-song-col-wrap" id="stageSongColWrap1">
-            <div class="stage-scroll-hint is-up" aria-hidden="true" data-i18n="stage.moreUp">▲ MORE</div>
+            <div class="stage-scroll-hint is-up" aria-hidden="true">
+              <svg viewBox="0 0 16 10" width="14" height="8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 8 8 2 14 8"></polyline></svg>
+            </div>
             <div class="stage-song-col" id="stageSongsCol1" aria-label="Song column 1"></div>
-            <div class="stage-scroll-hint is-down" aria-hidden="true" data-i18n="stage.scrollDown">▼ SCROLL</div>
+            <div class="stage-scroll-hint is-down" aria-hidden="true">
+              <svg viewBox="0 0 16 10" width="14" height="8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 2 8 8 14 2"></polyline></svg>
+            </div>
           </div>
 
           <div class="stage-song-col-wrap" id="stageSongColWrap2">
-            <div class="stage-scroll-hint is-up" aria-hidden="true" data-i18n="stage.moreUp">▲ MORE</div>
+            <div class="stage-scroll-hint is-up" aria-hidden="true">
+              <svg viewBox="0 0 16 10" width="14" height="8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 8 8 2 14 8"></polyline></svg>
+            </div>
             <div class="stage-song-col" id="stageSongsCol2" aria-label="Song column 2"></div>
-            <div class="stage-scroll-hint is-down" aria-hidden="true" data-i18n="stage.scrollDown">▼ SCROLL</div>
+            <div class="stage-scroll-hint is-down" aria-hidden="true">
+              <svg viewBox="0 0 16 10" width="14" height="8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 2 8 8 14 2"></polyline></svg>
+            </div>
           </div>
         </div>
 
@@ -337,60 +365,47 @@
         </div>
       </div>
 
-      <section class="stage-cue-deck" id="stageLiveCues" aria-label="Live Music Director Cues">
-        <div class="stage-cue-col stage-cue-col--now" id="stageCueNowCol" role="group" aria-label="Instant section cues">
-          <button class="stage-cue-col-toggle" id="stageCueNowToggleBtn" type="button" aria-expanded="true" aria-label="Collapse NOW cues">
-            <span class="stage-cue-col-head" data-i18n="stage.now">NOW</span>
-            <span class="stage-cue-col-hint" data-i18n="stage.nowHint">Instant</span>
-            <span class="stage-cue-chevron" aria-hidden="true">▾</span>
+      <button class="stage-cue-edge-tab" id="stageCueEdgeTab" type="button" aria-label="Show live cue menu" hidden>
+        <svg viewBox="0 0 16 24" width="12" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="11 4 4 12 11 20"></polyline>
+        </svg>
+      </button>
+
+      <section class="stage-cue-deck is-open" id="stageLiveCues" aria-label="Live Music Director Cues">
+        <div class="stage-cue-drawer-bar">
+          <button class="stage-cue-close-arrow" id="stageCueCloseArrowBtn" type="button" aria-label="Slide cues out">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="9 6 15 12 9 18"></polyline>
+            </svg>
           </button>
-          <div class="stage-cue-grid" id="stageCueNowGrid">
-            <button class="stage-cue-pad" type="button" data-live-cue="music" data-cue-style="now">
-              <span class="stage-cue-pad-title">Music</span>
-            </button>
-            <button class="stage-cue-pad" type="button" data-live-cue="verse" data-cue-style="now">
-              <span class="stage-cue-pad-title">Verse</span>
-            </button>
-            <button class="stage-cue-pad" type="button" data-live-cue="chorus" data-cue-style="now">
-              <span class="stage-cue-pad-title">Chorus</span>
-            </button>
-            <button class="stage-cue-pad" type="button" data-live-cue="bridge" data-cue-style="now">
-              <span class="stage-cue-pad-title">Bridge</span>
-            </button>
-            <button class="stage-cue-pad" type="button" data-live-cue="ending" data-cue-style="now">
-              <span class="stage-cue-pad-title">Ending</span>
-            </button>
+
+          <div class="stage-cue-style-switch" id="stageCueStyleGroup" role="group" aria-label="Cue timing mode">
+            <button class="stage-cue-style-btn is-active" type="button" data-stage-cue-style="now" aria-pressed="true" data-i18n="stage.cueStyleNow">Now</button>
+            <button class="stage-cue-style-btn" type="button" data-stage-cue-style="nextbar" aria-pressed="false" data-i18n="stage.cueStyleCount">Count</button>
           </div>
         </div>
 
-        <div class="stage-cue-col stage-cue-col--bar" id="stageCueBarCol" role="group" aria-label="Next bar counted section cues">
-          <button class="stage-cue-col-toggle" id="stageCueBarToggleBtn" type="button" aria-expanded="true" aria-label="Collapse NEXT BAR cues">
-            <span class="stage-cue-col-head" data-i18n="stage.nextBar">NEXT BAR</span>
-            <span class="stage-cue-col-hint" id="stageCueBarHint">Count 2-3-4</span>
-            <span class="stage-cue-chevron" aria-hidden="true">▾</span>
+        <div class="stage-cue-grid" id="stageCueGrid">
+          <button class="stage-cue-pad" type="button" data-live-cue="music">
+            <span class="stage-cue-pad-title">Music</span>
+            <span class="stage-cue-pad-count" hidden>2-3-4</span>
           </button>
-          <div class="stage-cue-grid" id="stageCueBarGrid">
-            <button class="stage-cue-pad is-counted" type="button" data-live-cue="music" data-cue-style="nextbar">
-              <span class="stage-cue-pad-title">Music</span>
-              <span class="stage-cue-pad-count">2-3-4</span>
-            </button>
-            <button class="stage-cue-pad is-counted" type="button" data-live-cue="verse" data-cue-style="nextbar">
-              <span class="stage-cue-pad-title">Verse</span>
-              <span class="stage-cue-pad-count">2-3-4</span>
-            </button>
-            <button class="stage-cue-pad is-counted" type="button" data-live-cue="chorus" data-cue-style="nextbar">
-              <span class="stage-cue-pad-title">Chorus</span>
-              <span class="stage-cue-pad-count">2-3-4</span>
-            </button>
-            <button class="stage-cue-pad is-counted" type="button" data-live-cue="bridge" data-cue-style="nextbar">
-              <span class="stage-cue-pad-title">Bridge</span>
-              <span class="stage-cue-pad-count">2-3-4</span>
-            </button>
-            <button class="stage-cue-pad is-counted" type="button" data-live-cue="ending" data-cue-style="nextbar">
-              <span class="stage-cue-pad-title">Ending</span>
-              <span class="stage-cue-pad-count">2-3-4</span>
-            </button>
-          </div>
+          <button class="stage-cue-pad" type="button" data-live-cue="verse">
+            <span class="stage-cue-pad-title">Verse</span>
+            <span class="stage-cue-pad-count" hidden>2-3-4</span>
+          </button>
+          <button class="stage-cue-pad" type="button" data-live-cue="chorus">
+            <span class="stage-cue-pad-title">Chorus</span>
+            <span class="stage-cue-pad-count" hidden>2-3-4</span>
+          </button>
+          <button class="stage-cue-pad" type="button" data-live-cue="bridge">
+            <span class="stage-cue-pad-title">Bridge</span>
+            <span class="stage-cue-pad-count" hidden>2-3-4</span>
+          </button>
+          <button class="stage-cue-pad" type="button" data-live-cue="ending">
+            <span class="stage-cue-pad-title">Ending</span>
+            <span class="stage-cue-pad-count" hidden>2-3-4</span>
+          </button>
         </div>
       </section>
     </div>
@@ -558,7 +573,7 @@
 
         <div class="sheet-credit">
           <img class="credit-logo" src="./icons/icon.svg" alt="" width="18" height="18" />
-          <span>Synctronome <span id="creditVersionText">v4.1.6</span> · by innofadee</span>
+          <span>Synctronome <span id="creditVersionText">v4.1.7</span> · by innofadee</span>
         </div>
       </div>
     </div>
@@ -1094,6 +1109,50 @@
           <button class="secondary-pill-btn" id="unsavedDiscardBtn" type="button" data-i18n="unsaved.discard">Discard</button>
           <button class="secondary-pill-btn" id="unsavedCancelBtn" type="button" data-i18n="band.cancel">Cancel</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Unified Leader Action Confirmation Modal -->
+  <div class="sheet-backdrop" id="leaderActionModalBackdrop" hidden>
+    <div class="modal-card modal-card--unsaved" role="dialog" aria-modal="true" aria-labelledby="leaderActionModalTitle">
+      <div class="sound-modal-head">
+        <span class="tweet-guide-badge" id="leaderActionBadge">BANDROOM</span>
+        <button class="close-btn" id="leaderActionCloseBtn" type="button" aria-label="Close">✕</button>
+      </div>
+      <h3 class="sheet-title" id="leaderActionModalTitle"></h3>
+      <p class="modal-desc" id="leaderActionModalDesc"></p>
+      <div class="modal-actions modal-actions--stack">
+        <button class="primary-pill-btn" id="leaderActionPrimaryBtn" type="button"></button>
+        <button class="secondary-pill-btn" id="leaderActionSecondaryBtn" type="button"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stage Tempo Ramp Scroll Picker Modal -->
+  <div class="sheet-backdrop" id="rampPickerModalBackdrop" hidden>
+    <div class="modal-card modal-card--unsaved" role="dialog" aria-modal="true" aria-labelledby="rampPickerTitle">
+      <div class="sound-modal-head">
+        <span class="tweet-guide-badge" data-i18n="stage.rampBadge">TEMPO RAMP</span>
+        <button class="close-btn" id="rampPickerCloseBtn" type="button" aria-label="Close">✕</button>
+      </div>
+      <h3 class="sheet-title" id="rampPickerTitle" data-i18n="stage.rampModalTitle">Select Transition Bars</h3>
+      <div class="ramp-drum-wrap">
+        <div class="ramp-drum-band" aria-hidden="true"></div>
+        <div class="ramp-drum-list" id="rampPickerList" role="listbox" aria-label="Transition ramp bars">
+          <button class="ramp-drum-item is-active" type="button" data-ramp-bars="0" aria-selected="true"><span class="ramp-drum-num">0</span><span class="ramp-drum-tag" data-i18n="stage.instantSwitch">Instant</span></button>
+          <button class="ramp-drum-item" type="button" data-ramp-bars="1" aria-selected="false"><span class="ramp-drum-num">1</span><span class="ramp-drum-tag" data-i18n="stage.bar">bar</span></button>
+          <button class="ramp-drum-item" type="button" data-ramp-bars="2" aria-selected="false"><span class="ramp-drum-num">2</span><span class="ramp-drum-tag" data-i18n="stage.barsPlural">bars</span></button>
+          <button class="ramp-drum-item" type="button" data-ramp-bars="3" aria-selected="false"><span class="ramp-drum-num">3</span><span class="ramp-drum-tag" data-i18n="stage.barsPlural">bars</span></button>
+          <button class="ramp-drum-item" type="button" data-ramp-bars="4" aria-selected="false"><span class="ramp-drum-num">4</span><span class="ramp-drum-tag" data-i18n="stage.barsPlural">bars</span></button>
+          <button class="ramp-drum-item" type="button" data-ramp-bars="5" aria-selected="false"><span class="ramp-drum-num">5</span><span class="ramp-drum-tag" data-i18n="stage.barsPlural">bars</span></button>
+          <button class="ramp-drum-item" type="button" data-ramp-bars="6" aria-selected="false"><span class="ramp-drum-num">6</span><span class="ramp-drum-tag" data-i18n="stage.barsPlural">bars</span></button>
+          <button class="ramp-drum-item" type="button" data-ramp-bars="8" aria-selected="false"><span class="ramp-drum-num">8</span><span class="ramp-drum-tag" data-i18n="stage.barsPlural">bars</span></button>
+        </div>
+      </div>
+      <p class="sync-note ramp-cue-preview" id="rampPickerCuePreview"></p>
+      <div class="modal-actions">
+        <button class="primary-pill-btn" id="rampPickerDoneBtn" type="button" data-i18n="stage.done">Done</button>
       </div>
     </div>
   </div>

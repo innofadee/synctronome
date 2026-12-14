@@ -1,4 +1,4 @@
-const CACHE_NAME = 'synctronome-cache-v60';
+const CACHE_NAME = 'synctronome-cache-v72';
 const ASSETS = [
   './',
   './index.html',
@@ -28,6 +28,7 @@ const ASSETS = [
   './audio/cues/female/chorus.mp3',
   './audio/cues/female/bridge.mp3',
   './audio/cues/female/ending.mp3',
+  './audio/cues/female/go.mp3',
   './audio/cues/female/ready.mp3',
   './audio/cues/female/bars.mp3',
   './audio/cues/male/1.mp3',
@@ -47,6 +48,7 @@ const ASSETS = [
   './audio/cues/male/chorus.mp3',
   './audio/cues/male/bridge.mp3',
   './audio/cues/male/ending.mp3',
+  './audio/cues/male/go.mp3',
   './audio/cues/male/ready.mp3',
   './audio/cues/male/bars.mp3',
   './icons/icon.svg',

@@ -960,19 +960,6 @@ export class MetronomeEngine {
         if (config.sound) this.setSound(config.sound);
         if (typeof config.accentPower === 'number') this.setAccentPower(config.accentPower);
 
-        if (stepIdx >= totalBeats) {
-          this.setBpm(targetBpm);
-          this.activeRamp = null;
-          this.nextBeatTime = t;
-          this.absoluteBeat = boundary.absoluteBeat + stepIdx;
-          this.currentBeat = 0;
-          this.onTempoTransition({ phase: 'completed', targetBpm, meta: config.meta || null });
-          return boundary;
-        }
-
-        this.nextBeatTime = t;
-        this.absoluteBeat = boundary.absoluteBeat + stepIdx;
-        this.currentBeat = stepIdx % this.beatsPerBar;
         this.activeRamp = {
           startBpm: effectiveStartBpm,
           targetBpm,
@@ -981,6 +968,27 @@ export class MetronomeEngine {
           forceVoiceCues: Boolean(config.forceVoiceCues),
           meta: config.meta || null,
         };
+        if (stepIdx >= totalBeats) {
+          this.setBpm(targetBpm);
+          const hadVoiceCues = this.voiceCueMode !== 'off' || Boolean(config.forceVoiceCues);
+          this.activeRamp = null;
+          this.nextBeatTime = t;
+          this.absoluteBeat = boundary.absoluteBeat + stepIdx;
+          this.currentBeat = 0;
+          if (hadVoiceCues && stepIdx === totalBeats) {
+            this.activeCountOverlay = {
+              stepIndex: 0,
+              totalBeats: this.beatsPerBar,
+              leadWord: 'go',
+            };
+          }
+          this.onTempoTransition({ phase: 'completed', targetBpm, meta: config.meta || null });
+          return boundary;
+        }
+
+        this.nextBeatTime = t;
+        this.absoluteBeat = boundary.absoluteBeat + stepIdx;
+        this.currentBeat = stepIdx % this.beatsPerBar;
         this.onTempoTransition({
           phase: 'started',
           startBpm: effectiveStartBpm,
@@ -1120,7 +1128,7 @@ export class MetronomeEngine {
     const keys = [
       '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12',
       'music', 'verse', 'chorus', 'bridge', 'ending',
-      'ready', 'bars',
+      'go', 'ready', 'bars',
     ];
     this._voiceCueLoading[v] = Promise.all(
       keys.map(async (key) => {
@@ -1133,10 +1141,10 @@ export class MetronomeEngine {
           const ch = audioBuf.getChannelData(0);
           const sr = audioBuf.sampleRate || 24000;
           let firstIdx = 0;
-          while (firstIdx < ch.length && Math.abs(ch[firstIdx]) < 0.012) {
+          while (firstIdx < ch.length && Math.abs(ch[firstIdx]) < 0.004) {
             firstIdx += 1;
           }
-          const preRoll = Math.round(sr * 0.006);
+          const preRoll = Math.round(sr * 0.008);
           const trimmedStart = firstIdx >= ch.length ? 0 : Math.max(0, firstIdx - preRoll);
           const offsetSec = trimmedStart / sr;
           const durationSec = Math.max(0.06, audioBuf.duration - offsetSec);
@@ -1209,18 +1217,8 @@ export class MetronomeEngine {
     const barsLeft = totalBars - barIdx;
     const beatInBar = stepIndex % bpb;
 
-    if (barsLeft <= 1) {
-      this.scheduleVoiceCueNumber(beatInBar + 1, audioTime, stepBeatDur);
-    } else if (barsLeft === 2 || barsLeft === 3) {
-      if (beatInBar === 0) {
-        this.scheduleVoiceCueClip(String(barsLeft), audioTime, stepBeatDur * 0.94);
-      } else if (beatInBar === 1) {
-        this.scheduleVoiceCueClip('bars', audioTime, stepBeatDur * 0.94);
-      } else {
-        this.scheduleVoiceCueNumber(beatInBar + 1, audioTime, stepBeatDur);
-      }
-    } else if (beatInBar === 0) {
-      this.scheduleVoiceCueClip('ready', audioTime, stepBeatDur * 0.94);
+    if (beatInBar === 0) {
+      this.scheduleVoiceCueNumber(barsLeft, audioTime, stepBeatDur);
     } else {
       this.scheduleVoiceCueNumber(beatInBar + 1, audioTime, stepBeatDur);
     }
@@ -1555,8 +1553,17 @@ export class MetronomeEngine {
         this.activeRamp.stepIndex += 1;
         if (this.activeRamp.stepIndex >= this.activeRamp.totalBeats) {
           this.bpm = this.activeRamp.targetBpm;
+          const hadVoiceCues =
+            this.voiceCueMode !== 'off' || Boolean(this.activeRamp.forceVoiceCues);
           const doneMeta = this.activeRamp.meta;
           this.activeRamp = null;
+          if (hadVoiceCues) {
+            this.activeCountOverlay = {
+              stepIndex: 0,
+              totalBeats: this.beatsPerBar,
+              leadWord: 'go',
+            };
+          }
           this.onTempoTransition({
             phase: 'completed',
             targetBpm: this.bpm,

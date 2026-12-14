@@ -35,7 +35,7 @@ import {
   tSoundTag,
 } from './i18n.js';
 
-const APP_VERSION = 'v4.1.4';
+const APP_VERSION = 'v4.1.5';
 const STORAGE_KEY = 'synctronome:v2';
 
 const THEME_META_COLORS = {
@@ -303,7 +303,7 @@ function loadState() {
     showStepMeter: true,
     stageRampBars: 0,
     stageCueMode: 'on',
-    stageCueVoice: 'female',
+    stageCueVoice: 'male',
     stageCueNowCollapsed: false,
     stageCueBarCollapsed: false,
     stageColSplits: {},
@@ -339,7 +339,7 @@ function loadState() {
         p.stageCueMode === 'off'
           ? 'off'
           : 'on',
-      stageCueVoice: p.stageCueVoice === 'male' ? 'male' : 'female',
+      stageCueVoice: p.stageCueVoice === 'female' ? 'female' : 'male',
       stageCueNowCollapsed:
         typeof p.stageCueNowCollapsed === 'boolean'
           ? p.stageCueNowCollapsed
@@ -1765,7 +1765,7 @@ function setStageRampBars(bars) {
 
 function renderStageCueMode() {
   const mode = state.stageCueMode && state.stageCueMode !== 'off' ? 'on' : 'off';
-  const voice = state.stageCueVoice === 'male' ? 'male' : 'female';
+  const voice = state.stageCueVoice === 'female' ? 'female' : 'male';
   if (cueModeButtons && cueModeButtons.length > 0) {
     cueModeButtons.forEach((btn) => {
       const active = btn.dataset.cueMode === mode;

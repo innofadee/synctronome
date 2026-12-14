@@ -469,7 +469,7 @@ export class MetronomeEngine {
 
     // Stage Mode transition & live verbal cues ('off' | 'count' | 'full', voice: 'female' | 'male')
     this.voiceCueMode = 'off';
-    this.voiceCueGender = 'female';
+    this.voiceCueGender = 'male';
     this._voiceCueCache = { female: new Map(), male: new Map() };
     this._voiceCueLoading = { female: null, male: null };
 

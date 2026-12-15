@@ -791,7 +791,7 @@
         <section class="sync-rundown-section" id="syncStepCalibrate">
           <div class="sync-section-head">
             <span class="sync-step-num">2</span>
-            <span class="sync-section-title" data-i18n="band.step2">TweetSync &amp; Latency</span>
+            <span class="sync-section-title" data-i18n="band.step2">🐦 TweetSync &amp; Latency</span>
             <button class="tweet-help-btn" id="tweetSyncHelpBtn" type="button" aria-label="How TweetSync works" title="How TweetSync works">?</button>
           </div>
 
@@ -799,7 +799,7 @@
             Turn on your Bluetooth earbuds, find a partner with a phone on speaker, and let them scan the QR code — or join a BandRoom above.
           </p>
           <button class="primary-pill-btn primary-pill-btn--full" id="fastTweetSyncRoomBtn" type="button" data-i18n="band.fastTweetSyncBtn">
-            Find a TweetSync Partner
+            🐦 Find a TweetSync Partner
           </button>
           <div class="room-qr-card" id="partnerTweetQrCard" hidden>
             <div class="room-qr-svg" id="partnerTweetQrSvg"></div>
@@ -1197,7 +1197,7 @@
       <div class="sound-modal-head">
         <div class="tweet-guide-brand">
           <img class="brand-logo" src="./icons/icon.svg" alt="" width="24" height="24" />
-          <span class="tweet-guide-badge" data-i18n="guide.badge">TWEETSYNC GUIDE</span>
+          <span class="tweet-guide-badge" data-i18n="guide.badge">🐦 TWEETSYNC GUIDE</span>
         </div>
         <button class="close-btn" id="closeTweetGuideBtn" type="button" aria-label="Close">✕</button>
       </div>
@@ -1241,17 +1241,60 @@
       <div class="sound-modal-head">
         <div class="tweet-guide-brand">
           <img class="brand-logo" src="./icons/icon.svg" alt="" width="24" height="24" />
-          <span class="tweet-guide-badge" data-i18n="partner.badge">TWEETSYNC PARTNER</span>
+          <span class="tweet-guide-badge" data-i18n="partner.badge">🐦 TWEETSYNC PARTNER</span>
         </div>
         <button class="close-btn" id="closeTweetPartnerBtn" type="button" aria-label="Close">✕</button>
       </div>
       <h3 class="sheet-title" id="tweetPartnerTitle" data-i18n="partner.title">Help Calibrate Bluetooth</h3>
+      <div class="bt-cal-guide" aria-label="TweetSync partner placement guide">
+        <svg class="bt-cal-svg" viewBox="0 0 280 98" role="img" aria-label="Keep your phone on speaker and hold their earbud 1 to 3 centimeters from your bottom microphone">
+          <rect x="16" y="10" width="48" height="78" rx="9" class="bt-svg-phone" />
+          <rect x="21" y="16" width="38" height="58" rx="4" class="bt-svg-screen" />
+          <rect x="33" y="12.5" width="14" height="2" rx="1" class="bt-svg-grille" />
+          <text x="40" y="34" text-anchor="middle" class="bt-svg-title" data-i18n="partner.svgHelper">HELPER</text>
+          <text x="40" y="47" text-anchor="middle" class="bt-svg-sub" data-i18n="band.svgBtOff">BT OFF</text>
+          <text x="40" y="58" text-anchor="middle" class="bt-svg-sub">0 ms</text>
+          <circle cx="40" cy="80.5" r="4" class="bt-svg-mic" />
+          <circle cx="40" cy="80.5" r="8.5" class="bt-svg-mic-ring" />
+          <text x="40" y="95" text-anchor="middle" class="bt-svg-caption" data-i18n="band.svgMicSpk">MIC + SPK</text>
+
+          <line x1="68" y1="22" x2="144" y2="22" class="bt-svg-dist-line" />
+          <line x1="68" y1="18" x2="68" y2="26" class="bt-svg-dist-tick" />
+          <line x1="144" y1="18" x2="144" y2="26" class="bt-svg-dist-tick" />
+          <text x="106" y="16" text-anchor="middle" class="bt-svg-dist-text">1–3 cm</text>
+
+          <path d="M 70 69 Q 81 79 70 89" class="bt-svg-wave bt-wave-leader" />
+          <path d="M 78 63 Q 92 79 78 94" class="bt-svg-wave bt-wave-leader bt-wave-delay" />
+          <path d="M 140 53 Q 128 63 136 74" class="bt-svg-wave bt-wave-earbud" />
+          <path d="M 132 47 Q 116 62 128 79" class="bt-svg-wave bt-wave-earbud bt-wave-delay" />
+
+          <g class="bt-svg-bud bt-bud-1">
+            <ellipse cx="149" cy="44" rx="5.5" ry="4" transform="rotate(-18 149 44)" class="bt-svg-eartip" />
+            <circle cx="145.5" cy="45.2" r="1.7" class="bt-svg-nozzle" />
+            <path d="M 151 39 C 157 34, 168 35, 170 43 C 172 50, 164 55, 156 52 Z" class="bt-svg-earhead" />
+            <path d="M 164 50 L 171 67 C 171.8 69, 175.4 68, 174.8 65.8 L 169 47 Z" class="bt-svg-earstem" />
+            <circle cx="163" cy="43" r="1.4" class="bt-svg-sensor" />
+          </g>
+
+          <g class="bt-svg-bud bt-bud-2">
+            <ellipse cx="183" cy="57" rx="5.5" ry="4" transform="rotate(-12 183 57)" class="bt-svg-eartip" />
+            <circle cx="179.5" cy="58" r="1.7" class="bt-svg-nozzle" />
+            <path d="M 185 52 C 191 47, 202 48, 204 56 C 206 63, 198 68, 190 65 Z" class="bt-svg-earhead" />
+            <path d="M 198 63 L 204 80 C 204.8 82, 208.4 81, 207.8 78.8 L 203 60 Z" class="bt-svg-earstem" />
+            <circle cx="197" cy="56" r="1.4" class="bt-svg-sensor" />
+          </g>
+
+          <text x="241" y="49" text-anchor="middle" class="bt-svg-title" data-i18n="band.svgEarphones">EARPHONES</text>
+          <text x="241" y="61" text-anchor="middle" class="bt-svg-sub" data-i18n="band.svgOutEar">Out of ear</text>
+          <text x="241" y="72" text-anchor="middle" class="bt-svg-sub" data-i18n="band.svgFaceMic">Face mic</text>
+        </svg>
+      </div>
       <p class="modal-desc" id="tweetPartnerStatus" data-i18n="partner.connectingDesc">
         Connecting... Keep your phone on Speaker (Bluetooth OFF).
       </p>
       <div class="modal-actions">
         <button class="secondary-pill-btn" id="tweetPartnerCloseBtn" type="button" data-i18n="partner.closeBtn">Close</button>
-        <button class="primary-pill-btn" id="tweetPartnerStartBtn" type="button" data-i18n="partner.startBtn" disabled>Start TweetSync</button>
+        <button class="primary-pill-btn" id="tweetPartnerStartBtn" type="button" data-i18n="partner.startBtn" disabled>🐦 Start TweetSync</button>
       </div>
     </div>
   </div>

@@ -36,7 +36,7 @@ import {
   tSoundTag,
 } from './i18n.js';
 
-const APP_VERSION = 'v4.2.1';
+const APP_VERSION = 'v4.2.2';
 const RAMP_BAR_OPTIONS = [0, 1, 2, 3, 4, 5, 6, 8];
 const STORAGE_KEY = 'synctronome:v2';
 
@@ -539,6 +539,10 @@ const syncSheetBody = document.getElementById('syncSheetBody');
 const syncStepRoom = document.getElementById('syncStepRoom');
 const syncStepCalibrate = document.getElementById('syncStepCalibrate');
 const syncStep2EmptyHint = document.getElementById('syncStep2EmptyHint');
+const fastTweetSyncRoomBtn = document.getElementById('fastTweetSyncRoomBtn');
+const partnerTweetQrCard = document.getElementById('partnerTweetQrCard');
+const partnerTweetQrSvg = document.getElementById('partnerTweetQrSvg');
+const partnerTweetQrCode = document.getElementById('partnerTweetQrCode');
 const offsetSummaryValue = document.getElementById('offsetSummaryValue');
 const openAdvancedOffsetBtn = document.getElementById('openAdvancedOffsetBtn');
 const syncStepSetlist = document.getElementById('syncStepSetlist');
@@ -662,6 +666,12 @@ const rampPickerCuePreview = document.getElementById('rampPickerCuePreview');
 const rampPickerDoneBtn = document.getElementById('rampPickerDoneBtn');
 const tweetSyncHelpBtn = document.getElementById('tweetSyncHelpBtn');
 const tweetSyncGuideBackdrop = document.getElementById('tweetSyncGuideBackdrop');
+const tweetPartnerBackdrop = document.getElementById('tweetPartnerBackdrop');
+const closeTweetPartnerBtn = document.getElementById('closeTweetPartnerBtn');
+const tweetPartnerTitle = document.getElementById('tweetPartnerTitle');
+const tweetPartnerStatus = document.getElementById('tweetPartnerStatus');
+const tweetPartnerCloseBtn = document.getElementById('tweetPartnerCloseBtn');
+const tweetPartnerStartBtn = document.getElementById('tweetPartnerStartBtn');
 const closeTweetGuideBtn = document.getElementById('closeTweetGuideBtn');
 const tweetGuideOpenSyncBtn = document.getElementById('tweetGuideOpenSyncBtn');
 const tweetGuideGotItBtn = document.getElementById('tweetGuideGotItBtn');
@@ -730,6 +740,8 @@ let isLeaderSpeakerConfirmed = false;
 let postTweetReminderState = null;
 let leaderBtCalPendingTargetId = '';
 let leaderBtCalAssistRequest = null;
+let isPartnerAssistMode = false;
+let partnerHelperState = { active: false, code: '', done: false, statusText: '' };
 let dismissedAutoBtProfileKey = '';
 const LEADER_BT_CALIBRATED_KEY = 'synctronome:leaderBtCalibrated';
 let isLeaderBtCalibrated = false;
@@ -3901,8 +3913,60 @@ async function shareOrCopy(title, text, url) {
 // ============================================================================
 // Band Sync UI Rendering
 // ============================================================================
-function getRoomInviteUrl(code) {
-  return `${window.location.origin}${window.location.pathname}#room=${code}`;
+function getRoomInviteUrl(code, { partner = false } = {}) {
+  const hashKey = partner ? 'tweetsync' : 'room';
+  return `${window.location.origin}${window.location.pathname}#${hashKey}=${code}`;
+}
+
+function openTweetPartnerModal(code) {
+  partnerHelperState = {
+    active: true,
+    code,
+    done: false,
+    statusText: t('partner.connectingDesc', { code }),
+  };
+  if (tweetPartnerBackdrop) tweetPartnerBackdrop.hidden = false;
+  renderTweetPartnerModal(bandSync.getSnapshot());
+}
+
+function closeTweetPartnerModal({ leave = false } = {}) {
+  partnerHelperState.active = false;
+  if (tweetPartnerBackdrop) tweetPartnerBackdrop.hidden = true;
+  if (leave && bandSync.isConnected) {
+    bandSync.leaveRoom();
+  }
+}
+
+function renderTweetPartnerModal(snap = bandSync.getSnapshot()) {
+  if (!tweetPartnerBackdrop || tweetPartnerBackdrop.hidden || !partnerHelperState.active) return;
+  const connected = snap.status === 'connected';
+  const leaderPeer = snap.peers?.find((p) => p.id === snap.leaderId);
+  const leaderName = leaderPeer?.name || 'Band Leader';
+  if (tweetPartnerTitle) {
+    tweetPartnerTitle.textContent =
+      connected && snap.hasActiveLeader
+        ? t('partner.titleNamed', { name: leaderName })
+        : t('partner.title');
+  }
+  const ready = connected && !snap.isLeader && snap.hasActiveLeader && snap.hasClockSync;
+  if (tweetPartnerStartBtn) {
+    tweetPartnerStartBtn.disabled = !ready || isCalibrating || tapCalState.active || engine.isPlaying;
+    tweetPartnerStartBtn.hidden = false;
+    tweetPartnerStartBtn.textContent = partnerHelperState.done
+      ? t('partner.retryBtn')
+      : t('partner.startBtn');
+  }
+  if (tweetPartnerStatus) {
+    if (isCalibrating || partnerHelperState.done || partnerHelperState.statusText) {
+      tweetPartnerStatus.textContent = partnerHelperState.statusText;
+    } else if (ready) {
+      tweetPartnerStatus.textContent = t('partner.readyDesc');
+    } else {
+      tweetPartnerStatus.textContent = t('partner.connectingDesc', {
+        code: partnerHelperState.code || snap.roomCode || '',
+      });
+    }
+  }
 }
 
 function scrollSyncToSection(section = 'room') {
@@ -3918,22 +3982,45 @@ function scrollSyncToSection(section = 'room') {
 
 function renderRoomQr(code) {
   if (!roomQrSvg || !roomQrCard || !toggleQrBtn) return;
-  if (!code || !isQrVisible) {
+  const showStep1Qr = Boolean(code && isQrVisible && !isPartnerAssistMode);
+  if (!showStep1Qr) {
     roomQrCard.hidden = true;
     toggleQrBtn.setAttribute('aria-expanded', 'false');
-    return;
+  } else {
+    const qrKey = `${code}:room`;
+    if (lastQrRoomCode !== qrKey || !roomQrSvg.innerHTML) {
+      try {
+        roomQrSvg.innerHTML = renderQrSvg(getRoomInviteUrl(code, { partner: false }));
+        lastQrRoomCode = qrKey;
+      } catch {
+        roomQrSvg.innerHTML = '';
+      }
+    }
+    if (roomQrCodeText) roomQrCodeText.textContent = code;
+    roomQrCard.hidden = false;
+    toggleQrBtn.setAttribute('aria-expanded', 'true');
   }
-  if (lastQrRoomCode !== code || !roomQrSvg.innerHTML) {
-    try {
-      roomQrSvg.innerHTML = renderQrSvg(getRoomInviteUrl(code));
-      lastQrRoomCode = code;
-    } catch {
-      roomQrSvg.innerHTML = '';
+
+  if (partnerTweetQrCard && partnerTweetQrSvg) {
+    const showPartnerQr = Boolean(
+      code && isPartnerAssistMode && bandSync.isConnected && bandSync.isLeader && bandSync.peers.size === 0
+    );
+    if (!showPartnerQr) {
+      partnerTweetQrCard.hidden = true;
+    } else {
+      const pKey = `${code}:partner`;
+      if (partnerTweetQrCard.dataset.qrKey !== pKey || !partnerTweetQrSvg.innerHTML) {
+        try {
+          partnerTweetQrSvg.innerHTML = renderQrSvg(getRoomInviteUrl(code, { partner: true }));
+          partnerTweetQrCard.dataset.qrKey = pKey;
+        } catch {
+          partnerTweetQrSvg.innerHTML = '';
+        }
+      }
+      if (partnerTweetQrCode) partnerTweetQrCode.textContent = code;
+      partnerTweetQrCard.hidden = false;
     }
   }
-  if (roomQrCodeText) roomQrCodeText.textContent = code;
-  roomQrCard.hidden = false;
-  toggleQrBtn.setAttribute('aria-expanded', 'true');
 }
 
 function renderHwLatencyUI() {
@@ -4026,7 +4113,13 @@ function renderSyncUI(snap) {
       : activeProf?.id === 'speaker'
       ? ''
       : `${(activeProf?.name || '').slice(0, 7)} `;
-    syncCalPillLabel.textContent = `${shortName ? `${shortName.trim()} ` : ''}${sign}${snap.latencyOffsetMs}ms`;
+    const hasCalibratedBt = (snap.offsetProfiles || []).some(
+      (p) => p.id !== 'speaker' && p.calibrated && p.offsetMs !== 0
+    );
+    const isUncalibratedDefault = snap.latencyOffsetMs === 0 && !hasCalibratedBt;
+    syncCalPillLabel.textContent = isUncalibratedDefault
+      ? t('band.quickTweetSyncPill')
+      : `${shortName ? `${shortName.trim()} ` : ''}${sign}${snap.latencyOffsetMs}ms`;
     openSyncCalBtn.classList.toggle('has-offset', snap.latencyOffsetMs !== 0 || activeProf?.id !== 'speaker');
   }
 
@@ -4277,6 +4370,9 @@ function createPeerTweetBadge(tweetSync) {
   if (syncStep2EmptyHint) {
     syncStep2EmptyHint.hidden = showBtAutoCal;
   }
+  if (fastTweetSyncRoomBtn) {
+    fastTweetSyncRoomBtn.hidden = connected;
+  }
 
   if (leaderBtCalPendingTargetId && (!connected || !snap.isLeader || !snap.peers.some((p) => p.id === leaderBtCalPendingTargetId))) {
     leaderBtCalPendingTargetId = '';
@@ -4284,6 +4380,7 @@ function createPeerTweetBadge(tweetSync) {
   if (leaderBtCalAssistRequest && (!connected || snap.isLeader || !snap.hasActiveLeader)) {
     leaderBtCalAssistRequest = null;
   }
+  renderTweetPartnerModal(snap);
 
   if (leaderBtCalAssistCard && leaderBtCalAssistText) {
     const showAssist = Boolean(connected && !snap.isLeader && snap.hasActiveLeader && leaderBtCalAssistRequest);
@@ -4305,6 +4402,10 @@ function createPeerTweetBadge(tweetSync) {
     btAutoCalCard.hidden = !showBtAutoCal;
     if (showBtAutoCal) {
       if (snap.isLeader) {
+        if (isPartnerAssistMode) {
+          leaderTweetMode = 'leader-bt';
+          isPartnerAssistMode = false;
+        }
         const isSpeakerMode = leaderTweetMode === 'speaker';
         const isLeaderBtMode = leaderTweetMode === 'leader-bt';
         if (btCalModeRow) btCalModeRow.hidden = false;
@@ -4756,6 +4857,7 @@ if (toggleQrBtn) {
   toggleQrBtn.addEventListener('click', () => {
     if (!bandSync.roomCode) return;
     isQrVisible = !isQrVisible;
+    if (isQrVisible) isPartnerAssistMode = false;
     renderRoomQr(bandSync.roomCode);
     if (isQrVisible && roomQrCard) {
       requestAnimationFrame(() => {
@@ -5332,18 +5434,34 @@ syncNameInput.addEventListener('change', () => {
   bandSync.setDisplayName(syncNameInput.value);
 });
 
-createRoomBtn.addEventListener('click', async () => {
+async function createBandRoomWithQr({ partner = false } = {}) {
   engine.unlockAudio();
+  isPartnerAssistMode = partner;
   const code = await bandSync.createRoom();
   if (bandSync.isConnected) {
-    isQrVisible = true;
+    isQrVisible = !partner;
     renderRoomQr(bandSync.roomCode || code);
+    if (partner && partnerTweetQrCard) {
+      requestAnimationFrame(() => {
+        partnerTweetQrCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    }
     if (engine.isPlaying) {
       emitLeaderStateNow();
     }
     showToast(t('toast.roomCreated', { code }));
   }
+}
+
+createRoomBtn.addEventListener('click', () => {
+  createBandRoomWithQr({ partner: false });
 });
+
+if (fastTweetSyncRoomBtn) {
+  fastTweetSyncRoomBtn.addEventListener('click', () => {
+    createBandRoomWithQr({ partner: true });
+  });
+}
 
 joinRoomForm.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -5366,6 +5484,7 @@ leaveRoomBtn.addEventListener('click', () => {
   }
   leaderBtCalPendingTargetId = '';
   leaderBtCalAssistRequest = null;
+  isPartnerAssistMode = false;
   bandSync.leaveRoom();
   syncedSongTitle = '';
   isLeaderSpeakerConfirmed = false;
@@ -5851,8 +5970,16 @@ if (autoBtProfileCreateBtn) {
       calibrated: false,
     });
     showToast(t('band.createdProfile', { name: profile.name }), 2400);
-    setSecondaryCalOpen(true, { scroll: false });
-    startTapCalibration();
+    const snapNow = bandSync.getSnapshot();
+    if (snapNow.status === 'connected' && snapNow.isLeader && snapNow.peerCount > 0) {
+      leaderTweetMode = 'leader-bt';
+      renderSyncUI(bandSync.getSnapshot());
+      btAutoCalCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else if (snapNow.status !== 'connected') {
+      createBandRoomWithQr({ partner: true });
+    } else {
+      scrollSyncToSection('calibrate');
+    }
   });
 }
 
@@ -6830,8 +6957,23 @@ async function requestLeaderOwnBtCalibration() {
   renderSyncUI(bandSync.getSnapshot());
 }
 
-async function runFollowerAssistLeaderBtCal() {
-  if (isCalibrating || !leaderBtCalAssistRequest) return;
+function setAssistCalibrationStatus(text, { calibrated = false, done = false } = {}) {
+  if (btAutoCalStatus) {
+    btAutoCalStatus.dataset.calibrated = calibrated ? '1' : '0';
+    btAutoCalStatus.textContent = text;
+  }
+  if (partnerHelperState.active) {
+    partnerHelperState.statusText = text;
+    partnerHelperState.done = done;
+    if (tweetPartnerStatus) tweetPartnerStatus.textContent = text;
+  }
+}
+
+async function runFollowerAssistLeaderBtCal({ directLeaderId = '', directLeaderName = '' } = {}) {
+  if (isCalibrating) return;
+  const targetLeaderId = directLeaderId || leaderBtCalAssistRequest?.fromPeerId || bandSync.leaderId;
+  const leaderName = directLeaderName || leaderBtCalAssistRequest?.fromName || 'Band Leader';
+  if (!targetLeaderId || (!directLeaderId && !leaderBtCalAssistRequest)) return;
   if (!bandSync.isConnected || bandSync.isLeader) return;
   if (!bandSync.hasClockSync) {
     showToast(t('band.waitClockToast'));
@@ -6842,17 +6984,10 @@ async function runFollowerAssistLeaderBtCal() {
     return;
   }
 
-  const targetLeaderId = leaderBtCalAssistRequest.fromPeerId || bandSync.leaderId;
-  const leaderName = leaderBtCalAssistRequest.fromName || 'Band Leader';
-  if (!targetLeaderId) return;
-
   await refreshAudioOutputDetection({ autoSwitch: false });
   const snap = bandSync.getSnapshot();
   if (snap.offsetProfile !== 'speaker' || (detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel))) {
-    if (btAutoCalStatus) {
-      btAutoCalStatus.dataset.calibrated = '0';
-      btAutoCalStatus.textContent = t('band.leaderBtAssistUseSpeaker');
-    }
+    setAssistCalibrationStatus(t('band.leaderBtAssistUseSpeaker'));
     showToast(t('band.useOpenSpkToast'), 3000);
     return;
   }
@@ -6863,10 +6998,8 @@ async function runFollowerAssistLeaderBtCal() {
   isCalibrating = true;
   if (leaderBtCalAssistStartBtn) leaderBtCalAssistStartBtn.disabled = true;
   if (leaderBtCalAssistDeclineBtn) leaderBtCalAssistDeclineBtn.disabled = true;
-  if (btAutoCalStatus) {
-    btAutoCalStatus.dataset.calibrated = '0';
-    btAutoCalStatus.textContent = t('band.reqMicListening');
-  }
+  if (tweetPartnerStartBtn) tweetPartnerStartBtn.disabled = true;
+  setAssistCalibrationStatus(t('band.reqMicListening'));
   engine.unlockAudio();
 
   let recorder = null;
@@ -6883,9 +7016,7 @@ async function runFollowerAssistLeaderBtCal() {
     bandSync.sendLeaderBtCalChirps(targetLeaderId, masterTimes);
     followerLocalTimes.forEach((ts) => engine.scheduleCalibrationChirp(ts));
 
-    if (btAutoCalStatus) {
-      btAutoCalStatus.textContent = t('band.leaderBtAssistListening', { name: leaderName });
-    }
+    setAssistCalibrationStatus(t('band.leaderBtAssistListening', { name: leaderName }));
 
     const waitMs = Math.max(450, leaderLocalTimes[2] + 620 - performance.now());
     await new Promise((r) => setTimeout(r, waitMs));
@@ -6905,9 +7036,7 @@ async function runFollowerAssistLeaderBtCal() {
     }
     if (followerDelays.length < 2) {
       bandSync.sendLeaderBtCalError(targetLeaderId, t('band.tooQuietShort'));
-      if (btAutoCalStatus) {
-        btAutoCalStatus.textContent = t('band.leaderBtAssistNoSpkTweets');
-      }
+      setAssistCalibrationStatus(t('band.leaderBtAssistNoSpkTweets'));
       showToast(t('band.tweetsTooQuietToast'));
       return;
     }
@@ -6921,9 +7050,7 @@ async function runFollowerAssistLeaderBtCal() {
     }
     if (leaderDelays.length < 2) {
       bandSync.sendLeaderBtCalError(targetLeaderId, t('band.tooQuietShort'));
-      if (btAutoCalStatus) {
-        btAutoCalStatus.textContent = t('band.leaderBtAssistNoLeaderTweets');
-      }
+      setAssistCalibrationStatus(t('band.leaderBtAssistNoLeaderTweets'));
       showToast(t('band.failBtToast'));
       return;
     }
@@ -6933,9 +7060,7 @@ async function runFollowerAssistLeaderBtCal() {
     const spreadMs = Math.max(followerSpread, leaderSpread);
     if (spreadMs > 45) {
       bandSync.sendLeaderBtCalError(targetLeaderId, `spread ${spreadMs}ms`);
-      if (btAutoCalStatus) {
-        btAutoCalStatus.textContent = t('band.noisySpreadDesc', { spread: spreadMs });
-      }
+      setAssistCalibrationStatus(t('band.noisySpreadDesc', { spread: spreadMs }));
       showToast(t('band.noisySpreadToast', { spread: spreadMs }), 3200);
       return;
     }
@@ -6964,26 +7089,55 @@ async function runFollowerAssistLeaderBtCal() {
       matched: leaderDelays.length,
       spread: spreadMs,
     });
-    if (btAutoCalStatus) {
-      btAutoCalStatus.dataset.calibrated = '1';
-      btAutoCalStatus.textContent = doneText;
-    }
+    setAssistCalibrationStatus(doneText, { calibrated: true, done: true });
     showToast(doneText, 3200);
   } catch (err) {
     const errReason = err?.name === 'NotAllowedError' ? 'mic-denied' : err?.message || 'mic-error';
     bandSync.sendLeaderBtCalError(targetLeaderId, errReason);
-    if (btAutoCalStatus) {
-      btAutoCalStatus.textContent =
-        err?.name === 'NotAllowedError'
-          ? t('band.micDeniedFollower')
-          : t('band.micError', { msg: err?.message || t('cal.micUnavailable') });
-    }
+    setAssistCalibrationStatus(
+      err?.name === 'NotAllowedError'
+        ? t('band.micDeniedFollower')
+        : t('band.micError', { msg: err?.message || t('cal.micUnavailable') })
+    );
     showToast(t('cal.micUnavailable'));
   } finally {
     if (recorder) recorder.stop();
     isCalibrating = false;
     renderSyncUI(bandSync.getSnapshot());
   }
+}
+
+if (tweetPartnerStartBtn) {
+  tweetPartnerStartBtn.addEventListener('click', async () => {
+    partnerHelperState.done = false;
+    partnerHelperState.statusText = '';
+    engine.unlockAudio();
+    await engine.ensureRunning(180);
+    const snap = bandSync.getSnapshot();
+    const leaderPeer = snap.peers?.find((p) => p.id === snap.leaderId);
+    runFollowerAssistLeaderBtCal({
+      directLeaderId: snap.leaderId,
+      directLeaderName: leaderPeer?.name || 'Band Leader',
+    });
+  });
+}
+
+if (tweetPartnerCloseBtn) {
+  tweetPartnerCloseBtn.addEventListener('click', () => {
+    closeTweetPartnerModal({ leave: true });
+  });
+}
+
+if (closeTweetPartnerBtn) {
+  closeTweetPartnerBtn.addEventListener('click', () => {
+    closeTweetPartnerModal({ leave: true });
+  });
+}
+
+if (tweetPartnerBackdrop) {
+  tweetPartnerBackdrop.addEventListener('click', (e) => {
+    if (e.target === tweetPartnerBackdrop) closeTweetPartnerModal({ leave: true });
+  });
 }
 
 if (btAutoCalBtn) {
@@ -7205,6 +7359,18 @@ function handleIncomingHash() {
       showToast(t('toast.tapJoinArmHash', { code }), 3200);
     }
     return true;
+  } else if (hash.startsWith('#tweetsync=')) {
+    const code = normalizeRoomCode(hash.slice('#tweetsync='.length));
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+    if (code.length >= 3) {
+      bandSync.setOffsetProfile('speaker');
+      applySinkForActiveProfile(bandSync.getSnapshot());
+      openTweetPartnerModal(code);
+      bandSync.joinRoom(code).then((ok) => {
+        if (ok) showToast(t('partner.joinedToast', { code }), 2600);
+      });
+    }
+    return true;
   }
   return false;
 }
@@ -7227,6 +7393,7 @@ renderStepMeterVisibility();
 renderStageRamp();
 renderStageLock();
 renderPlayState();
+renderSyncUI(bandSync.getSnapshot());
 const hasIncomingHash = handleIncomingHash();
 if (!hasIncomingHash) {
   const defaultSetlist = getActiveSetlist();

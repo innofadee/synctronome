@@ -1078,6 +1078,13 @@ export class BandSyncClient {
     this.latencyOffsetMs = clamped;
     const active = this._getActiveProfile();
     active.offsetMs = clamped;
+    if (clamped === 0 && active.id !== 'speaker') {
+      active.calibrated = false;
+      this.selfTweetSync = this._buildProfileTweetSync(active);
+      if (this.isConnected) {
+        this._publishPresence();
+      }
+    }
     saveOffsetProfiles(this.offsetProfiles);
     saveOffsetMs(clamped);
     this.onOffsetChange(this.latencyOffsetMs);

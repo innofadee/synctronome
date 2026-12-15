@@ -796,8 +796,18 @@
           </div>
 
           <p class="sync-note sync-step2-empty-hint" id="syncStep2EmptyHint" data-i18n="band.step2EmptyHint">
-            Create or join a BandRoom above, then tap once to sync everyone's speakers and Bluetooth earbuds.
+            Turn on your Bluetooth earbuds, find a partner with a phone on speaker, and let them scan the QR code — or join a BandRoom above.
           </p>
+          <button class="primary-pill-btn primary-pill-btn--full" id="fastTweetSyncRoomBtn" type="button" data-i18n="band.fastTweetSyncBtn">
+            Find a TweetSync Partner
+          </button>
+          <div class="room-qr-card" id="partnerTweetQrCard" hidden>
+            <div class="room-qr-svg" id="partnerTweetQrSvg"></div>
+            <p class="sync-note room-qr-hint">
+              <span data-i18n="partner.qrHintBefore">Helper phone: scan QR to calibrate your earbuds · Code</span>
+              <strong id="partnerTweetQrCode">ABCD</strong>
+            </p>
+          </div>
 
           <!-- Primary: Leader-Mic TweetSync (BT Earbuds or Room Speakers) -->
           <div class="auto-cal-card" id="btAutoCalCard" hidden>
@@ -906,7 +916,7 @@
             <div class="leader-bt-reminder" id="autoBtProfileBanner" hidden>
               <p class="sync-note leader-bt-reminder-text" id="autoBtProfileText"></p>
               <div class="leader-bt-reminder-actions">
-                <button class="small-action-btn" id="autoBtProfileCreateBtn" type="button" data-i18n="band.createCalBtBtn">Create Profile &amp; 8-Tap</button>
+                <button class="small-action-btn" id="autoBtProfileCreateBtn" type="button" data-i18n="band.createCalBtBtn">Create Profile &amp; TweetSync</button>
                 <button class="tiny-reset-btn" id="autoBtProfileDismissBtn" type="button" data-i18n="band.dismiss">Dismiss</button>
               </div>
             </div>
@@ -1213,14 +1223,35 @@
         <div class="tweet-guide-item">
           <span class="tweet-guide-num">3</span>
           <div>
-            <strong data-i18n="guide.step3Title">Solo or Leader on Bluetooth</strong>
-            <p class="sync-note" data-i18n-html="guide.step3DescHtml">Open <strong>Advanced &amp; Manual Calibration</strong> in <strong>BandRoom</strong> to calibrate your earphones with <strong>8-Tap Calibration</strong> and <strong>Test 4 Beats</strong>.</p>
+            <strong data-i18n="guide.step3Title">Leader on Bluetooth (or Pre-Rehearsal Setup)</strong>
+            <p class="sync-note" data-i18n-html="guide.step3DescHtml">Switch to <strong>My BT (Leader)</strong> in <strong>BandRoom</strong> to calibrate your Bluetooth earbuds using a bandmate's (or any spare phone's) speaker &amp; mic beforehand — saving setup time when the band gathers.</p>
           </div>
         </div>
       </div>
       <div class="modal-actions">
         <button class="secondary-pill-btn" id="tweetGuideOpenSyncBtn" type="button" data-i18n="guide.openSync">Open TweetSync</button>
         <button class="primary-pill-btn" id="tweetGuideGotItBtn" type="button" data-i18n="guide.gotIt">Got It</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TweetSync Partner Helper Modal (opened via #tweetsync=CODE QR scan) -->
+  <div class="sheet-backdrop" id="tweetPartnerBackdrop" hidden>
+    <div class="modal-card modal-card--guide" role="dialog" aria-modal="true" aria-labelledby="tweetPartnerTitle">
+      <div class="sound-modal-head">
+        <div class="tweet-guide-brand">
+          <img class="brand-logo" src="./icons/icon.svg" alt="" width="24" height="24" />
+          <span class="tweet-guide-badge" data-i18n="partner.badge">TWEETSYNC PARTNER</span>
+        </div>
+        <button class="close-btn" id="closeTweetPartnerBtn" type="button" aria-label="Close">✕</button>
+      </div>
+      <h3 class="sheet-title" id="tweetPartnerTitle" data-i18n="partner.title">Help Calibrate Bluetooth</h3>
+      <p class="modal-desc" id="tweetPartnerStatus" data-i18n="partner.connectingDesc">
+        Connecting... Keep your phone on Speaker (Bluetooth OFF).
+      </p>
+      <div class="modal-actions">
+        <button class="secondary-pill-btn" id="tweetPartnerCloseBtn" type="button" data-i18n="partner.closeBtn">Close</button>
+        <button class="primary-pill-btn" id="tweetPartnerStartBtn" type="button" data-i18n="partner.startBtn" disabled>Start TweetSync</button>
       </div>
     </div>
   </div>

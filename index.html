@@ -27,7 +27,7 @@
     <div class="launch-splash-inner">
       <img class="launch-splash-icon" src="./icons/icon.svg" alt="Synctronome" width="92" height="92" />
       <div class="launch-splash-name">SYNCTRONOME</div>
-      <div class="launch-splash-sub" id="launchSplashSub">PRECISION BAND METRONOME · v4.2.0</div>
+      <div class="launch-splash-sub" id="launchSplashSub">PRECISION BAND METRONOME · v4.2.1</div>
     </div>
   </div>
 
@@ -41,7 +41,7 @@
         <div class="brand">
           <span class="brand-dot" id="brandDot" aria-hidden="true"></span>
           <span class="brand-name">SYNCTRONOME</span>
-          <span class="brand-version" id="appVersionBadge">v4.2.0</span>
+          <span class="brand-version" id="appVersionBadge">v4.2.1</span>
         </div>
 
         <div class="topbar-actions">
@@ -578,7 +578,7 @@
 
         <div class="sheet-credit">
           <img class="credit-logo" src="./icons/icon.svg" alt="" width="18" height="18" />
-          <span>Synctronome <span id="creditVersionText">v4.2.0</span> · by innofadee</span>
+          <span>Synctronome <span id="creditVersionText">v4.2.1</span> · by innofadee</span>
         </div>
       </div>
     </div>
@@ -804,6 +804,14 @@
             <div class="bt-cal-mode-row" id="btCalModeRow" role="group" aria-label="TweetSync Target Output" hidden>
               <button class="bt-cal-mode-btn is-active" type="button" data-tweet-mode="bt" aria-pressed="true" data-i18n="band.btEarbuds">BT Earbuds</button>
               <button class="bt-cal-mode-btn" type="button" data-tweet-mode="speaker" aria-pressed="false" data-i18n="band.roomSpeakers">Room Speakers</button>
+              <button class="bt-cal-mode-btn" type="button" data-tweet-mode="leader-bt" aria-pressed="false" data-i18n="band.myBtEarbuds">My BT (Leader)</button>
+            </div>
+            <div class="leader-bt-reminder" id="leaderBtCalAssistCard" hidden>
+              <p class="sync-note leader-bt-reminder-text" id="leaderBtCalAssistText"></p>
+              <div class="leader-bt-reminder-actions">
+                <button class="small-action-btn" id="leaderBtCalAssistStartBtn" type="button" data-i18n="band.startListeningBt">Start Listening</button>
+                <button class="tiny-reset-btn" id="leaderBtCalAssistDeclineBtn" type="button" data-i18n="band.decline">Decline</button>
+              </div>
             </div>
             <div class="bt-cal-guide" id="btCalGuide" aria-label="Bluetooth earphone calibration visual guide">
               <svg class="bt-cal-svg" viewBox="0 0 280 98" role="img" aria-label="Hold wireless earphones 1 to 3 centimeters from Leader phone bottom microphone">
@@ -895,6 +903,13 @@
               <button class="small-action-btn" id="openAdvancedOffsetBtn" type="button" data-i18n="band.adjust">Adjust</button>
             </div>
             <div class="profile-chip-list" id="offsetProfileGroup" role="group" aria-label="Listener Output Profiles"></div>
+            <div class="leader-bt-reminder" id="autoBtProfileBanner" hidden>
+              <p class="sync-note leader-bt-reminder-text" id="autoBtProfileText"></p>
+              <div class="leader-bt-reminder-actions">
+                <button class="small-action-btn" id="autoBtProfileCreateBtn" type="button" data-i18n="band.createCalBtBtn">Create Profile &amp; 8-Tap</button>
+                <button class="tiny-reset-btn" id="autoBtProfileDismissBtn" type="button" data-i18n="band.dismiss">Dismiss</button>
+              </div>
+            </div>
           </div>
         </section>
 

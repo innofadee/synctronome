@@ -28,6 +28,11 @@ import {
 } from './band-sync.js';
 import { renderQrSvg } from './qr.js';
 import {
+  BT_QUICK_NAME_PRESETS,
+  detectAudioOutputSnapshot,
+  isLikelyBluetoothLabel,
+} from './audio-device-detect.js';
+import {
   applyI18nToDom,
   getActiveLanguage,
   setActiveLanguagePref,
@@ -37,7 +42,7 @@ import {
   tSoundTag,
 } from './i18n.js';
 
-const APP_VERSION = 'v4.2.2';
+const APP_VERSION = 'v4.2.3';
 const RAMP_BAR_OPTIONS = [0, 1, 2, 3, 4, 5, 6, 8];
 const STORAGE_KEY = 'synctronome:v2';
 
@@ -647,6 +652,7 @@ const closeTweetTargetModalBtn = document.getElementById('closeTweetTargetModalB
 const tweetTargetChipList = document.getElementById('tweetTargetChipList');
 const tweetTargetCustomRow = document.getElementById('tweetTargetCustomRow');
 const tweetTargetCustomInput = document.getElementById('tweetTargetCustomInput');
+const tweetTargetPresetList = document.getElementById('tweetTargetPresetList');
 const tweetDetectBtBtn = document.getElementById('tweetDetectBtBtn');
 const tweetTargetHint = document.getElementById('tweetTargetHint');
 const tweetTargetCancelBtn = document.getElementById('tweetTargetCancelBtn');
@@ -5844,6 +5850,28 @@ function renderTweetTargetPicker(snap) {
   if (isCustomNew && tweetTargetCustomInput && !tweetTargetCustomInput.value.trim() && btDetected) {
     tweetTargetCustomInput.value = detectedOutputLabel;
   }
+  if (tweetTargetPresetList) {
+    tweetTargetPresetList.hidden = !isCustomNew;
+    tweetTargetPresetList.innerHTML = '';
+    if (isCustomNew) {
+      const currentInputVal = (tweetTargetCustomInput?.value || '').trim().toLowerCase();
+      BT_QUICK_NAME_PRESETS.forEach((presetName) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = `tweet-target-preset-btn${currentInputVal === presetName.toLowerCase() ? ' is-active' : ''}`;
+        chip.textContent = presetName;
+        chip.disabled = isCalibrating;
+        chip.addEventListener('click', () => {
+          if (tweetTargetCustomInput) {
+            tweetTargetCustomInput.value = presetName;
+            tweetTargetCustomInput.focus();
+          }
+          renderTweetTargetPicker(bandSync.getSnapshot());
+        });
+        tweetTargetPresetList.appendChild(chip);
+      });
+    }
+  }
   if (tweetTargetHint) {
     tweetTargetHint.textContent = btDetected
       ? t('band.targetDetectedHint', { label: detectedOutputLabel })
@@ -6168,84 +6196,47 @@ function renderAutoBtProfileBanner(snap) {
   }
 }
 
-function cleanAudioOutputLabel(rawLabel) {
-  return String(rawLabel || '')
-    .replace(/^(Default|Communications|預設)\s*-\s*/i, '')
-    .trim();
-}
-
-const BLUETOOTH_KEYWORD_RE =
-  /\b(bluetooth|a2dp|hfp|hands-free|tws|true\s*wireless|bt|airpods|earbuds|buds|headset|wireless|anc|beats|linkbuds|bose|soundcore|shokz|jabra|edifier)\b/i;
-
-function isLikelyBluetoothLabel(label) {
-  const clean = String(label || '').trim();
-  return Boolean(clean && BLUETOOTH_KEYWORD_RE.test(clean));
-}
-
 async function refreshAudioOutputDetection({ autoSwitch = false } = {}) {
-  if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
+  const detected = await detectAudioOutputSnapshot();
+  if (!detected.supported) {
     detectedOutputLabel = '';
     detectedOutputSinkId = '';
     detectedSpeakerSinkId = '';
     renderOffsetProfilesUI(bandSync.getSnapshot());
     return;
   }
-  try {
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    const outputs = devices.filter((d) => d.kind === 'audiooutput' && d.label && d.label.trim());
-    const defaultOut = outputs.find((d) => d.deviceId === 'default') || outputs[0];
-    const nextLabel = defaultOut ? cleanAudioOutputLabel(defaultOut.label) : '';
-    const matchedPhysical = nextLabel
-      ? outputs.find(
-          (d) =>
-            d.deviceId &&
-            d.deviceId !== 'default' &&
-            d.deviceId !== 'communications' &&
-            cleanAudioOutputLabel(d.label).toLowerCase() === nextLabel.toLowerCase()
-        )
-      : null;
-    const nextSinkId = matchedPhysical?.deviceId || defaultOut?.deviceId || '';
-    const speakerDevice = outputs.find(
-      (d) =>
-        d.deviceId &&
-        d.deviceId !== 'default' &&
-        d.deviceId !== 'communications' &&
-        !isLikelyBluetoothLabel(cleanAudioOutputLabel(d.label))
-    );
 
-    detectedOutputLabel = nextLabel;
-    detectedOutputSinkId = nextSinkId;
-    detectedSpeakerSinkId = speakerDevice?.deviceId || '';
+  const nextLabel = detected.label;
+  const nextSinkId = detected.sinkId;
+  detectedOutputLabel = nextLabel;
+  detectedOutputSinkId = nextSinkId;
+  detectedSpeakerSinkId = detected.speakerSinkId;
 
-    const outputKey = nextLabel ? `${nextSinkId}::${nextLabel}` : '';
-    if (autoSwitch && outputKey && outputKey !== lastAutoMatchedOutputKey) {
-      isSwitchBtReminderDismissed = false;
-      const snapNow = bandSync.getSnapshot();
-      const currentProfileId = snapNow.offsetProfile;
-      const matched = bandSync.matchProfileForDevice(nextLabel, nextSinkId);
-      if (matched && matched.id !== currentProfileId) {
-        bandSync.setOffsetProfile(matched.id);
-        showToast(t('band.detectedOutput', { name: matched.name }));
-      } else if (
-        !matched &&
-        !isLikelyBluetoothLabel(nextLabel) &&
-        snapNow.activeOffsetProfile &&
-        (snapNow.activeOffsetProfile.deviceHint || snapNow.activeOffsetProfile.sinkId) &&
-        !isCalibrating &&
-        !leaderBtCalPendingTargetId
-      ) {
-        bandSync.setOffsetProfile('');
-        showToast(t('band.detectedSpkSwitch', { label: nextLabel }), 2800);
-      }
-      lastAutoMatchedOutputKey = outputKey;
-    } else if (!outputKey) {
-      lastAutoMatchedOutputKey = '';
+  const outputKey = nextLabel ? `${nextSinkId}::${nextLabel}` : '';
+  if (autoSwitch && outputKey && outputKey !== lastAutoMatchedOutputKey) {
+    isSwitchBtReminderDismissed = false;
+    const snapNow = bandSync.getSnapshot();
+    const currentProfileId = snapNow.offsetProfile;
+    const matched = bandSync.matchProfileForDevice(nextLabel, nextSinkId);
+    if (matched && matched.id !== currentProfileId) {
+      bandSync.setOffsetProfile(matched.id);
+      showToast(t('band.detectedOutput', { name: matched.name }));
+    } else if (
+      !matched &&
+      !isLikelyBluetoothLabel(nextLabel) &&
+      snapNow.activeOffsetProfile &&
+      (snapNow.activeOffsetProfile.deviceHint || snapNow.activeOffsetProfile.sinkId) &&
+      !isCalibrating &&
+      !leaderBtCalPendingTargetId
+    ) {
+      bandSync.setOffsetProfile('');
+      showToast(t('band.detectedSpkSwitch', { label: nextLabel }), 2800);
     }
-  } catch {
-    detectedOutputLabel = '';
-    detectedOutputSinkId = '';
-    detectedSpeakerSinkId = '';
+    lastAutoMatchedOutputKey = outputKey;
+  } else if (!outputKey) {
+    lastAutoMatchedOutputKey = '';
   }
+
   const snapAfterDetect = bandSync.getSnapshot();
   renderOffsetProfilesUI(snapAfterDetect);
   if (tweetTargetModalBackdrop && !tweetTargetModalBackdrop.hidden) {

@@ -1137,6 +1137,13 @@ export class BandSyncClient {
     const active = this._getActiveProfile();
     if (active) {
       active.offsetMs = clamped;
+      if (clamped === 0) {
+        active.calibrated = false;
+        this.selfTweetSync = this._buildProfileTweetSync(active);
+        if (this.isConnected) {
+          this._publishPresence();
+        }
+      }
     }
     saveOffsetProfiles(this.offsetProfiles);
     saveOffsetMs(clamped);

@@ -4521,6 +4521,88 @@ button:active:not(:disabled) {
   border: 1px solid var(--border);
 }
 
+.bt-cal-mode-row--2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.tweet-target-detect-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tweet-target-detect-bar .sync-note {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}
+
+.tweet-target-custom-row {
+  display: flex;
+}
+
+.tweet-target-custom-row .text-input {
+  width: 100%;
+}
+
+.tweet-help-qr-card {
+  margin-top: 2px;
+}
+
+.tweet-help-qr-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tweet-helper-panel {
+  gap: 12px;
+}
+
+.helper-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.helper-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.helper-room-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+}
+
+.helper-actions-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.helper-status-note {
+  margin: 0;
+  text-align: center;
+}
+
+.helper-exit-btn {
+  align-self: center;
+  margin-top: 4px;
+}
+
 .bt-cal-mode-btn {
   height: 30px;
   border-radius: calc(var(--radius-sm) - 2px);
@@ -4972,4 +5054,11 @@ button:active:not(:disabled) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.offset-summary-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }

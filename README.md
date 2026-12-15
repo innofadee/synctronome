@@ -16,7 +16,7 @@ Precision mobile-first metronome PWA built with zero-build vanilla HTML, CSS, an
 - **Setlists with Drag-and-Drop & Sharing**: Auto-loads your last-used setlist on launch, supports pointer/touch drag-and-drop song reordering, JSON export/import, and compact `#setlist=...` URL sharing.
 - **Hybrid Cross-Device Band Sync (iOS ↔ Android)**:
   - Zero-dependency **WSS MQTT Cloud Relay** with automatic **WebRTC P2P DataChannel** direct upgrade on local networks, lowest-RTT NTP clock filtering, live Leader `AudioContext` heartbeat anchoring, and a one-tap **Re-Sync** button.
-  - **Acoustic Mic Auto-Calibration & Output Profiles**: Side-by-side 6-chirp microphone auto-calibration, `±300ms` latency offset with `-20 / -5 / -1 / +1 / +5 / +20 ms` nudge buttons, and separate saved **Speaker / Wired** and **Bluetooth** offset profiles.
+  - **TweetSync Calibration & Device Profiles**: Guided friend-assisted Bluetooth calibration (with `#help=` helper view & QR invite), BandRoom group BT calibration, `±450ms` latency offset with `-20 / -5 / -1 / +1 / +5 / +20 ms` nudge buttons, and fully customizable/deletable Bluetooth device profiles (`0 ms` baseline when none selected).
 - **Visuals & Themes**: Screen Flash (`Off` / `Accent` / `All Beats`), **9 Color Themes** (`Amber`, `Cyan`, `Crimson`, `Mint`, `Light`, plus `Catppuccin Latte`, `Frappé`, `Macchiato`, and `Mocha`), and Screen Wake Lock.
 
 ## Deploy to GitHub Pages

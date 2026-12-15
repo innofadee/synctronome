@@ -685,6 +685,147 @@
       </div>
 
       <div class="sheet-body" id="syncSheetBody">
+        <!-- Dedicated TweetHelp Helper Page (opened via #help=CODE) -->
+        <section class="sync-rundown-section tweet-helper-panel" id="tweetHelperPanel" hidden>
+          <div class="helper-hero">
+            <span class="tweet-guide-badge" data-i18n="helper.badge">TWEETHELP · HELPER</span>
+            <h3 class="helper-title" data-i18n="helper.title">Help Calibrate a Friend's Bluetooth</h3>
+            <p class="sync-note" id="helperSubtitle" data-i18n="helper.subtitle">
+              Lend your phone's speaker and mic for ~3.5 seconds so your friend can measure their Bluetooth earbud delay.
+            </p>
+          </div>
+
+          <!-- Helper Pre-Join View -->
+          <div class="sync-panel" id="helperDisconnectedBox">
+            <div class="helper-room-pill">
+              <span class="rejoin-label" data-i18n="helper.roomLabel">CALIBRATION ROOM</span>
+              <span class="rejoin-code" id="helperRoomCodeBadge">ABCD</span>
+            </div>
+            <div class="sheet-group">
+              <label class="sheet-label" for="helperNameInput" data-i18n="helper.yourName">YOUR NAME (OPTIONAL)</label>
+              <input
+                type="text"
+                class="text-input"
+                id="helperNameInput"
+                placeholder="e.g. Friend"
+                data-i18n-placeholder="helper.namePlaceholder"
+                maxlength="20"
+                autocomplete="off"
+              />
+            </div>
+            <div class="tweet-guide-list">
+              <div class="tweet-guide-item">
+                <span class="tweet-guide-num">1</span>
+                <p class="sync-note" data-i18n="helper.preStep1">Turn OFF Bluetooth on this phone (use built-in speaker).</p>
+              </div>
+              <div class="tweet-guide-item">
+                <span class="tweet-guide-num">2</span>
+                <p class="sync-note" data-i18n="helper.preStep2">Tap Join below to connect and enable speaker &amp; mic.</p>
+              </div>
+            </div>
+            <button class="primary-pill-btn primary-pill-btn--full" id="helperJoinBtn" type="button" data-i18n="helper.joinBtn">
+              Join &amp; Enable Sound
+            </button>
+          </div>
+
+          <!-- Helper Connected & Guided View -->
+          <div class="sync-panel" id="helperConnectedBox" hidden>
+            <div class="room-card">
+              <div>
+                <div class="room-card-label" data-i18n="helper.connectedLabel">CONNECTED TO ROOM</div>
+                <div class="room-code-display" id="helperConnectedCode">ABCD</div>
+              </div>
+              <div class="room-card-actions">
+                <button class="small-action-btn small-action-btn--danger" id="helperLeaveBtn" type="button" data-i18n="band.leave">Leave</button>
+              </div>
+            </div>
+
+            <div class="leader-bt-reminder" id="helperBtWarnBanner" hidden>
+              <p class="sync-note leader-bt-reminder-text" data-i18n="helper.btWarn">
+                Bluetooth or an offset profile is currently active on this phone. Turn off Bluetooth and switch to 0 ms speaker first.
+              </p>
+              <div class="leader-bt-reminder-actions">
+                <button class="small-action-btn" id="helperResetZeroBtn" type="button" data-i18n="band.useZeroMs">Use 0 ms</button>
+              </div>
+            </div>
+
+            <div class="bt-cal-guide" id="helperSvgGuide">
+              <svg class="bt-cal-svg" viewBox="0 0 280 98" role="img" aria-label="Hold friend's wireless earphones 1 to 3 centimeters from this phone's bottom microphone">
+                <rect x="16" y="10" width="48" height="78" rx="9" class="bt-svg-phone" />
+                <rect x="21" y="16" width="38" height="58" rx="4" class="bt-svg-screen" />
+                <rect x="33" y="12.5" width="14" height="2" rx="1" class="bt-svg-grille" />
+                <text x="40" y="34" text-anchor="middle" class="bt-svg-title" data-i18n="helper.svgThisPhone">THIS PHONE</text>
+                <text x="40" y="47" text-anchor="middle" class="bt-svg-sub" data-i18n="band.svgSpkOnly">SPEAKER</text>
+                <text x="40" y="58" text-anchor="middle" class="bt-svg-sub">0 ms</text>
+                <circle cx="40" cy="80.5" r="4" class="bt-svg-mic" />
+                <circle cx="40" cy="80.5" r="8.5" class="bt-svg-mic-ring" />
+                <text x="40" y="95" text-anchor="middle" class="bt-svg-caption" data-i18n="band.svgMicSpk">MIC + SPK</text>
+                <line x1="68" y1="22" x2="144" y2="22" class="bt-svg-dist-line" />
+                <line x1="68" y1="18" x2="68" y2="26" class="bt-svg-dist-tick" />
+                <line x1="144" y1="18" x2="144" y2="26" class="bt-svg-dist-tick" />
+                <text x="106" y="16" text-anchor="middle" class="bt-svg-dist-text">1–3 cm</text>
+                <path d="M 70 69 Q 81 79 70 89" class="bt-svg-wave bt-wave-leader" />
+                <path d="M 78 63 Q 92 79 78 94" class="bt-svg-wave bt-wave-leader bt-wave-delay" />
+                <path d="M 140 53 Q 128 63 136 74" class="bt-svg-wave bt-wave-earbud" />
+                <path d="M 132 47 Q 116 62 128 79" class="bt-svg-wave bt-wave-earbud bt-wave-delay" />
+                <g class="bt-svg-bud bt-bud-1">
+                  <ellipse cx="149" cy="44" rx="5.5" ry="4" transform="rotate(-18 149 44)" class="bt-svg-eartip" />
+                  <circle cx="145.5" cy="45.2" r="1.7" class="bt-svg-nozzle" />
+                  <path d="M 151 39 C 157 34, 168 35, 170 43 C 172 50, 164 55, 156 52 Z" class="bt-svg-earhead" />
+                  <path d="M 164 50 L 171 67 C 171.8 69, 175.4 68, 174.8 65.8 L 169 47 Z" class="bt-svg-earstem" />
+                  <circle cx="163" cy="43" r="1.4" class="bt-svg-sensor" />
+                </g>
+                <g class="bt-svg-bud bt-bud-2">
+                  <ellipse cx="183" cy="57" rx="5.5" ry="4" transform="rotate(-12 183 57)" class="bt-svg-eartip" />
+                  <circle cx="179.5" cy="58" r="1.7" class="bt-svg-nozzle" />
+                  <path d="M 185 52 C 191 47, 202 48, 204 56 C 206 63, 198 68, 190 65 Z" class="bt-svg-earhead" />
+                  <path d="M 198 63 L 204 80 C 204.8 82, 208.4 81, 207.8 78.8 L 203 60 Z" class="bt-svg-earstem" />
+                  <circle cx="197" cy="56" r="1.4" class="bt-svg-sensor" />
+                </g>
+                <text x="241" y="49" text-anchor="middle" class="bt-svg-title" data-i18n="helper.svgFriendBt">FRIEND BT</text>
+                <text x="241" y="61" text-anchor="middle" class="bt-svg-sub" data-i18n="band.svgOutEar">Out of ear</text>
+                <text x="241" y="72" text-anchor="middle" class="bt-svg-sub" data-i18n="band.svgFaceMic">Face mic</text>
+              </svg>
+            </div>
+
+            <div class="tweet-guide-list">
+              <div class="tweet-guide-item">
+                <span class="tweet-guide-num">1</span>
+                <p class="sync-note" data-i18n="helper.step1">Keep this phone on built-in speaker (Bluetooth OFF).</p>
+              </div>
+              <div class="tweet-guide-item">
+                <span class="tweet-guide-num">2</span>
+                <p class="sync-note" data-i18n="helper.step2">Have your friend hold 1 earbud 1–3 cm from your phone's bottom mic.</p>
+              </div>
+              <div class="tweet-guide-item">
+                <span class="tweet-guide-num">3</span>
+                <p class="sync-note" data-i18n="helper.step3">Tap Start Listening below (~3.5s) and keep quiet until finished.</p>
+              </div>
+            </div>
+
+            <div class="leader-bt-reminder leader-bt-reminder--done" id="helperDoneCard" hidden>
+              <p class="sync-note leader-bt-reminder-text" id="helperDoneText"></p>
+              <div class="leader-bt-reminder-actions">
+                <button class="small-action-btn" id="helperDoneLeaveBtn" type="button" data-i18n="helper.doneLeaveBtn">Done · Leave Room</button>
+              </div>
+            </div>
+
+            <div class="helper-actions-stack" id="helperActionArea">
+              <button class="primary-pill-btn primary-pill-btn--full" id="helperStartListenBtn" type="button" data-i18n="band.startListeningBt" disabled>
+                Start Listening
+              </button>
+              <button class="secondary-pill-btn secondary-pill-btn--full" id="helperDeclineBtn" type="button" data-i18n="band.decline" hidden>
+                Decline
+              </button>
+            </div>
+            <p class="sync-note helper-status-note" id="helperStatusNote"></p>
+          </div>
+
+          <button class="tiny-reset-btn helper-exit-btn" id="helperExitModeBtn" type="button" data-i18n="helper.switchBandroom">
+            Switch to full BandRoom view
+          </button>
+        </section>
+
         <!-- STEP 1: Room & QR -->
         <section class="sync-rundown-section" id="syncStepRoom">
           <div class="sync-section-head">
@@ -795,16 +936,15 @@
             <button class="tweet-help-btn" id="tweetSyncHelpBtn" type="button" aria-label="How TweetSync works" title="How TweetSync works">?</button>
           </div>
 
-          <p class="sync-note sync-step2-empty-hint" id="syncStep2EmptyHint" data-i18n="band.step2EmptyHint">
+          <p class="sync-note sync-step2-empty-hint" id="syncStep2EmptyHint" data-i18n="band.step2EmptyHint" hidden>
             Create or join a BandRoom above, then tap once to sync everyone's speakers and Bluetooth earbuds.
           </p>
 
-          <!-- Primary: Leader-Mic TweetSync (BT Earbuds or Room Speakers) -->
-          <div class="auto-cal-card" id="btAutoCalCard" hidden>
-            <div class="bt-cal-mode-row" id="btCalModeRow" role="group" aria-label="TweetSync Target Output" hidden>
-              <button class="bt-cal-mode-btn is-active" type="button" data-tweet-mode="bt" aria-pressed="true" data-i18n="band.btEarbuds">BT Earbuds</button>
-              <button class="bt-cal-mode-btn" type="button" data-tweet-mode="speaker" aria-pressed="false" data-i18n="band.roomSpeakers">Room Speakers</button>
-              <button class="bt-cal-mode-btn" type="button" data-tweet-mode="leader-bt" aria-pressed="false" data-i18n="band.myBtEarbuds">My BT (Leader)</button>
+          <!-- Primary: TweetSync (Calibrate My BT with Friend's Mic, or BandRoom All-Bandmates BT) -->
+          <div class="auto-cal-card" id="btAutoCalCard">
+            <div class="bt-cal-mode-row bt-cal-mode-row--2" id="btCalModeRow" role="group" aria-label="TweetSync Mode" hidden>
+              <button class="bt-cal-mode-btn is-active" type="button" data-tweet-mode="leader-bt" aria-pressed="true" data-i18n="band.myBtEarbuds">My Bluetooth (Friend's Mic)</button>
+              <button class="bt-cal-mode-btn" type="button" data-tweet-mode="bt" aria-pressed="false" data-i18n="band.bandroomAllBt">BandRoom · Bandmates BT</button>
             </div>
             <div class="leader-bt-reminder" id="leaderBtCalAssistCard" hidden>
               <p class="sync-note leader-bt-reminder-text" id="leaderBtCalAssistText"></p>
@@ -813,14 +953,25 @@
                 <button class="tiny-reset-btn" id="leaderBtCalAssistDeclineBtn" type="button" data-i18n="band.decline">Decline</button>
               </div>
             </div>
+            <div class="room-qr-card tweet-help-qr-card" id="tweetHelpQrBox" hidden>
+              <div class="tweet-help-qr-head">
+                <span class="room-card-label" id="tweetHelpQrBadge">TEMP ROOM · <strong id="tweetHelpRoomCode">ABCD</strong></span>
+                <div class="room-card-actions">
+                  <button class="small-action-btn" id="tweetHelpCopyLinkBtn" type="button" data-i18n="band.copyHelperLink">Copy Helper Link</button>
+                  <button class="tiny-reset-btn" id="tweetHelpCloseRoomBtn" type="button" data-i18n="band.closeTempRoom">Close Temp Room</button>
+                </div>
+              </div>
+              <div class="room-qr-svg" id="tweetHelpQrSvg"></div>
+              <p class="sync-note room-qr-hint" id="tweetHelpQrHint"></p>
+            </div>
             <div class="bt-cal-guide" id="btCalGuide" aria-label="Bluetooth earphone calibration visual guide">
-              <svg class="bt-cal-svg" viewBox="0 0 280 98" role="img" aria-label="Hold wireless earphones 1 to 3 centimeters from Leader phone bottom microphone">
-                <!-- Leader Phone -->
+              <svg class="bt-cal-svg" viewBox="0 0 280 98" role="img" aria-label="Hold wireless earphones 1 to 3 centimeters from phone bottom microphone">
+                <!-- Phone (Friend in My BT mode, Leader in Bandmates mode) -->
                 <rect x="16" y="10" width="48" height="78" rx="9" class="bt-svg-phone" />
                 <rect x="21" y="16" width="38" height="58" rx="4" class="bt-svg-screen" />
                 <rect x="33" y="12.5" width="14" height="2" rx="1" class="bt-svg-grille" />
-                <text x="40" y="34" text-anchor="middle" class="bt-svg-title" data-i18n="band.svgLeader">LEADER</text>
-                <text x="40" y="47" text-anchor="middle" class="bt-svg-sub" data-i18n="band.svgBtOff">BT OFF</text>
+                <text x="40" y="34" text-anchor="middle" class="bt-svg-title" id="btSvgPhoneTitle" data-i18n="band.svgFriend">FRIEND</text>
+                <text x="40" y="47" text-anchor="middle" class="bt-svg-sub" id="btSvgPhoneSub" data-i18n="band.svgSpkOnly">SPEAKER</text>
                 <text x="40" y="58" text-anchor="middle" class="bt-svg-sub">0 ms</text>
                 <circle cx="40" cy="80.5" r="4" class="bt-svg-mic" />
                 <circle cx="40" cy="80.5" r="8.5" class="bt-svg-mic-ring" />
@@ -858,24 +1009,24 @@
                   <circle cx="197" cy="56" r="1.4" class="bt-svg-sensor" />
                 </g>
 
-                <text x="241" y="49" text-anchor="middle" class="bt-svg-title" data-i18n="band.svgEarphones">EARPHONES</text>
+                <text x="241" y="49" text-anchor="middle" class="bt-svg-title" id="btSvgEarTitle" data-i18n="band.svgMyEarphones">MY BT</text>
                 <text x="241" y="61" text-anchor="middle" class="bt-svg-sub" data-i18n="band.svgOutEar">Out of ear</text>
                 <text x="241" y="72" text-anchor="middle" class="bt-svg-sub" data-i18n="band.svgFaceMic">Face mic</text>
               </svg>
               <div class="bt-cal-steps">
-                <span class="bt-cal-step-pill"><b>1</b> <span data-i18n="band.step1Pill">Leader BT OFF</span></span>
-                <span class="bt-cal-step-pill"><b>2</b> <span data-i18n="band.step2Pill">Members Join</span></span>
-                <span class="bt-cal-step-pill"><b>3</b> <span data-i18n="band.step3Pill">Hold 1–3 cm</span></span>
+                <span class="bt-cal-step-pill"><b>1</b> <span id="btSvgStep1" data-i18n="band.step1MyBtPill">Keep My BT ON</span></span>
+                <span class="bt-cal-step-pill"><b>2</b> <span id="btSvgStep2" data-i18n="band.step2MyBtPill">Friend on Speaker</span></span>
+                <span class="bt-cal-step-pill"><b>3</b> <span id="btSvgStep3" data-i18n="band.step3Pill">Hold 1–3 cm</span></span>
               </div>
             </div>
             <button class="primary-pill-btn primary-pill-btn--full" id="btAutoCalBtn" type="button">
-              TweetSync · All Bandmates
+              Use Friend's Mic · Sync My BT
             </button>
             <button class="secondary-pill-btn secondary-pill-btn--full" id="btArmTestBtn" type="button" data-i18n="band.testArmBt" hidden>
               Test Earbud Sound
             </button>
             <p class="sync-note" id="btAutoCalStatus">
-              Leader: turn OFF Bluetooth (use Speaker 0 ms). Hold bandmate's Bluetooth earbud 1–2 cm from Leader's phone mic.
+              Keep your Bluetooth earbuds connected. Hold 1 earbud 1–3 cm from your friend's phone mic.
             </p>
             <div class="follower-spk-inline" id="autoCalCard" hidden>
               <button class="secondary-pill-btn secondary-pill-btn--full" id="autoCalibrateBtn" type="button" data-i18n="band.tweetSpkBtn">
@@ -893,14 +1044,17 @@
             </div>
           </div>
 
-          <!-- Quick Output Profile Switcher (1-tap Speaker vs Bluetooth, tap Adjust for fine slider) -->
+          <!-- Quick Output Profile Switcher (tap active profile to return to 0 ms, tap Adjust for fine slider) -->
           <div class="offset-summary-bar" id="offsetSummaryBar">
             <div class="offset-summary-top">
               <div class="offset-summary-info">
                 <span class="offset-summary-k" data-i18n="band.activeDelayLabel">YOUR AUDIO OFFSET</span>
-                <span class="offset-summary-v" id="offsetSummaryValue">Speaker / Wired · 0 ms</span>
+                <span class="offset-summary-v" id="offsetSummaryValue">No Profile (0 ms)</span>
               </div>
-              <button class="small-action-btn" id="openAdvancedOffsetBtn" type="button" data-i18n="band.adjust">Adjust</button>
+              <div class="offset-summary-btns">
+                <button class="tiny-reset-btn" id="deselectProfileBtn" type="button" data-i18n="band.useZeroMs" hidden>Use 0 ms</button>
+                <button class="small-action-btn" id="openAdvancedOffsetBtn" type="button" data-i18n="band.adjust">Adjust</button>
+              </div>
             </div>
             <div class="profile-chip-list" id="offsetProfileGroup" role="group" aria-label="Listener Output Profiles"></div>
             <div class="leader-bt-reminder" id="autoBtProfileBanner" hidden>
@@ -1177,6 +1331,38 @@
       <p class="sync-note ramp-cue-preview" id="rampPickerCuePreview"></p>
       <div class="modal-actions">
         <button class="primary-pill-btn" id="rampPickerDoneBtn" type="button" data-i18n="stage.done">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TweetSync Target Profile Picker Modal -->
+  <div class="sheet-backdrop" id="tweetTargetModalBackdrop" hidden>
+    <div class="modal-card modal-card--guide" role="dialog" aria-modal="true" aria-labelledby="tweetTargetModalTitle">
+      <div class="sound-modal-head">
+        <span class="tweet-guide-badge">TWEETSYNC</span>
+        <button class="close-btn" id="closeTweetTargetModalBtn" type="button" aria-label="Close">✕</button>
+      </div>
+      <h3 class="sheet-title" id="tweetTargetModalTitle" data-i18n="band.targetModalTitle">Which Profile to Calibrate?</h3>
+      <p class="modal-desc" data-i18n="band.targetModalDesc">Choose an existing profile or add a new Bluetooth device to save the measured delay.</p>
+      <div class="tweet-target-detect-bar">
+        <span class="sync-note" id="tweetTargetHint"></span>
+        <button class="small-action-btn" id="tweetDetectBtBtn" type="button" data-i18n="band.detectBtBtn">Detect BT Name</button>
+      </div>
+      <div class="profile-chip-list" id="tweetTargetChipList" role="radiogroup" aria-label="Target Bluetooth Profile"></div>
+      <div class="tweet-target-custom-row" id="tweetTargetCustomRow" hidden>
+        <input
+          type="text"
+          class="text-input"
+          id="tweetTargetCustomInput"
+          maxlength="24"
+          autocomplete="off"
+          data-i18n-placeholder="band.targetCustomPlaceholder"
+          placeholder="e.g. AirPods Pro"
+        />
+      </div>
+      <div class="modal-actions">
+        <button class="secondary-pill-btn" id="tweetTargetCancelBtn" type="button" data-i18n="band.cancel">Cancel</button>
+        <button class="primary-pill-btn" id="tweetTargetStartBtn" type="button" data-i18n="band.targetStartBtn">Start Calibration</button>
       </div>
     </div>
   </div>

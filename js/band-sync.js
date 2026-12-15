@@ -230,12 +230,26 @@ function normalizeSinkId(sinkId) {
 }
 
 function buildDefaultOffsetStore(legacyOffset = 0) {
+  const clamped = clampOffset(legacyOffset);
+  if (clamped !== 0) {
+    return {
+      activeId: 'legacy_offset',
+      profiles: [
+        {
+          id: 'legacy_offset',
+          name: 'Custom Offset',
+          offsetMs: clamped,
+          builtIn: false,
+          deviceHint: '',
+          sinkId: '',
+          calibrated: true,
+        },
+      ],
+    };
+  }
   return {
-    activeId: 'speaker',
-    profiles: [
-      { id: 'speaker', name: 'Speaker / Wired', offsetMs: clampOffset(legacyOffset), builtIn: true, deviceHint: '', sinkId: '', calibrated: false },
-      { id: 'bluetooth', name: 'Bluetooth', offsetMs: -160, builtIn: true, deviceHint: '', sinkId: '', calibrated: false },
-    ],
+    activeId: '',
+    profiles: [],
   };
 }
 
@@ -249,10 +263,34 @@ export function loadOffsetProfiles() {
 
     // Migrate legacy { active, speaker, bluetooth } format
     if (!Array.isArray(parsed?.profiles)) {
-      const store = buildDefaultOffsetStore(parsed?.speaker ?? legacyOffset);
-      store.profiles[1].offsetMs = clampOffset(parsed?.bluetooth ?? -160);
-      store.activeId = parsed?.active === 'bluetooth' ? 'bluetooth' : 'speaker';
-      return store;
+      const profiles = [];
+      const legacySpk = clampOffset(parsed?.speaker ?? legacyOffset);
+      const legacyBt = clampOffset(parsed?.bluetooth ?? -160);
+      if (legacySpk !== 0) {
+        profiles.push({
+          id: 'speaker',
+          name: 'Speaker / Wired',
+          offsetMs: legacySpk,
+          builtIn: false,
+          deviceHint: '',
+          sinkId: '',
+          calibrated: true,
+        });
+      }
+      if (legacyBt !== -160) {
+        profiles.push({
+          id: 'bluetooth',
+          name: 'Bluetooth',
+          offsetMs: legacyBt,
+          builtIn: false,
+          deviceHint: '',
+          sinkId: '',
+          calibrated: true,
+        });
+      }
+      const wantedActive = parsed?.active === 'bluetooth' ? 'bluetooth' : 'speaker';
+      const activeId = profiles.some((p) => p.id === wantedActive) ? wantedActive : '';
+      return { activeId, profiles };
     }
 
     const seenIds = new Set();
@@ -263,32 +301,35 @@ export function loadOffsetProfiles() {
       seenIds.add(id);
       const isSpeaker = id === 'speaker';
       const isBluetooth = id === 'bluetooth';
+      const offsetMs = clampOffset(item?.offsetMs ?? (isBluetooth ? -160 : 0));
+      const deviceHint = normalizeDeviceHint(item?.deviceHint);
+      const sinkId = normalizeSinkId(item?.sinkId);
+      const calibrated = Boolean(item?.calibrated);
+      // Drop untouched legacy built-in presets so fresh/uncalibrated setups stay clean
+      if (isSpeaker && offsetMs === 0 && !deviceHint && !sinkId && !calibrated) {
+        continue;
+      }
+      if (isBluetooth && offsetMs === -160 && !deviceHint && !sinkId && !calibrated) {
+        continue;
+      }
       profiles.push({
         id,
         name: sanitizeProfileName(
           item?.name,
           isSpeaker ? 'Speaker / Wired' : isBluetooth ? 'Bluetooth' : 'Listener'
         ),
-        offsetMs: clampOffset(item?.offsetMs ?? (isBluetooth ? -160 : 0)),
-        builtIn: isSpeaker || isBluetooth || Boolean(item?.builtIn),
-        deviceHint: normalizeDeviceHint(item?.deviceHint),
-        sinkId: normalizeSinkId(item?.sinkId),
-        calibrated: Boolean(item?.calibrated),
+        offsetMs,
+        builtIn: false,
+        deviceHint,
+        sinkId,
+        calibrated,
       });
-    }
-
-    if (!seenIds.has('speaker')) {
-      profiles.unshift(fallback.profiles[0]);
-    }
-    if (!seenIds.has('bluetooth')) {
-      const speakerIdx = profiles.findIndex((p) => p.id === 'speaker');
-      profiles.splice(speakerIdx + 1, 0, fallback.profiles[1]);
     }
 
     const trimmed = profiles.slice(0, MAX_CUSTOM_PROFILES + 2);
     const activeId = trimmed.some((p) => p.id === parsed?.activeId)
       ? parsed.activeId
-      : 'speaker';
+      : '';
     return { activeId, profiles: trimmed };
   } catch {
     return fallback;
@@ -668,8 +709,9 @@ export class BandSyncClient {
     this.selfId = generatePeerId();
     this.displayName = loadSavedDisplayName();
     this.offsetProfiles = loadOffsetProfiles();
-    this.latencyOffsetMs = this._getActiveProfile().offsetMs;
-    this.selfTweetSync = this._buildProfileTweetSync(this._getActiveProfile());
+    const activeProf = this._getActiveProfile();
+    this.latencyOffsetMs = activeProf ? activeProf.offsetMs : 0;
+    this.selfTweetSync = this._buildProfileTweetSync(activeProf);
     this.roomDelays = new Map(); // normalizedName -> { name, status, offsetMs, mode, reason, ts }
     this._offeredRoomDelayKey = '';
 
@@ -771,12 +813,13 @@ export class BandSyncClient {
   }
 
   _getActiveProfile() {
+    if (!this.offsetProfiles.activeId) return null;
     const found = this.offsetProfiles.profiles.find(
       (p) => p.id === this.offsetProfiles.activeId
     );
     if (found) return found;
-    this.offsetProfiles.activeId = this.offsetProfiles.profiles[0].id;
-    return this.offsetProfiles.profiles[0];
+    this.offsetProfiles.activeId = '';
+    return null;
   }
 
   _buildProfileTweetSync(profile) {
@@ -784,7 +827,7 @@ export class BandSyncClient {
       return normalizeTweetSyncStatus({
         status: 'synced',
         offsetMs: profile.offsetMs,
-        mode: profile.id === 'speaker' ? 'speaker' : 'bt',
+        mode: 'bt',
         ts: Date.now(),
       });
     }
@@ -858,8 +901,10 @@ export class BandSyncClient {
     this.selfTweetSync = clean;
     if (clean.status === 'synced') {
       const active = this._getActiveProfile();
-      active.calibrated = true;
-      saveOffsetProfiles(this.offsetProfiles);
+      if (active) {
+        active.calibrated = true;
+        saveOffsetProfiles(this.offsetProfiles);
+      }
     }
     this._recordRoomDelay(this.displayName, clean);
     if (this.isConnected) {
@@ -895,7 +940,7 @@ export class BandSyncClient {
 
   _applyActiveProfileOffset() {
     const active = this._getActiveProfile();
-    this.latencyOffsetMs = active.offsetMs;
+    this.latencyOffsetMs = active ? active.offsetMs : 0;
     this.selfTweetSync = this._buildProfileTweetSync(active);
     saveOffsetProfiles(this.offsetProfiles);
     saveOffsetMs(this.latencyOffsetMs);
@@ -910,6 +955,12 @@ export class BandSyncClient {
   }
 
   setOffsetProfile(profileId) {
+    if (!profileId) {
+      if (!this.offsetProfiles.activeId && this.latencyOffsetMs === 0) return false;
+      this.offsetProfiles.activeId = '';
+      this._applyActiveProfileOffset();
+      return true;
+    }
     const target = this.offsetProfiles.profiles.find((p) => p.id === profileId);
     if (!target || this.offsetProfiles.activeId === target.id) return false;
     this.offsetProfiles.activeId = target.id;
@@ -917,18 +968,25 @@ export class BandSyncClient {
     return true;
   }
 
-  addOffsetProfile(name, initialOffsetMs = this.latencyOffsetMs, deviceHint = '', sinkId = '') {
+  addOffsetProfile(
+    name,
+    initialOffsetMs = this.latencyOffsetMs,
+    deviceHint = '',
+    sinkId = '',
+    calibrated = false
+  ) {
     if (this.offsetProfiles.profiles.length >= MAX_CUSTOM_PROFILES + 2) {
       return null;
     }
     const id = `lp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const profile = {
       id,
-      name: sanitizeProfileName(name, 'Custom Earphones'),
+      name: sanitizeProfileName(name, 'Bluetooth Earbuds'),
       offsetMs: clampOffset(initialOffsetMs),
       builtIn: false,
       deviceHint: normalizeDeviceHint(deviceHint),
       sinkId: normalizeSinkId(sinkId),
+      calibrated: Boolean(calibrated),
     };
     this.offsetProfiles.profiles.push(profile);
     this.offsetProfiles.activeId = id;
@@ -948,11 +1006,9 @@ export class BandSyncClient {
   deleteOffsetProfile(profileId) {
     const idx = this.offsetProfiles.profiles.findIndex((p) => p.id === profileId);
     if (idx === -1) return false;
-    const target = this.offsetProfiles.profiles[idx];
-    if (target.builtIn) return false;
     this.offsetProfiles.profiles.splice(idx, 1);
     if (this.offsetProfiles.activeId === profileId) {
-      this.offsetProfiles.activeId = 'speaker';
+      this.offsetProfiles.activeId = '';
       this._applyActiveProfileOffset();
     } else {
       saveOffsetProfiles(this.offsetProfiles);
@@ -963,6 +1019,7 @@ export class BandSyncClient {
 
   bindDeviceHintToActiveProfile(deviceHint, sinkId = '') {
     const active = this._getActiveProfile();
+    if (!active) return '';
     const norm = normalizeDeviceHint(deviceHint);
     const cleanSink = normalizeSinkId(sinkId);
     if (norm || cleanSink) {
@@ -996,8 +1053,9 @@ export class BandSyncClient {
   }
 
   upsertAutoBtProfile({
+    profileId = '',
     name = '',
-    offsetMs = -160,
+    offsetMs = 0,
     deviceHint = '',
     sinkId = '',
     calibrated = true,
@@ -1007,18 +1065,18 @@ export class BandSyncClient {
     const cleanOffset = clampOffset(offsetMs);
     const desiredName = String(name || '').trim();
 
-    let target =
-      cleanHint || (cleanSink && cleanSink !== 'default')
-        ? this.matchProfileForDevice(deviceHint, cleanSink)
-        : null;
-    if (target && target.id === 'speaker') {
-      target = null;
+    let target = profileId
+      ? this.offsetProfiles.profiles.find((p) => p.id === profileId) || null
+      : null;
+
+    if (!target && (cleanHint || (cleanSink && cleanSink !== 'default'))) {
+      target = this.matchProfileForDevice(deviceHint, cleanSink);
     }
     if (!target && desiredName) {
       const normName = desiredName.toLowerCase();
       target =
         this.offsetProfiles.profiles.find(
-          (p) => p.id !== 'speaker' && !p.builtIn && p.name.toLowerCase() === normName
+          (p) => p.name.toLowerCase() === normName
         ) || null;
     }
 
@@ -1039,7 +1097,7 @@ export class BandSyncClient {
       return { profile: { ...target }, created: false };
     }
 
-    if ((cleanHint || desiredName) && this.offsetProfiles.profiles.length < MAX_CUSTOM_PROFILES + 2) {
+    if (this.offsetProfiles.profiles.length < MAX_CUSTOM_PROFILES + 2) {
       const id = `lp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       if (cleanHint || (cleanSink && cleanSink !== 'default')) {
         for (const p of this.offsetProfiles.profiles) {
@@ -1062,22 +1120,24 @@ export class BandSyncClient {
       return { profile: { ...created }, created: true };
     }
 
-    const fallbackBt =
-      this.offsetProfiles.profiles.find((p) => p.id === 'bluetooth') ||
-      this.offsetProfiles.profiles[1] ||
-      this.offsetProfiles.profiles[0];
-    fallbackBt.offsetMs = cleanOffset;
-    fallbackBt.calibrated = Boolean(calibrated);
-    this.offsetProfiles.activeId = fallbackBt.id;
-    this._applyActiveProfileOffset();
-    return { profile: { ...fallbackBt }, created: false };
+    const fallbackBt = this.offsetProfiles.profiles[0] || null;
+    if (fallbackBt) {
+      fallbackBt.offsetMs = cleanOffset;
+      fallbackBt.calibrated = Boolean(calibrated);
+      this.offsetProfiles.activeId = fallbackBt.id;
+      this._applyActiveProfileOffset();
+      return { profile: { ...fallbackBt }, created: false };
+    }
+    return { profile: null, created: false };
   }
 
   setLatencyOffsetMs(ms) {
     const clamped = clampOffset(ms);
     this.latencyOffsetMs = clamped;
     const active = this._getActiveProfile();
-    active.offsetMs = clamped;
+    if (active) {
+      active.offsetMs = clamped;
+    }
     saveOffsetProfiles(this.offsetProfiles);
     saveOffsetMs(clamped);
     this.onOffsetChange(this.latencyOffsetMs);
@@ -1130,7 +1190,10 @@ export class BandSyncClient {
       phaseErrorMs: this.lastPhaseErrorMs,
       latencyOffsetMs: this.latencyOffsetMs,
       offsetProfile: this.offsetProfiles.activeId,
-      activeOffsetProfile: { ...this._getActiveProfile() },
+      activeOffsetProfile: (() => {
+        const active = this._getActiveProfile();
+        return active ? { ...active } : null;
+      })(),
       offsetProfiles: this.offsetProfiles.profiles.map((p) => ({ ...p })),
     };
   }
@@ -1219,9 +1282,9 @@ export class BandSyncClient {
     );
   }
 
-  async createRoom() {
+  async createRoom({ saveRecent = true } = {}) {
     const code = generateRoomCode(5);
-    saveRecentRoomCode(code);
+    if (saveRecent) saveRecentRoomCode(code);
     await this._connect(code, true);
     return code;
   }
@@ -1915,7 +1978,8 @@ export class BandSyncClient {
       case 'leader-bt-cal-req': {
         if (this.isLeader || peerId !== this.leaderId) return;
         const fromName = this.peers.get(peerId)?.name || 'Band Leader';
-        this.onLeaderBtCalReq({ fromPeerId: peerId, fromName });
+        const targetName = sanitizeProfileName(msg.targetName, '');
+        this.onLeaderBtCalReq({ fromPeerId: peerId, fromName, targetName });
         break;
       }
 
@@ -2350,11 +2414,12 @@ export class BandSyncClient {
     return true;
   }
 
-  sendLeaderBtCalReq(targetPeerId) {
+  sendLeaderBtCalReq(targetPeerId, targetName = '') {
     if (!this.isConnected || !this.isLeader || !targetPeerId) return false;
     this._publishDirect(targetPeerId, {
       t: 'leader-bt-cal-req',
       sentMasterMs: performance.now(),
+      targetName: sanitizeProfileName(targetName, ''),
     });
     return true;
   }
@@ -2376,7 +2441,7 @@ export class BandSyncClient {
   }
 
   sendLeaderBtCalResult(targetPeerId, { offsetMs, matchedCount, spreadMs }) {
-    if (!this.isConnected || !this.isLeader || !targetPeerId) return false;
+    if (!this.isConnected || this.isLeader || !targetPeerId) return false;
     this._publishDirect(targetPeerId, {
       t: 'leader-bt-cal-result',
       offsetMs: clampOffset(offsetMs),

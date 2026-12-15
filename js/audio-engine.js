@@ -716,7 +716,12 @@ export class MetronomeEngine {
       // ignore
     }
 
+    this._startSilentIOSAudio();
+  }
+
+  _startSilentIOSAudio() {
     try {
+      if (typeof document === 'undefined') return;
       if (!this.silentAudioEl) {
         this.silentAudioUrl = createValidSilentWavBlobUrl();
         const audio = document.createElement('audio');

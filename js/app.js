@@ -42,7 +42,7 @@ import {
   tSoundTag,
 } from './i18n.js';
 
-const APP_VERSION = 'v4.2.4';
+const APP_VERSION = 'v4.3.0';
 const RAMP_BAR_OPTIONS = [0, 1, 2, 3, 4, 5, 6, 8];
 const STORAGE_KEY = 'synctronome:v2';
 

@@ -114,6 +114,66 @@ assert.equal(eng.scheduleAheadTime, 1.8);
 eng.setBackgroundLookahead(false);
 assert.equal(eng.scheduleAheadTime, 0.14);
 
+// 5b. Full MetronomeEngine start() / _scheduler() click scheduling runtime check
+const clickStarts = [];
+globalThis.window = {
+  AudioContext: class {
+    constructor() {
+      this.currentTime = 1.0;
+      this.sampleRate = 48000;
+      this.state = 'running';
+      this.destination = { id: 'dest' };
+    }
+    addEventListener() {}
+    resume() { return Promise.resolve(); }
+    createGain() {
+      return {
+        gain: { value: 1, setValueAtTime() {}, setTargetAtTime() {}, exponentialRampToValueAtTime() {}, linearRampToValueAtTime() {} },
+        connect() {},
+      };
+    }
+    createDynamicsCompressor() {
+      return { threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 }, connect() {} };
+    }
+    createWaveShaper() {
+      return { curve: null, oversample: '', connect() {} };
+    }
+    createBuffer(ch, len) {
+      return { getChannelData: () => new Float32Array(len) };
+    }
+    createOscillator() {
+      return {
+        type: '',
+        frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+        connect() {},
+        start(t) { clickStarts.push(t); },
+        stop() {},
+      };
+    }
+    createBiquadFilter() {
+      return { type: '', Q: { value: 0 }, frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} };
+    }
+    createBufferSource() {
+      return { buffer: null, connect() {}, start(t) { clickStarts.push(t); }, stop() {} };
+    }
+  },
+  setInterval: () => 1,
+  clearInterval: () => {},
+  requestAnimationFrame: () => 1,
+  cancelAnimationFrame: () => {},
+};
+globalThis.requestAnimationFrame = () => 1;
+globalThis.cancelAnimationFrame = () => {};
+globalThis.document = {
+  createElement: () => ({ setAttribute() {}, play: () => Promise.resolve(), pause() {}, currentTime: 0 }),
+};
+const playEng = new MetronomeEngine();
+playEng.start();
+assert.equal(playEng.isPlaying, true);
+assert.ok(clickStarts.length >= 1, 'MetronomeEngine.start() must schedule initial click audio nodes');
+playEng.stop();
+assert.equal(playEng.isPlaying, false);
+
 // 6. BandSyncClient profiles, 0ms calibration sync, and helper result routing
 memStore.clear();
 const initialStore = loadOffsetProfiles();

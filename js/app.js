@@ -1930,6 +1930,65 @@ function renderCustomThemeControls() {
   }
 }
 
+function updateMediaSession() {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+  try {
+    const sl = getActiveSetlist();
+    const songTitle =
+      (activeSongIndex >= 0 ? sl?.songs?.[activeSongIndex]?.title : '') ||
+      syncedSongTitle ||
+      t('app.title');
+    if (typeof MediaMetadata === 'function') {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: songTitle,
+        artist: `${state.bpm} BPM · ${state.beatsPerBar}/4`,
+        album: 'Synctronome',
+        artwork: [
+          { src: './icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: './icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+        ],
+      });
+    }
+    navigator.mediaSession.playbackState = engine.isPlaying
+      ? isTempMuted
+        ? 'paused'
+        : 'playing'
+      : 'none';
+  } catch {
+    // ignore unsupported MediaSession operations
+  }
+}
+
+function initMediaSessionHandlers() {
+  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+  try {
+    navigator.mediaSession.setActionHandler('play', () => {
+      if (isFollowerLocked()) {
+        if (isTempMuted) setTempMuted(false);
+        return;
+      }
+      if (!engine.isPlaying) togglePlay();
+      else if (isTempMuted) setTempMuted(false);
+    });
+    navigator.mediaSession.setActionHandler('pause', () => {
+      if (isFollowerLocked()) {
+        if (!isTempMuted) setTempMuted(true);
+        return;
+      }
+      if (engine.isPlaying) togglePlay();
+    });
+    navigator.mediaSession.setActionHandler('stop', () => {
+      if (isFollowerLocked()) {
+        if (!isTempMuted) setTempMuted(true);
+        return;
+      }
+      if (engine.isPlaying) togglePlay();
+    });
+  } catch {
+    // ignore unsupported action handlers
+  }
+}
+
 function renderTempMute() {
   const label = isTempMuted ? t('mute.on') : t('mute.off');
   [
@@ -1944,6 +2003,7 @@ function renderTempMute() {
       lbl.textContent = label;
     }
   });
+  updateMediaSession();
 }
 
 function setTempMuted(muted, { showFeedback = false } = {}) {
@@ -2449,6 +2509,7 @@ function renderBpm() {
 
   if (stageBpmValue) stageBpmValue.textContent = String(state.bpm);
   if (stageTempoMarking) stageTempoMarking.textContent = marking;
+  updateMediaSession();
 }
 
 function renderBeatsCount() {
@@ -2565,6 +2626,7 @@ function renderPlayState() {
     updateStageActivePad({ scroll: justStarted });
   }
   wasRenderPlaying = playing;
+  updateMediaSession();
 }
 
 function renderStageLock() {
@@ -5412,7 +5474,21 @@ clearSongBtn.addEventListener('click', () => {
     }
   });
 
+function triggerEasterEggFeedback(kind, hapticPattern) {
+  triggerHapticPattern(hapticPattern);
+  engine.unlockAudio();
+  engine.ensureRunning(150).then((ok) => {
+    if (ok) engine.playEasterEggFeedback(kind);
+  });
+}
+
   if (creditEasterEggTrigger) {
+    const pulseCreditRow = () => {
+      creditEasterEggTrigger.classList.remove('is-nudge');
+      void creditEasterEggTrigger.offsetWidth;
+      creditEasterEggTrigger.classList.add('is-nudge');
+      setTimeout(() => creditEasterEggTrigger.classList.remove('is-nudge'), 180);
+    };
     creditEasterEggTrigger.addEventListener('click', () => {
       creditTapCount += 1;
       clearTimeout(creditTapResetTimer);
@@ -5420,24 +5496,36 @@ clearSongBtn.addEventListener('click', () => {
         creditTapCount = 0;
       }, 2000);
       if (creditTapCount >= 5 && creditTapCount < 7) {
-        triggerHapticPattern(18);
+        const nudgeKind = creditTapCount === 5 ? 'nudge5' : 'nudge6';
+        pulseCreditRow();
+        triggerEasterEggFeedback(nudgeKind, 45);
         showToast(t('toast.easterEggCountdown', { count: 7 - creditTapCount }), 900);
         return;
       }
       if (creditTapCount >= 7) {
         creditTapCount = 0;
         clearTimeout(creditTapResetTimer);
+        pulseCreditRow();
         if (!easterEggUnlocked) {
           easterEggUnlocked = true;
           applyEasterEggState(true);
           renderStageCueMode();
-          triggerHapticPattern([30, 45, 55, 45, 90]);
+          if (easterEggRow) {
+            easterEggRow.classList.remove('is-easter-unlocked');
+            void easterEggRow.offsetWidth;
+            easterEggRow.classList.add('is-easter-unlocked');
+          }
+          triggerEasterEggFeedback('unlock', [80, 50, 120]);
           showToast(t('toast.easterEggUnlocked'), 2600);
         } else {
           const next = !easterEggEnabled;
           applyEasterEggState(next);
           renderStageCueMode();
-          if (next) triggerHapticPattern([25, 35, 50]);
+          if (next) {
+            triggerEasterEggFeedback('unlock', [65, 45, 90]);
+          } else {
+            triggerHapticPattern(35);
+          }
           showToast(t(easterEggEnabled ? 'toast.easterEggOn' : 'toast.easterEggOff'), 2000);
         }
       }
@@ -5448,7 +5536,11 @@ clearSongBtn.addEventListener('click', () => {
     easterEggToggle.addEventListener('change', (e) => {
       applyEasterEggState(e.target.checked);
       renderStageCueMode();
-      if (easterEggEnabled) triggerHapticPattern([25, 35, 50]);
+      if (easterEggEnabled) {
+        triggerEasterEggFeedback('unlock', [65, 45, 90]);
+      } else {
+        triggerHapticPattern(35);
+      }
       showToast(t(easterEggEnabled ? 'toast.easterEggOn' : 'toast.easterEggOff'), 1800);
     });
   }
@@ -8023,8 +8115,13 @@ window.addEventListener('pageshow', (e) => {
   }
 });
 
-// Visibility Wake Lock recovery (background tab / screen lock continues playback)
+// Visibility Wake Lock recovery & Android screen-off lookahead boost
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    engine.setBackgroundLookahead(true);
+    return;
+  }
+  engine.setBackgroundLookahead(false);
   if (document.visibilityState === 'visible') {
     if (engine.isPlaying) requestWakeLock();
     if (bandSync.isConnected && !bandSync.isLeader && bandSync.isLeaderPlaying) {
@@ -8155,6 +8252,7 @@ renderVolumeAndPower();
 renderStepMeterVisibility();
 renderStageRamp();
 renderStageLock();
+initMediaSessionHandlers();
 renderPlayState();
 try {
   if (typeof history.state?.syncUiDepth !== 'number') {

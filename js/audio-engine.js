@@ -11,7 +11,7 @@ const SILENT_WAV_DATA_URI =
 
 function createValidSilentWavBlobUrl() {
   const sampleRate = 8000;
-  const numSamples = 2000;
+  const numSamples = 16000;
   const buffer = new ArrayBuffer(44 + numSamples);
   const view = new DataView(buffer);
 
@@ -757,6 +757,13 @@ export class MetronomeEngine {
     return buffer;
   }
 
+  setBackgroundLookahead(isBackground) {
+    this.scheduleAheadTime = isBackground ? 1.8 : 0.14;
+    if (isBackground && this.isPlaying) {
+      this._scheduler();
+    }
+  }
+
   _startClock() {
     this._stopClock();
     try {
@@ -827,6 +834,7 @@ export class MetronomeEngine {
     this.lastScheduledBeatTime = -Infinity;
     this.pendingTransition = null;
     this.activeRamp = null;
+    this._startSilentIOSAudio();
 
     const beatDur = 60.0 / this.bpm;
     let absBeat = Number.isFinite(absoluteBeat) ? Math.round(absoluteBeat) : Math.round(startBeat);
@@ -1139,6 +1147,33 @@ export class MetronomeEngine {
 
   setEasterEggEnabled(enabled) {
     this.easterEggEnabled = Boolean(enabled);
+  }
+
+  playEasterEggFeedback(kind = 'unlock') {
+    if (!this.audioCtx || !this.masterGain) return false;
+    const ctx = this.audioCtx;
+    const now = ctx.currentTime + 0.005;
+    const notes =
+      kind === 'nudge5'
+        ? [880]
+        : kind === 'nudge6'
+        ? [1046.5]
+        : [987.77, 1318.51, 1567.98, 2093.0];
+    notes.forEach((freq, idx) => {
+      const t0 = now + idx * 0.048;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = kind.startsWith('nudge') ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(kind.startsWith('nudge') ? 0.14 : 0.24, t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + (kind.startsWith('nudge') ? 0.09 : 0.28));
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.3);
+    });
+    return true;
   }
 
   setAccentPower(power) {

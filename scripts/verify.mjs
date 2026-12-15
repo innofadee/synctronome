@@ -106,7 +106,13 @@ eng.audioCtx = {
 for (const k of ['music', 'verse', 'chorus', 'bridge', 'ending']) {
   assert.equal(eng.scheduleVoiceCueClip(k, 10.5), true, `Easter egg cue ${k} should schedule cleanly`);
 }
-assert.ok(scheduledNodes.length >= 15, 'Easter egg cues should synthesize Web Audio nodes');
+assert.equal(eng.playEasterEggFeedback('nudge5'), true);
+assert.equal(eng.playEasterEggFeedback('unlock'), true);
+assert.ok(scheduledNodes.length >= 20, 'Easter egg cues and feedback chime should synthesize Web Audio nodes');
+eng.setBackgroundLookahead(true);
+assert.equal(eng.scheduleAheadTime, 1.8);
+eng.setBackgroundLookahead(false);
+assert.equal(eng.scheduleAheadTime, 0.14);
 
 // 6. BandSyncClient profiles, 0ms calibration sync, and helper result routing
 memStore.clear();

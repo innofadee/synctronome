@@ -26,17 +26,19 @@ const { BT_QUICK_NAME_PRESETS, cleanAudioOutputLabel, isLikelyBluetoothLabel } =
   '../js/audio-device-detect.js'
 );
 const { BandSyncClient, loadOffsetProfiles } = await import('../js/band-sync.js');
+const { MetronomeEngine } = await import('../js/audio-engine.js');
 
 const html = readText('index.html');
 const appJs = readText('js/app.js');
 const swJs = readText('sw.js');
+const i18nSrc = readText('js/i18n.js');
 
 // 1. Every DOM ID referenced in js/app.js exists in index.html
 const domIds = [...new Set([...appJs.matchAll(/getElementById\(['"]([A-Za-z0-9_-]+)['"]\)/g)].map((m) => m[1]))];
 const missingDomIds = domIds.filter((id) => !html.includes(`id="${id}"`));
 assert.deepEqual(missingDomIds, [], `Missing DOM IDs in index.html: ${missingDomIds.join(', ')}`);
 
-// 2. Every i18n key used in HTML/app.js is defined in both en and zh-HK
+// 2. Every i18n key used in HTML/app.js is defined in both en and zh-HK, plus terminology consistency
 const htmlI18nKeys = [
   ...html.matchAll(/data-i18n(?:-title|-placeholder|-aria)?=['"]([A-Za-z0-9_.-]+)['"]/g),
 ].map((m) => m[1]);
@@ -47,6 +49,14 @@ for (const lang of ['en', 'zh-HK']) {
   setActiveLanguagePref(lang);
   const missing = allI18nKeys.filter((k) => t(k) === k);
   assert.deepEqual(missing, [], `Missing ${lang} i18n keys: ${missing.join(', ')}`);
+  for (const k of allI18nKeys) {
+    const val = t(k);
+    assert.equal(/TweetHelp/i.test(val), false, `Legacy TweetHelp text in ${lang} "${k}": ${val}`);
+    if (lang === 'zh-HK') {
+      assert.equal(/校正/.test(val), false, `zh-HK key "${k}" uses 校正 instead of 校準: ${val}`);
+      assert.equal(/閃屏/.test(val), false, `zh-HK key "${k}" uses 閃屏 instead of 螢幕: ${val}`);
+    }
+  }
 }
 
 // 3. Every asset listed in sw.js exists on disk
@@ -64,7 +74,41 @@ assert.equal(cleanAudioOutputLabel('預設 - Sony WF-1000XM5'), 'Sony WF-1000XM5
 assert.equal(isLikelyBluetoothLabel('AirPods Pro'), true);
 assert.equal(isLikelyBluetoothLabel('MacBook Pro Speakers'), false);
 
-// 5. BandSyncClient profiles, 0ms calibration sync, and helper result routing
+// 5. MetronomeEngine temp mute, 200% boost clamp, and session easter egg cue synthesis
+const eng = new MetronomeEngine();
+eng.setVolume(2.0);
+assert.equal(eng.volume, 2);
+eng.setVolume(3.5);
+assert.equal(eng.volume, 2);
+eng.setMuted(true);
+assert.equal(eng.muted, true);
+assert.equal(eng.easterEggEnabled, false);
+eng.setEasterEggEnabled(true);
+assert.equal(eng.easterEggEnabled, true);
+const scheduledNodes = [];
+const mockGain = { connect() {} };
+const mockOsc = () => ({
+  type: 'sine',
+  frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+  connect() {},
+  start() {
+    scheduledNodes.push('osc');
+  },
+  stop() {},
+});
+eng.masterGain = mockGain;
+eng.audioCtx = {
+  currentTime: 10,
+  createOscillator: mockOsc,
+  createBiquadFilter: () => ({ type: 'bandpass', Q: { value: 1 }, frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }),
+  createGain: () => ({ gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }),
+};
+for (const k of ['music', 'verse', 'chorus', 'bridge', 'ending']) {
+  assert.equal(eng.scheduleVoiceCueClip(k, 10.5), true, `Easter egg cue ${k} should schedule cleanly`);
+}
+assert.ok(scheduledNodes.length >= 15, 'Easter egg cues should synthesize Web Audio nodes');
+
+// 6. BandSyncClient profiles, 0ms calibration sync, and helper result routing
 memStore.clear();
 const initialStore = loadOffsetProfiles();
 assert.deepEqual(initialStore, { activeId: '', profiles: [] });

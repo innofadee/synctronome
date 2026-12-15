@@ -443,6 +443,8 @@ export class MetronomeEngine {
     this.patternId = 'quarter';
     this.sound = 'woodblock';
     this.volume = 0.85;
+    this.muted = false;
+    this.easterEggEnabled = false;
     // 0.0 (flat dynamics) to 1.0 (maximum strong-accent punch)
     this.accentPower = 0.7;
     // Automatically subtract browser-reported hardware audio output latency
@@ -506,17 +508,29 @@ export class MetronomeEngine {
       });
 
       this.masterGain = this.audioCtx.createGain();
-      this.masterGain.gain.value = this.volume;
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
 
       const compressor = this.audioCtx.createDynamicsCompressor();
-      compressor.threshold.value = -5;
+      compressor.threshold.value = -8;
       compressor.knee.value = 10;
-      compressor.ratio.value = 6;
+      compressor.ratio.value = 4;
       compressor.attack.value = 0.002;
-      compressor.release.value = 0.05;
+      compressor.release.value = 0.06;
+
+      // Soft-clipping waveshaper limiter protects Bluetooth/speaker output when volume > 100%
+      const limiter = this.audioCtx.createWaveShaper();
+      const curveLen = 1024;
+      const curve = new Float32Array(curveLen);
+      for (let i = 0; i < curveLen; i++) {
+        const x = (i * 2) / (curveLen - 1) - 1;
+        curve[i] = Math.tanh(x * 1.15) / Math.tanh(1.15);
+      }
+      limiter.curve = curve;
+      limiter.oversample = '2x';
 
       this.masterGain.connect(compressor);
-      compressor.connect(this.audioCtx.destination);
+      compressor.connect(limiter);
+      limiter.connect(this.audioCtx.destination);
 
       this.noiseBuffer = this._createNoiseBuffer(this.audioCtx);
       if (this._preferredSinkId && typeof this.audioCtx.setSinkId === 'function') {
@@ -1100,14 +1114,31 @@ export class MetronomeEngine {
   }
 
   setVolume(vol) {
-    this.volume = Math.max(0, Math.min(1, vol));
+    this.volume = Math.max(0, Math.min(2, vol));
     if (this.masterGain && this.audioCtx) {
+      const target = this.muted ? 0 : this.volume;
       this.masterGain.gain.setTargetAtTime(
-        this.volume,
+        target,
         this.audioCtx.currentTime,
         0.015
       );
     }
+  }
+
+  setMuted(muted) {
+    this.muted = Boolean(muted);
+    if (this.masterGain && this.audioCtx) {
+      const target = this.muted ? 0 : this.volume;
+      this.masterGain.gain.setTargetAtTime(
+        target,
+        this.audioCtx.currentTime,
+        0.012
+      );
+    }
+  }
+
+  setEasterEggEnabled(enabled) {
+    this.easterEggEnabled = Boolean(enabled);
   }
 
   setAccentPower(power) {
@@ -1213,7 +1244,148 @@ export class MetronomeEngine {
     return loadPromise;
   }
 
+  _scheduleEasterEggCue(key, audioTime) {
+    if (!this.audioCtx || !this.masterGain) return false;
+    const ctx = this.audioCtx;
+    const at = Math.max(ctx.currentTime + 0.004, audioTime);
+
+    if (key === 'music') {
+      // Magic Dust: shimmering celesta-like sparkle cascade
+      const notes = [1046.5, 1318.51, 1567.98, 2093.0, 2637.02, 3135.96];
+      notes.forEach((freq, idx) => {
+        const t0 = at + idx * 0.042;
+        const osc = ctx.createOscillator();
+        const shimmer = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t0);
+        shimmer.type = 'triangle';
+        shimmer.frequency.setValueAtTime(freq * 2, t0);
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(0.28 / (1 + idx * 0.15), t0 + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.42);
+        osc.connect(g);
+        shimmer.connect(g);
+        g.connect(this.masterGain);
+        osc.start(t0);
+        shimmer.start(t0);
+        osc.stop(t0 + 0.44);
+        shimmer.stop(t0 + 0.44);
+      });
+      return true;
+    }
+
+    if (key === 'verse') {
+      // "Bello!" playful high-pitched formant vowel glide
+      const playSyllable = (t0, dur, f0Start, f0End, f1Start, f1End, f2Val) => {
+        const src = ctx.createOscillator();
+        src.type = 'sawtooth';
+        src.frequency.setValueAtTime(f0Start, t0);
+        src.frequency.exponentialRampToValueAtTime(f0End, t0 + dur * 0.85);
+
+        const formant1 = ctx.createBiquadFilter();
+        formant1.type = 'bandpass';
+        formant1.Q.value = 5.5;
+        formant1.frequency.setValueAtTime(f1Start, t0);
+        formant1.frequency.exponentialRampToValueAtTime(f1End, t0 + dur * 0.85);
+
+        const formant2 = ctx.createBiquadFilter();
+        formant2.type = 'bandpass';
+        formant2.Q.value = 6;
+        formant2.frequency.setValueAtTime(f2Val, t0);
+
+        const amp = ctx.createGain();
+        amp.gain.setValueAtTime(0.0001, t0);
+        amp.gain.linearRampToValueAtTime(0.95, t0 + 0.018);
+        amp.gain.setValueAtTime(0.85, t0 + dur * 0.65);
+        amp.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+        src.connect(formant1);
+        src.connect(formant2);
+        formant1.connect(amp);
+        formant2.connect(amp);
+        amp.connect(this.masterGain);
+        src.start(t0);
+        src.stop(t0 + dur + 0.02);
+      };
+      // "Be-" -> "-llo!"
+      playSyllable(at, 0.13, 390, 460, 520, 660, 1950);
+      playSyllable(at + 0.12, 0.28, 480, 620, 620, 510, 1080);
+      return true;
+    }
+
+    if (key === 'chorus') {
+      // 8-bit Coin: crisp retro square B5 -> E6
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(987.77, at);
+      osc.frequency.setValueAtTime(1318.51, at + 0.075);
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.linearRampToValueAtTime(0.32, at + 0.005);
+      g.gain.setValueAtTime(0.3, at + 0.085);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + 0.42);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(at);
+      osc.stop(at + 0.44);
+      return true;
+    }
+
+    if (key === 'bridge') {
+      // 8-bit Jump: classic upward square pitch sweep
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(220, at);
+      osc.frequency.exponentialRampToValueAtTime(880, at + 0.22);
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.linearRampToValueAtTime(0.32, at + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + 0.25);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(at);
+      osc.stop(at + 0.27);
+      return true;
+    }
+
+    if (key === 'ending') {
+      // 8-bit Pass: triumphant ascending stage-clear arpeggio
+      const arp = [
+        [523.25, 0, 0.085],
+        [659.25, 0.08, 0.085],
+        [783.99, 0.16, 0.085],
+        [1046.5, 0.24, 0.09],
+        [783.99, 0.34, 0.08],
+        [1046.5, 0.42, 0.34],
+      ];
+      arp.forEach(([freq, offset, dur]) => {
+        const t0 = at + offset;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(freq, t0);
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(0.28, t0 + 0.005);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(t0);
+        osc.stop(t0 + dur + 0.02);
+      });
+      return true;
+    }
+
+    return false;
+  }
+
   scheduleVoiceCueClip(key, audioTime, maxDurSec = 1.2) {
+    if (
+      this.easterEggEnabled &&
+      this._scheduleEasterEggCue(String(key), audioTime)
+    ) {
+      return true;
+    }
     const packKey = this._getCuePackKey(this.voiceCueGender, this.voiceCueLang);
     const entry = this._voiceCueCache.get(packKey)?.get(String(key));
     if (!entry || !this.audioCtx || !this.masterGain) return false;
@@ -1239,7 +1411,9 @@ export class MetronomeEngine {
   }
 
   async playImmediateVoiceCue(key, targetAudioTime = null) {
-    await this.preloadVoiceCues(this.voiceCueGender, this.voiceCueLang);
+    if (!this.easterEggEnabled) {
+      await this.preloadVoiceCues(this.voiceCueGender, this.voiceCueLang);
+    }
     if (!this.audioCtx) return false;
     const at = Number.isFinite(targetAudioTime)
       ? Math.max(this.audioCtx.currentTime + 0.01, targetAudioTime)

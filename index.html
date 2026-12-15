@@ -136,6 +136,14 @@
         <div class="status-row">
           <span class="tempo-marking" id="tempoMarking">ALLEGRO</span>
           <button class="sync-badge" id="syncStatusBadge" type="button" aria-label="Open BandRoom Settings" hidden>LEADER · ABCD</button>
+          <button class="temp-mute-btn" id="mainMuteBtn" type="button" aria-pressed="false" data-i18n-aria="mute.aria">
+            <svg class="icon-xs temp-mute-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <line x1="23" y1="9" x2="17" y2="15"></line>
+              <line x1="17" y1="9" x2="23" y2="15"></line>
+            </svg>
+            <span class="temp-mute-label" id="mainMuteLabel" data-i18n="mute.off">MUTE</span>
+          </button>
         </div>
 
         <div class="bpm-hero-row" id="bpmHeroRow">
@@ -238,6 +246,15 @@
             <span class="stage-bpm-value" id="stageBpmValue">120</span>
             <span class="stage-tempo-marking" id="stageTempoMarking">Allegro</span>
           </div>
+        </button>
+
+        <button class="temp-mute-btn temp-mute-btn--stage" id="stageMuteBtn" type="button" aria-pressed="false" data-i18n-aria="mute.aria">
+          <svg class="icon-xs temp-mute-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          </svg>
+          <span class="temp-mute-label" id="stageMuteLabel" data-i18n="mute.off">MUTE</span>
         </button>
 
         <div class="stage-info-cols">
@@ -442,144 +459,190 @@
       </div>
 
       <div class="sheet-body">
-        <!-- Language -->
-        <div class="sheet-group">
-          <label class="sheet-label" data-i18n="settings.language">LANGUAGE / 語言</label>
-          <div class="segment-group segment-group--lg" id="langGroup" role="group" aria-label="Language">
-            <button class="segment-btn is-active" type="button" data-lang="auto" data-i18n="lang.auto">Auto</button>
-            <button class="segment-btn" type="button" data-lang="en">English</button>
-            <button class="segment-btn" type="button" data-lang="zh-HK">繁體中文</button>
+        <!-- 1. Audio & Stage Voice -->
+        <section class="setup-section-card" aria-labelledby="setupAudioHeading">
+          <div class="setup-section-head">
+            <span class="setup-section-title" id="setupAudioHeading" data-i18n="settings.sectionAudio">AUDIO &amp; STAGE VOICE</span>
           </div>
-        </div>
 
-        <!-- Volume -->
-        <div class="sheet-group">
-          <div class="sheet-row">
-            <label class="sheet-label" for="volumeSlider" data-i18n="settings.volume">VOLUME</label>
-            <span class="sheet-value" id="volumeValue">85%</span>
-          </div>
-          <input type="range" id="volumeSlider" class="bpm-slider" min="0" max="100" value="85" />
-        </div>
-
-        <!-- Accent Power -->
-        <div class="sheet-group">
-          <div class="sheet-row">
-            <label class="sheet-label" for="accentPowerSlider" data-i18n="settings.accentPower">ACCENT POWER (STRESS)</label>
-            <span class="sheet-value" id="accentPowerValue">70%</span>
-          </div>
-          <input type="range" id="accentPowerSlider" class="bpm-slider" min="0" max="100" value="70" />
-          <div class="slider-scale" aria-hidden="true">
-            <span data-i18n="settings.flat">Flat</span>
-            <span data-i18n="settings.balanced">Balanced</span>
-            <span data-i18n="settings.maxPunch">Max Punch</span>
-          </div>
-        </div>
-
-        <!-- Screen Flash -->
-        <div class="sheet-group">
-          <label class="sheet-label" data-i18n="settings.flash">SCREEN FLASH</label>
-          <div class="segment-group" id="flashModeGroup">
-            <button class="segment-btn is-active" type="button" data-flash="off" data-i18n="settings.flashOff">Off</button>
-            <button class="segment-btn" type="button" data-flash="accent" data-i18n="settings.flashAccent">Accent</button>
-            <button class="segment-btn" type="button" data-flash="all" data-i18n="settings.flashAll">All Beats</button>
-          </div>
-        </div>
-
-        <!-- Color Theme -->
-        <div class="sheet-group">
-          <label class="sheet-label" data-i18n="settings.theme">COLOR THEME</label>
-          <div class="theme-row" id="themeGroup">
-            <button class="theme-swatch is-active" type="button" data-theme="amber">
-              <span class="swatch-dot" style="background: #f59e0b"></span>
-              <span data-i18n="settings.themeAmber">Amber</span>
-            </button>
-            <button class="theme-swatch" type="button" data-theme="cyan">
-              <span class="swatch-dot" style="background: #06b6d4"></span>
-              <span data-i18n="settings.themeCyan">Cyan</span>
-            </button>
-            <button class="theme-swatch" type="button" data-theme="crimson">
-              <span class="swatch-dot" style="background: #ef4444"></span>
-              <span data-i18n="settings.themeCrimson">Crimson</span>
-            </button>
-            <button class="theme-swatch" type="button" data-theme="mint">
-              <span class="swatch-dot" style="background: #10b981"></span>
-              <span data-i18n="settings.themeMint">Mint</span>
-            </button>
-            <button class="theme-swatch" type="button" data-theme="light">
-              <span class="swatch-dot swatch-dot--light" style="background: #f8fafc"></span>
-              <span data-i18n="settings.themeLight">Light</span>
-            </button>
-            <button class="theme-swatch" type="button" data-theme="catppuccin-latte">
-              <span class="swatch-dot swatch-dot--light" style="background: linear-gradient(135deg, #eff1f5 45%, #8839ef 55%)"></span>
-              <span>Latte</span>
-            </button>
-            <button class="theme-swatch" type="button" data-theme="catppuccin-frappe">
-              <span class="swatch-dot" style="background: linear-gradient(135deg, #303446 45%, #ef9f76 55%)"></span>
-              <span>Frappé</span>
-            </button>
-            <button class="theme-swatch" type="button" data-theme="catppuccin-macchiato">
-              <span class="swatch-dot" style="background: linear-gradient(135deg, #24273a 45%, #8aadf4 55%)"></span>
-              <span>Macchiato</span>
-            </button>
-            <button class="theme-swatch" type="button" data-theme="catppuccin-mocha">
-              <span class="swatch-dot" style="background: linear-gradient(135deg, #1e1e2e 45%, #cba6f7 55%)"></span>
-              <span>Mocha</span>
-            </button>
-            <div class="theme-custom-row">
-              <button class="theme-swatch theme-swatch--custom" id="customThemeBtn" type="button" data-theme="custom">
-                <span class="swatch-dot" id="customSwatchDot" style="background: #a855f7"></span>
-                <span data-i18n="settings.themeCustom">Auto Custom</span>
-              </button>
-              <span class="custom-color-hex" id="customAccentHex">#A855F7</span>
-              <button class="custom-mode-btn" id="customThemeModeBtn" type="button" aria-label="Toggle auto theme dark or light base">
-                Dark
-              </button>
-            </div>
-            <div class="spectrum-panel" id="customSpectrumPanel" hidden>
-              <div class="spectrum-pad" id="spectrumPad" role="slider" tabindex="0" aria-label="Color saturation and brightness spectrum">
-                <span class="spectrum-pad-thumb" id="spectrumPadThumb"></span>
-              </div>
-              <div class="spectrum-hue-bar" id="spectrumHueBar" role="slider" tabindex="0" aria-label="Color hue spectrum" aria-valuemin="0" aria-valuemax="360">
-                <span class="spectrum-hue-thumb" id="spectrumHueThumb"></span>
+          <!-- Volume -->
+          <div class="sheet-group">
+            <div class="sheet-row">
+              <label class="sheet-label" for="volumeSlider" data-i18n="settings.volume">VOLUME</label>
+              <div class="setup-value-actions">
+                <button class="tiny-reset-btn" id="volumeReset100Btn" type="button" data-i18n="settings.volumeReset100">100%</button>
+                <span class="sheet-value" id="volumeValue">85%</span>
               </div>
             </div>
+            <input type="range" id="volumeSlider" class="bpm-slider" min="0" max="200" value="85" />
+            <div class="slider-scale" aria-hidden="true">
+              <span>0%</span>
+              <span>100%</span>
+              <span data-i18n="settings.volumeBoostMax">200% Boost</span>
+            </div>
           </div>
-        </div>
 
-        <!-- Stage Voice Choice -->
-        <div class="sheet-group">
-          <div class="sheet-row">
-            <label class="sheet-label" data-i18n="settings.voice">STAGE VOICE</label>
-            <button class="tiny-reset-btn" id="previewCueBtn" type="button" data-i18n="settings.preview">Preview</button>
+          <!-- Accent Power -->
+          <div class="sheet-group">
+            <div class="sheet-row">
+              <label class="sheet-label" for="accentPowerSlider" data-i18n="settings.accentPower">ACCENT POWER (STRESS)</label>
+              <span class="sheet-value" id="accentPowerValue">70%</span>
+            </div>
+            <input type="range" id="accentPowerSlider" class="bpm-slider" min="0" max="100" value="70" />
+            <div class="slider-scale" aria-hidden="true">
+              <span data-i18n="settings.flat">Flat</span>
+              <span data-i18n="settings.balanced">Balanced</span>
+              <span data-i18n="settings.maxPunch">Max Punch</span>
+            </div>
           </div>
-          <div class="segment-group segment-group--lg" id="cueLangGroup" role="group" aria-label="Cue Voice Language">
-            <button class="segment-btn is-active" type="button" data-cue-lang="auto" data-i18n="settings.voiceLangAuto">Auto</button>
-            <button class="segment-btn" type="button" data-cue-lang="en" data-i18n="settings.voiceLangEn">English</button>
-            <button class="segment-btn" type="button" data-cue-lang="zh-HK" data-i18n="settings.voiceLangYue">廣東話</button>
-          </div>
-          <div class="segment-group segment-group--2 segment-group--lg" id="cueVoiceGroup" role="group" aria-label="Cue Voice Gender">
-            <button class="segment-btn" type="button" data-cue-voice="female" data-i18n="settings.voiceFemale">Female</button>
-            <button class="segment-btn is-active" type="button" data-cue-voice="male" data-i18n="settings.voiceMale">Male</button>
-          </div>
-          <div class="sheet-desc" data-i18n="settings.voiceDesc">Select voice here. Turn &quot;Cues: On / Off&quot; anytime inside Stage Mode&#39;s top bar.</div>
-        </div>
 
-        <!-- Wake Lock -->
-        <div class="sheet-group sheet-toggle-row">
-          <div>
-            <div class="sheet-label" data-i18n="settings.keepAwake">KEEP SCREEN AWAKE</div>
-            <div class="sheet-desc" data-i18n="settings.keepAwakeDesc">Prevent auto-lock while playing</div>
+          <!-- Stage Voice Choice -->
+          <div class="sheet-group">
+            <div class="sheet-row">
+              <label class="sheet-label" data-i18n="settings.voice">STAGE VOICE</label>
+              <button class="tiny-reset-btn" id="previewCueBtn" type="button" data-i18n="settings.preview">Preview</button>
+            </div>
+            <div class="segment-group segment-group--lg" id="cueLangGroup" role="group" aria-label="Cue Voice Language">
+              <button class="segment-btn is-active" type="button" data-cue-lang="auto" data-i18n="settings.voiceLangAuto">Auto</button>
+              <button class="segment-btn" type="button" data-cue-lang="en" data-i18n="settings.voiceLangEn">English</button>
+              <button class="segment-btn" type="button" data-cue-lang="zh-HK" data-i18n="settings.voiceLangYue">廣東話</button>
+            </div>
+            <div class="segment-group segment-group--2 segment-group--lg" id="cueVoiceGroup" role="group" aria-label="Cue Voice Gender">
+              <button class="segment-btn" type="button" data-cue-voice="female" data-i18n="settings.voiceFemale">Female</button>
+              <button class="segment-btn is-active" type="button" data-cue-voice="male" data-i18n="settings.voiceMale">Male</button>
+            </div>
+            <div class="sheet-desc" data-i18n="settings.voiceDesc">Select voice here. Turn &quot;Cues: On / Off&quot; anytime inside Stage Mode&#39;s top bar.</div>
           </div>
-          <label class="switch">
-            <input type="checkbox" id="wakeLockToggle" checked />
-            <span class="switch-track"></span>
-          </label>
-        </div>
 
-        <div class="sheet-credit">
+          <!-- Session Easter Egg Cue Pack (unlocked via 7-tap on footer version) -->
+          <div class="sheet-group sheet-toggle-row" id="easterEggRow" hidden>
+            <div>
+              <div class="sheet-label" data-i18n="settings.easterEggTitle">EASTER EGG CUES</div>
+              <div class="sheet-desc" data-i18n="settings.easterEggDesc">Turns Stage Cue buttons into Magic Dust, Bello!, Coin, Jump &amp; Pass (resets next launch)</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="easterEggToggle" />
+              <span class="switch-track"></span>
+            </label>
+          </div>
+        </section>
+
+        <!-- 2. Visuals & Display -->
+        <section class="setup-section-card" aria-labelledby="setupVisualsHeading">
+          <div class="setup-section-head">
+            <span class="setup-section-title" id="setupVisualsHeading" data-i18n="settings.sectionVisuals">VISUALS &amp; DISPLAY</span>
+          </div>
+
+          <!-- Screen Flash -->
+          <div class="sheet-group">
+            <label class="sheet-label" data-i18n="settings.flash">SCREEN FLASH</label>
+            <div class="segment-group" id="flashModeGroup">
+              <button class="segment-btn is-active" type="button" data-flash="off" data-i18n="settings.flashOff">Off</button>
+              <button class="segment-btn" type="button" data-flash="accent" data-i18n="settings.flashAccent">Accent</button>
+              <button class="segment-btn" type="button" data-flash="all" data-i18n="settings.flashAll">All Beats</button>
+            </div>
+          </div>
+
+          <!-- Wake Lock -->
+          <div class="sheet-group sheet-toggle-row">
+            <div>
+              <div class="sheet-label" data-i18n="settings.keepAwake">KEEP SCREEN AWAKE</div>
+              <div class="sheet-desc" data-i18n="settings.keepAwakeDesc">Prevent auto-lock while playing</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="wakeLockToggle" checked />
+              <span class="switch-track"></span>
+            </label>
+          </div>
+
+          <!-- Color Theme -->
+          <div class="sheet-group">
+            <div class="sheet-row">
+              <label class="sheet-label" data-i18n="settings.theme">COLOR THEME</label>
+              <button class="tiny-reset-btn" id="moreThemesToggleBtn" type="button" aria-expanded="false" data-i18n="settings.moreThemes">More Themes</button>
+            </div>
+            <div class="theme-row" id="themeGroup">
+              <button class="theme-swatch is-active" type="button" data-theme="amber">
+                <span class="swatch-dot" style="background: #f59e0b"></span>
+                <span data-i18n="settings.themeAmber">Amber</span>
+              </button>
+              <button class="theme-swatch" type="button" data-theme="cyan">
+                <span class="swatch-dot" style="background: #06b6d4"></span>
+                <span data-i18n="settings.themeCyan">Cyan</span>
+              </button>
+              <button class="theme-swatch" type="button" data-theme="crimson">
+                <span class="swatch-dot" style="background: #ef4444"></span>
+                <span data-i18n="settings.themeCrimson">Crimson</span>
+              </button>
+              <button class="theme-swatch" type="button" data-theme="mint">
+                <span class="swatch-dot" style="background: #10b981"></span>
+                <span data-i18n="settings.themeMint">Mint</span>
+              </button>
+              <button class="theme-swatch" type="button" data-theme="light">
+                <span class="swatch-dot swatch-dot--light" style="background: #f8fafc"></span>
+                <span data-i18n="settings.themeLight">Light</span>
+              </button>
+              <div class="theme-more-wrap" id="moreThemesWrap" hidden>
+                <button class="theme-swatch" type="button" data-theme="catppuccin-latte">
+                  <span class="swatch-dot swatch-dot--light" style="background: linear-gradient(135deg, #eff1f5 45%, #8839ef 55%)"></span>
+                  <span>Latte</span>
+                </button>
+                <button class="theme-swatch" type="button" data-theme="catppuccin-frappe">
+                  <span class="swatch-dot" style="background: linear-gradient(135deg, #303446 45%, #ef9f76 55%)"></span>
+                  <span>Frappé</span>
+                </button>
+                <button class="theme-swatch" type="button" data-theme="catppuccin-macchiato">
+                  <span class="swatch-dot" style="background: linear-gradient(135deg, #24273a 45%, #8aadf4 55%)"></span>
+                  <span>Macchiato</span>
+                </button>
+                <button class="theme-swatch" type="button" data-theme="catppuccin-mocha">
+                  <span class="swatch-dot" style="background: linear-gradient(135deg, #1e1e2e 45%, #cba6f7 55%)"></span>
+                  <span>Mocha</span>
+                </button>
+                <div class="theme-custom-row">
+                  <button class="theme-swatch theme-swatch--custom" id="customThemeBtn" type="button" data-theme="custom">
+                    <span class="swatch-dot" id="customSwatchDot" style="background: #a855f7"></span>
+                    <span data-i18n="settings.themeCustom">Auto Custom</span>
+                  </button>
+                  <span class="custom-color-hex" id="customAccentHex">#A855F7</span>
+                  <button class="custom-mode-btn" id="customThemeModeBtn" type="button" aria-label="Toggle auto theme dark or light base">
+                    Dark
+                  </button>
+                </div>
+                <div class="spectrum-panel" id="customSpectrumPanel" hidden>
+                  <div class="spectrum-pad" id="spectrumPad" role="slider" tabindex="0" aria-label="Color saturation and brightness spectrum">
+                    <span class="spectrum-pad-thumb" id="spectrumPadThumb"></span>
+                  </div>
+                  <div class="spectrum-hue-bar" id="spectrumHueBar" role="slider" tabindex="0" aria-label="Color hue spectrum" aria-valuemin="0" aria-valuemax="360">
+                    <span class="spectrum-hue-thumb" id="spectrumHueThumb"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. General -->
+        <section class="setup-section-card" aria-labelledby="setupGeneralHeading">
+          <div class="setup-section-head">
+            <span class="setup-section-title" id="setupGeneralHeading" data-i18n="settings.sectionGeneral">GENERAL</span>
+          </div>
+
+          <!-- Language -->
+          <div class="sheet-group">
+            <label class="sheet-label" data-i18n="settings.language">LANGUAGE / 語言</label>
+            <div class="segment-group segment-group--lg" id="langGroup" role="group" aria-label="Language">
+              <button class="segment-btn is-active" type="button" data-lang="auto" data-i18n="lang.auto">Auto</button>
+              <button class="segment-btn" type="button" data-lang="en">English</button>
+              <button class="segment-btn" type="button" data-lang="zh-HK">繁體中文</button>
+            </div>
+          </div>
+        </section>
+
+        <button class="sheet-credit sheet-credit-btn" id="creditEasterEggTrigger" type="button">
           <img class="credit-logo" src="./icons/icon.svg" alt="" width="18" height="18" />
-          <span>Synctronome <span id="creditVersionText">v4.2.1</span> · by innofadee</span>
-        </div>
+          <span>Synctronome <span id="creditVersionText">v4.2.4</span> · by innofadee</span>
+        </button>
       </div>
     </div>
   </div>
@@ -688,9 +751,9 @@
         <!-- Dedicated TweetHelp Helper Page (opened via #help=CODE) -->
         <section class="sync-rundown-section tweet-helper-panel" id="tweetHelperPanel" hidden>
           <div class="helper-hero">
-            <span class="tweet-guide-badge" data-i18n="helper.badge">TWEETHELP · HELPER</span>
+            <span class="tweet-guide-badge" data-i18n="helper.badge">TWEETSYNC · HELPER</span>
             <h3 class="helper-title" data-i18n="helper.title">Help Calibrate a Friend's Bluetooth</h3>
-            <p class="sync-note" id="helperSubtitle" data-i18n="helper.subtitle">
+            <p class="sync-note" data-i18n="helper.subtitle" id="helperSubtitle">
               Lend your phone's speaker and mic for ~3.5 seconds so your friend can measure their Bluetooth earbud delay.
             </p>
           </div>
@@ -802,6 +865,9 @@
                 <p class="sync-note" data-i18n="helper.step3">Tap Start Listening below (~3.5s) and keep quiet until finished.</p>
               </div>
             </div>
+            <p class="sync-note airpods-ear-hint" data-i18n="band.airpodsEarHint">
+              AirPods tip: removing even 1 earbud can auto-pause audio. Temporarily turn off Automatic Ear Detection in iPhone Bluetooth settings if needed.
+            </p>
 
             <div class="leader-bt-reminder leader-bt-reminder--done" id="helperDoneCard" hidden>
               <p class="sync-note leader-bt-reminder-text" id="helperDoneText"></p>
@@ -1018,6 +1084,9 @@
                 <span class="bt-cal-step-pill"><b>2</b> <span id="btSvgStep2" data-i18n="band.step2MyBtPill">Friend on Speaker</span></span>
                 <span class="bt-cal-step-pill"><b>3</b> <span id="btSvgStep3" data-i18n="band.step3Pill">Hold 1–3 cm</span></span>
               </div>
+              <p class="sync-note airpods-ear-hint" id="hostAirpodsEarHint" data-i18n="band.airpodsEarHint">
+                AirPods tip: removing even 1 earbud can auto-pause audio. Temporarily turn off Automatic Ear Detection in iPhone Bluetooth settings if needed.
+              </p>
             </div>
             <button class="primary-pill-btn primary-pill-btn--full" id="btAutoCalBtn" type="button">
               Use Friend's Mic · Sync My BT

@@ -42,7 +42,7 @@ import {
   tSoundTag,
 } from './i18n.js';
 
-const APP_VERSION = 'v4.2.3';
+const APP_VERSION = 'v4.2.4';
 const RAMP_BAR_OPTIONS = [0, 1, 2, 3, 4, 5, 6, 8];
 const STORAGE_KEY = 'synctronome:v2';
 
@@ -326,7 +326,7 @@ function loadState() {
       ...defaults,
       accents: defaults.accents.slice(),
       sound: SOUND_NAME_MAP[p.sound] ? p.sound : defaults.sound,
-      volume: Math.max(0, Math.min(100, Math.round(Number(p.volume ?? defaults.volume)))),
+      volume: Math.max(0, Math.min(200, Math.round(Number(p.volume ?? defaults.volume)))),
       accentPower: Math.max(
         0,
         Math.min(100, Math.round(Number(p.accentPower ?? defaults.accentPower)))
@@ -405,6 +405,8 @@ const stepMeterEl = document.getElementById('stepMeter');
 const toggleStepMeterBtn = document.getElementById('toggleStepMeterBtn');
 const tempoMarking = document.getElementById('tempoMarking');
 const syncStatusBadge = document.getElementById('syncStatusBadge');
+const mainMuteBtn = document.getElementById('mainMuteBtn');
+const mainMuteLabel = document.getElementById('mainMuteLabel');
 const bpmHeroRow = document.getElementById('bpmHeroRow');
 const bpmDisplayWrap = document.getElementById('bpmDisplayWrap');
 const bpmValue = document.getElementById('bpmValue');
@@ -426,6 +428,8 @@ const playBtnLabel = document.getElementById('playBtnLabel');
 const stageLockBtn = document.getElementById('stageLockBtn');
 const stageModeEl = document.getElementById('stageMode');
 const stageBpmTrigger = document.getElementById('stageBpmTrigger');
+const stageMuteBtn = document.getElementById('stageMuteBtn');
+const stageMuteLabel = document.getElementById('stageMuteLabel');
 const stageBpmValue = document.getElementById('stageBpmValue');
 const stageTempoMarking = document.getElementById('stageTempoMarking');
 const stageTsValue = document.getElementById('stageTsValue');
@@ -498,6 +502,7 @@ const qrScannerVideo = document.getElementById('qrScannerVideo');
 const qrScannerStatus = document.getElementById('qrScannerStatus');
 const volumeSlider = document.getElementById('volumeSlider');
 const volumeValue = document.getElementById('volumeValue');
+const volumeReset100Btn = document.getElementById('volumeReset100Btn');
 const accentPowerSlider = document.getElementById('accentPowerSlider');
 const accentPowerValue = document.getElementById('accentPowerValue');
 const flashModeButtons = document.querySelectorAll('#flashModeGroup .segment-btn');
@@ -507,6 +512,8 @@ const cueVoiceButtons = document.querySelectorAll('#cueVoiceGroup [data-cue-voic
 const previewCueBtn = document.getElementById('previewCueBtn');
 const langButtons = document.querySelectorAll('#langGroup [data-lang]');
 const themeButtons = document.querySelectorAll('#themeGroup .theme-swatch');
+const moreThemesToggleBtn = document.getElementById('moreThemesToggleBtn');
+const moreThemesWrap = document.getElementById('moreThemesWrap');
 const customSwatchDot = document.getElementById('customSwatchDot');
 const customAccentHex = document.getElementById('customAccentHex');
 const customThemeModeBtn = document.getElementById('customThemeModeBtn');
@@ -516,6 +523,9 @@ const spectrumPadThumb = document.getElementById('spectrumPadThumb');
 const spectrumHueBar = document.getElementById('spectrumHueBar');
 const spectrumHueThumb = document.getElementById('spectrumHueThumb');
 const wakeLockToggle = document.getElementById('wakeLockToggle');
+const easterEggRow = document.getElementById('easterEggRow');
+const easterEggToggle = document.getElementById('easterEggToggle');
+const creditEasterEggTrigger = document.getElementById('creditEasterEggTrigger');
 
 // Rhythm Sheet
 const rhythmBackdrop = document.getElementById('rhythmBackdrop');
@@ -749,6 +759,14 @@ const TWEETSYNC_GUIDE_SEEN_KEY = 'synctronome:tweetSyncGuideSeen';
 let setlistSyncDebounceId = null;
 const SHEET_BACKDROPS = [settingsBackdrop, rhythmBackdrop, setlistBackdrop, syncBackdrop];
 let uiHistoryStack = [];
+let committedHistoryDepth = 0;
+let historyReconcileScheduled = false;
+let ignoringHistoryPopCount = 0;
+let isTempMuted = false;
+let easterEggUnlocked = false;
+let easterEggEnabled = false;
+let creditTapCount = 0;
+let creditTapResetTimer = null;
 const initRgb = hexToRgb(state.customAccent);
 let customHsv = rgbToHsv(initRgb.r, initRgb.g, initRgb.b);
 
@@ -833,28 +851,53 @@ function updateSliderFill(slider) {
   slider.style.background = `linear-gradient(90deg, var(--accent) 0%, var(--accent) ${pct}%, var(--surface-elevated) ${pct}%)`;
 }
 
+function scheduleHistoryReconcile() {
+  if (historyReconcileScheduled) return;
+  historyReconcileScheduled = true;
+  queueMicrotask(() => {
+    historyReconcileScheduled = false;
+    const targetDepth = uiHistoryStack.length;
+    if (targetDepth > committedHistoryDepth) {
+      while (committedHistoryDepth < targetDepth) {
+        committedHistoryDepth += 1;
+        try {
+          history.pushState({ syncUiDepth: committedHistoryDepth }, '');
+        } catch {
+          // ignore
+        }
+      }
+    } else if (targetDepth < committedHistoryDepth) {
+      const browserDepth =
+        typeof history.state?.syncUiDepth === 'number'
+          ? history.state.syncUiDepth
+          : committedHistoryDepth;
+      const safeSteps = Math.min(
+        committedHistoryDepth - targetDepth,
+        Math.max(0, browserDepth - targetDepth)
+      );
+      committedHistoryDepth = targetDepth;
+      if (safeSteps > 0) {
+        ignoringHistoryPopCount += 1;
+        try {
+          history.go(-safeSteps);
+        } catch {
+          ignoringHistoryPopCount = Math.max(0, ignoringHistoryPopCount - 1);
+        }
+      }
+    }
+  });
+}
+
 function pushUiHistory(layer) {
   uiHistoryStack.push(layer);
-  try {
-    history.pushState({ syncUiDepth: uiHistoryStack.length }, '');
-  } catch {
-    // ignore
-  }
+  scheduleHistoryReconcile();
 }
 
 function popUiHistoryTo(layer) {
   const idx = uiHistoryStack.lastIndexOf(layer);
   if (idx === -1) return;
-  const steps = uiHistoryStack.length - idx;
   uiHistoryStack.length = idx;
-  const currentDepth = history.state?.syncUiDepth ?? 0;
-  if (currentDepth > idx && steps > 0) {
-    try {
-      history.go(-steps);
-    } catch {
-      // ignore
-    }
-  }
+  scheduleHistoryReconcile();
 }
 
 function openSheet(backdropEl) {
@@ -1037,6 +1080,7 @@ async function playTapTestSequence() {
     return;
   }
   stopSyncCheckSequence();
+  ensureUnmutedForAudioAction();
   engine.unlockAudio();
   const ok = await engine.ensureRunning(160);
   if (!ok) {
@@ -1087,6 +1131,7 @@ async function playSyncCheckSequence(
   { isLoop = false } = {}
 ) {
   stopSyncCheckSequence();
+  ensureUnmutedForAudioAction();
   engine.unlockAudio();
   await engine.ensureRunning(160);
   if (isLoop) {
@@ -1131,6 +1176,12 @@ async function playSyncCheckSequence(
 }
 
 function handleAudioStateChange(audioState) {
+  if (
+    (audioState === 'suspended' || audioState === 'interrupted') &&
+    (isCalibrating || leaderBtCalPendingTargetId)
+  ) {
+    showToast(t('band.airpodsPausedWarn'), 4200);
+  }
   if (
     audioState === 'running' &&
     bandSync.isConnected &&
@@ -1474,6 +1525,7 @@ const bandSync = new BandSyncClient({
     }
   },
   onCalibrationRequest: async ({ masterTimes }) => {
+    ensureUnmutedForAudioAction();
     engine.unlockAudio();
     await engine.ensureRunning(150);
     const leaderOffsetMs = bandSync.latencyOffsetMs;
@@ -1494,6 +1546,7 @@ const bandSync = new BandSyncClient({
       showToast(t('band.audioSuspendedFollowerToast'), 3500);
       return;
     }
+    ensureUnmutedForAudioAction();
     const valid = localPerfTimes.filter((t) => typeof t === 'number');
     if (valid.length > 0) {
       if (mode !== 'speaker') {
@@ -1612,6 +1665,7 @@ const bandSync = new BandSyncClient({
   onLeaderBtCalChirps: async ({ localPerfTimes, fromPeerId, fromName }) => {
     if (!bandSync.isConnected || !bandSync.isLeader) return;
     if (leaderBtCalPendingTargetId && fromPeerId !== leaderBtCalPendingTargetId) return;
+    ensureUnmutedForAudioAction();
     engine.unlockAudio();
     const running = await engine.ensureRunning(500);
     if (!running) {
@@ -1876,6 +1930,69 @@ function renderCustomThemeControls() {
   }
 }
 
+function renderTempMute() {
+  const label = isTempMuted ? t('mute.on') : t('mute.off');
+  [
+    [mainMuteBtn, mainMuteLabel],
+    [stageMuteBtn, stageMuteLabel],
+  ].forEach(([btn, lbl]) => {
+    if (btn) {
+      btn.classList.toggle('is-muted', isTempMuted);
+      btn.setAttribute('aria-pressed', String(isTempMuted));
+    }
+    if (lbl) {
+      lbl.textContent = label;
+    }
+  });
+}
+
+function setTempMuted(muted, { showFeedback = false } = {}) {
+  const next = Boolean(muted);
+  if (next === isTempMuted) return;
+  isTempMuted = next;
+  engine.setMuted(isTempMuted);
+  renderTempMute();
+  if (showFeedback) {
+    showToast(t(isTempMuted ? 'mute.mutedToast' : 'mute.unmutedToast'), 1800);
+  }
+}
+
+function ensureUnmutedForAudioAction() {
+  if (!isTempMuted) return;
+  setTempMuted(false);
+  showToast(t('mute.autoUnmutedToast'), 1800);
+}
+
+function triggerHapticPattern(pattern) {
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try {
+      navigator.vibrate(pattern);
+    } catch {
+      // ignore unsupported vibration errors
+    }
+  }
+}
+
+function applyEasterEggState(enabled) {
+  easterEggEnabled = Boolean(enabled);
+  engine.setEasterEggEnabled(easterEggEnabled);
+  if (easterEggRow) {
+    easterEggRow.hidden = !easterEggUnlocked;
+  }
+  if (easterEggToggle) {
+    easterEggToggle.checked = easterEggEnabled;
+  }
+  if (stageLiveCueButtons && stageLiveCueButtons.length > 0) {
+    stageLiveCueButtons.forEach((btn) => {
+      const key = btn.dataset.liveCue;
+      const titleEl = btn.querySelector('.stage-cue-pad-title');
+      btn.classList.toggle('is-easter-egg', easterEggEnabled);
+      if (!key || !titleEl) return;
+      titleEl.textContent = easterEggEnabled ? t(`easter.${key}`) : t(`cue.${key}`);
+    });
+  }
+}
+
 function applyLanguage(pref = state.language) {
   const clean = ['auto', 'en', 'zh-HK'].includes(pref) ? pref : 'auto';
   state.language = clean;
@@ -1892,12 +2009,16 @@ function applyLanguage(pref = state.language) {
   if (launchSplashSub) launchSplashSub.textContent = t('splash.sub', { ver: APP_VERSION });
   buildSoundGrid();
   buildPatternGrid();
+  renderVolumeAndPower();
   renderPattern();
   renderSound();
   renderFlashMode();
   renderPlayState();
+  renderTempMute();
   renderCustomThemeControls();
+  renderMoreThemesToggle();
   renderStageCueMode();
+  applyEasterEggState(easterEggEnabled);
   renderStageRamp();
   renderSetlistUI();
   renderSongBar();
@@ -1905,11 +2026,24 @@ function applyLanguage(pref = state.language) {
   renderSyncUI(bandSync.getSnapshot());
 }
 
+function renderMoreThemesToggle(expanded = null) {
+  if (!moreThemesWrap || !moreThemesToggleBtn) return;
+  if (typeof expanded === 'boolean') {
+    moreThemesWrap.hidden = !expanded;
+  }
+  const isOpen = !moreThemesWrap.hidden;
+  moreThemesToggleBtn.setAttribute('aria-expanded', String(isOpen));
+  moreThemesToggleBtn.textContent = t(isOpen ? 'settings.lessThemes' : 'settings.moreThemes');
+}
+
 function applyTheme(themeId) {
   const isCustom = themeId === 'custom';
   const valid = isCustom ? 'custom' : THEME_META_COLORS[themeId] ? themeId : 'amber';
   state.theme = valid;
   document.documentElement.dataset.theme = valid;
+  if (valid === 'custom' || valid.startsWith('catppuccin-')) {
+    renderMoreThemesToggle(true);
+  }
 
   let metaColor = THEME_META_COLORS[valid] || THEME_META_COLORS.amber;
   let flashRgb = THEME_FLASH_RGB[valid] || THEME_FLASH_RGB.amber;
@@ -2216,7 +2350,7 @@ function renderStageCueMode() {
     });
   }
   if (stageLiveCueButtons && stageLiveCueButtons.length > 0) {
-    const locked = isFollowerLocked();
+    const locked = isFollowerLocked() && !easterEggEnabled;
     stageLiveCueButtons.forEach((btn) => {
       btn.classList.toggle('is-counted', cueStyle === 'nextbar');
       btn.disabled = locked;
@@ -2350,7 +2484,14 @@ function renderSound() {
 
 function renderVolumeAndPower() {
   volumeSlider.value = String(state.volume);
-  volumeValue.textContent = `${state.volume}%`;
+  const isBoost = state.volume > 100;
+  volumeValue.textContent = isBoost
+    ? `${state.volume}% (${t('settings.boostTag')})`
+    : `${state.volume}%`;
+  volumeValue.classList.toggle('is-boost', isBoost);
+  if (volumeReset100Btn) {
+    volumeReset100Btn.hidden = state.volume === 100;
+  }
   updateSliderFill(volumeSlider);
 
   accentPowerSlider.value = String(state.accentPower);
@@ -3016,10 +3157,13 @@ function playStandaloneLiveCount(totalBeats, startAudioTime = null, leadWord = n
 }
 
 async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
-  if (guardFollowerControl()) return;
+  const canBroadcastCue = !easterEggEnabled;
+  if (canBroadcastCue && guardFollowerControl()) return;
   engine.unlockAudio();
   await engine.ensureRunning(260);
-  await engine.preloadVoiceCues();
+  if (!easterEggEnabled) {
+    await engine.preloadVoiceCues();
+  }
 
   clearLiveCueQueueVisuals();
 
@@ -3027,7 +3171,11 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
     const leadWord = cueKey === 'count' ? null : cueKey;
     if (engine.isPlaying) {
       const minLeadSec =
-        bandSync.isLeader && bandSync.peers.size > 0 ? (bandSync.isP2pActive ? 0.16 : 0.34) : 0.05;
+        canBroadcastCue && bandSync.isLeader && bandSync.peers.size > 0
+          ? bandSync.isP2pActive
+            ? 0.16
+            : 0.34
+          : 0.05;
       const nextBar = engine.getNextBarBoundary(minLeadSec);
       engine.armCountOverlay(state.beatsPerBar, {
         targetAbsBeat: nextBar.absoluteBeat,
@@ -3043,7 +3191,7 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
           setTimeout(() => btnEl.classList.remove('is-fired'), 320);
         }, waitMs);
       }
-      if (bandSync.isLeader) {
+      if (canBroadcastCue && bandSync.isLeader) {
         bandSync.broadcastLiveCue({
           kind: 'count',
           clipKey: leadWord || '',
@@ -3051,7 +3199,11 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
           totalBeats: state.beatsPerBar,
         });
       }
-      const cueI18nKey = cueKey ? `cue.${cueKey}` : 'cue.count';
+      const cueI18nKey = easterEggEnabled
+        ? `easter.${cueKey}`
+        : cueKey
+        ? `cue.${cueKey}`
+        : 'cue.count';
       const translated = t(cueI18nKey);
       const label =
         translated && translated !== cueI18nKey
@@ -3071,9 +3223,13 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
       setTimeout(() => btnEl.classList.remove('is-fired'), 360);
     }
     const delaySec =
-      bandSync.isLeader && bandSync.peers.size > 0 ? (bandSync.isP2pActive ? 0.18 : 0.34) : 0.02;
+      canBroadcastCue && bandSync.isLeader && bandSync.peers.size > 0
+        ? bandSync.isP2pActive
+          ? 0.18
+          : 0.34
+        : 0.02;
     const playAt = (engine.audioCtx?.currentTime || 0) + delaySec;
-    if (bandSync.isLeader) {
+    if (canBroadcastCue && bandSync.isLeader) {
       const masterMs =
         performance.now() + delaySec * 1000 + engine.getAppliedHardwareLatencyMs() - bandSync.latencyOffsetMs;
       bandSync.broadcastLiveCue({
@@ -3095,9 +3251,13 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
   }
 
   const delaySec =
-    bandSync.isLeader && bandSync.peers.size > 0 ? (bandSync.isP2pActive ? 0.18 : 0.34) : 0.02;
+    canBroadcastCue && bandSync.isLeader && bandSync.peers.size > 0
+      ? bandSync.isP2pActive
+        ? 0.18
+        : 0.34
+      : 0.02;
   const playAt = (engine.audioCtx?.currentTime || 0) + delaySec;
-  if (bandSync.isLeader) {
+  if (canBroadcastCue && bandSync.isLeader) {
     const masterMs =
       performance.now() + delaySec * 1000 + engine.getAppliedHardwareLatencyMs() - bandSync.latencyOffsetMs;
     bandSync.broadcastLiveCue({
@@ -5222,6 +5382,61 @@ clearSongBtn.addEventListener('click', () => {
   });
 });
 
+  [mainMuteBtn, stageMuteBtn].forEach((btn) => {
+    if (btn) {
+      btn.addEventListener('click', () => {
+        setTempMuted(!isTempMuted, { showFeedback: true });
+      });
+    }
+  });
+
+  if (creditEasterEggTrigger) {
+    creditEasterEggTrigger.addEventListener('click', () => {
+      creditTapCount += 1;
+      clearTimeout(creditTapResetTimer);
+      creditTapResetTimer = setTimeout(() => {
+        creditTapCount = 0;
+      }, 2000);
+      if (creditTapCount >= 5 && creditTapCount < 7) {
+        triggerHapticPattern(18);
+        showToast(t('toast.easterEggCountdown', { count: 7 - creditTapCount }), 900);
+        return;
+      }
+      if (creditTapCount >= 7) {
+        creditTapCount = 0;
+        clearTimeout(creditTapResetTimer);
+        if (!easterEggUnlocked) {
+          easterEggUnlocked = true;
+          applyEasterEggState(true);
+          renderStageCueMode();
+          triggerHapticPattern([30, 45, 55, 45, 90]);
+          showToast(t('toast.easterEggUnlocked'), 2600);
+        } else {
+          const next = !easterEggEnabled;
+          applyEasterEggState(next);
+          renderStageCueMode();
+          if (next) triggerHapticPattern([25, 35, 50]);
+          showToast(t(easterEggEnabled ? 'toast.easterEggOn' : 'toast.easterEggOff'), 2000);
+        }
+      }
+    });
+  }
+
+  if (easterEggToggle) {
+    easterEggToggle.addEventListener('change', (e) => {
+      applyEasterEggState(e.target.checked);
+      renderStageCueMode();
+      if (easterEggEnabled) triggerHapticPattern([25, 35, 50]);
+      showToast(t(easterEggEnabled ? 'toast.easterEggOn' : 'toast.easterEggOff'), 1800);
+    });
+  }
+
+  if (moreThemesToggleBtn) {
+    moreThemesToggleBtn.addEventListener('click', () => {
+      renderMoreThemesToggle(Boolean(moreThemesWrap?.hidden));
+    });
+  }
+
 // Sound & Visual Settings
 volumeSlider.addEventListener('input', (e) => {
   state.volume = Number(e.target.value);
@@ -5229,6 +5444,15 @@ volumeSlider.addEventListener('input', (e) => {
   renderVolumeAndPower();
   savePreferences(state);
 });
+
+if (volumeReset100Btn) {
+  volumeReset100Btn.addEventListener('click', () => {
+    state.volume = 100;
+    engine.setVolume(1);
+    renderVolumeAndPower();
+    savePreferences(state);
+  });
+}
 
 accentPowerSlider.addEventListener('input', (e) => {
   state.accentPower = Number(e.target.value);
@@ -5277,6 +5501,7 @@ cueVoiceButtons.forEach((btn) => {
 if (previewCueBtn) {
   previewCueBtn.addEventListener('click', async () => {
     stopVerbalCues();
+    ensureUnmutedForAudioAction();
     const token = previewCueToken;
     const cueLang = getResolvedStageCueLang();
     engine.unlockAudio();
@@ -5652,6 +5877,7 @@ leaveRoomBtn.addEventListener('click', () => {
   isTweetHelpTempRoom = false;
   lastTweetHelpQrCode = '';
   bandSync.leaveRoom();
+  setTempMuted(false);
   syncedSongTitle = '';
   postTweetReminderState = null;
   renderSongBar();
@@ -6466,6 +6692,7 @@ async function startTapCalibration() {
   }
   stopSyncCheckSequence();
   stopTapTestSequence();
+  ensureUnmutedForAudioAction();
 
   engine.unlockAudio();
   await engine.ensureRunning(150);
@@ -7114,6 +7341,7 @@ async function runAcousticCalibration() {
     return;
   }
 
+  ensureUnmutedForAudioAction();
   await refreshAudioOutputDetection({ autoSwitch: false });
   const snap = bandSync.getSnapshot();
   if (snap.activeOffsetProfile || (detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel))) {
@@ -7542,6 +7770,7 @@ if (helperDeclineBtn) {
 }
 const exitHelperRoom = () => {
   if (bandSync.isConnected) bandSync.leaveRoom();
+  setTempMuted(false);
   helperDoneMessage = '';
   leaderBtCalAssistRequest = null;
   renderSyncUI(bandSync.getSnapshot());
@@ -7673,6 +7902,7 @@ if (btArmTestBtn) {
       showToast(t('band.stopPlayBtToast'));
       return;
     }
+    ensureUnmutedForAudioAction();
     engine.unlockAudio();
     const ok = await engine.ensureRunning(220);
     if (!ok) {
@@ -7704,7 +7934,14 @@ document.addEventListener(
 
 // Android Back button: close topmost modal/sheet or exit Stage Mode before leaving page
 window.addEventListener('popstate', (e) => {
-  const targetDepth = e.state?.syncUiDepth ?? 0;
+  if (ignoringHistoryPopCount > 0) {
+    ignoringHistoryPopCount -= 1;
+    return;
+  }
+  const rawDepth = e.state?.syncUiDepth;
+  const targetDepth =
+    typeof rawDepth === 'number' ? Math.max(0, Math.min(uiHistoryStack.length, rawDepth)) : 0;
+  committedHistoryDepth = targetDepth;
   while (uiHistoryStack.length > targetDepth) {
     const top = uiHistoryStack.pop();
     if (top === 'sound') {
@@ -7733,7 +7970,7 @@ window.addEventListener('popstate', (e) => {
 
 // Stop audio & room connection when navigating away / closing page (keep playing on app switch / lock screen)
 function handlePageLeave() {
-  closeQrScanner();
+  closeQrScanner({ fromHistory: true });
   cancelCountIn();
   engine.shutdown();
   releaseWakeLock();
@@ -7753,6 +7990,11 @@ document.addEventListener('freeze', handlePageLeave);
 
 window.addEventListener('pageshow', (e) => {
   if (e.persisted) {
+    if (launchSplash) {
+      launchSplash.classList.remove('is-leaving');
+      launchSplash.hidden = true;
+    }
+    renderTempMute();
     renderPlayState();
     renderSyncUI(bandSync.getSnapshot());
     if (isStageMode) renderStageModeMeta();
@@ -7826,7 +8068,11 @@ function handleIncomingHash() {
   if (hash.startsWith('#setlist=')) {
     const encoded = hash.slice('#setlist='.length);
     const decoded = decodeSetlistFromUrl(encoded);
-    history.replaceState(null, '', window.location.pathname + window.location.search);
+    history.replaceState(
+      { ...(history.state || {}), syncUiDepth: 0 },
+      '',
+      window.location.pathname + window.location.search
+    );
     if (decoded) {
       openImportModal(
         decoded,
@@ -7839,7 +8085,11 @@ function handleIncomingHash() {
     return true;
   } else if (hash.startsWith('#help=')) {
     const code = normalizeRoomCode(hash.slice('#help='.length));
-    history.replaceState(null, '', window.location.pathname + window.location.search);
+    history.replaceState(
+      { ...(history.state || {}), syncUiDepth: 0 },
+      '',
+      window.location.pathname + window.location.search
+    );
     if (code.length >= 3) {
       isTweetHelpHelperMode = true;
       pendingHelperRoomCode = code;
@@ -7850,7 +8100,11 @@ function handleIncomingHash() {
     return true;
   } else if (hash.startsWith('#room=')) {
     const code = normalizeRoomCode(hash.slice('#room='.length));
-    history.replaceState(null, '', window.location.pathname + window.location.search);
+    history.replaceState(
+      { ...(history.state || {}), syncUiDepth: 0 },
+      '',
+      window.location.pathname + window.location.search
+    );
     if (code.length >= 3) {
       isTweetHelpHelperMode = false;
       joinRoomInput.value = code;
@@ -7880,6 +8134,13 @@ renderStepMeterVisibility();
 renderStageRamp();
 renderStageLock();
 renderPlayState();
+try {
+  if (typeof history.state?.syncUiDepth !== 'number') {
+    history.replaceState({ ...(history.state || {}), syncUiDepth: 0 }, '');
+  }
+} catch {
+  // ignore
+}
 const hasIncomingHash = handleIncomingHash();
 if (!hasIncomingHash) {
   const defaultSetlist = getActiveSetlist();

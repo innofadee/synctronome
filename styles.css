@@ -1798,11 +1798,8 @@ button:active:not(:disabled) {
   font-weight: 800;
 }
 
-.theme-more-wrap {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  width: 100%;
+.theme-more-wrap:not([hidden]) {
+  display: contents;
 }
 
 .stage-cue-pad.is-easter-egg {

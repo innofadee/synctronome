@@ -3532,6 +3532,18 @@ function renderSetlistUI() {
   }
 }
 
+function refreshSetlistRowNumbers(sl) {
+  if (!sl || !songListEl) return;
+  const rows = songListEl.querySelectorAll('.song-row');
+  rows.forEach((r, i) => {
+    const titleEl = r.querySelector('.song-row-title');
+    const song = sl.songs[i];
+    if (titleEl && song) {
+      titleEl.textContent = `${i + 1}. ${song.title}`;
+    }
+  });
+}
+
 function attachSongDrag(handle, row, initialIdx) {
   let dragging = false;
   let dragIdx = initialIdx;
@@ -3544,7 +3556,11 @@ function attachSongDrag(handle, row, initialIdx) {
     dragging = true;
     dragIdx = Array.from(songListEl.children).indexOf(row);
     pointerId = e.pointerId;
-    handle.setPointerCapture(pointerId);
+    try {
+      handle.setPointerCapture(pointerId);
+    } catch {
+      // ignore if capture is unavailable
+    }
     row.classList.add('is-dragging');
   });
 
@@ -3563,8 +3579,10 @@ function attachSongDrag(handle, row, initialIdx) {
         sl.songs.splice(dragIdx - 1, 0, item);
         if (activeSongIndex === dragIdx) activeSongIndex = dragIdx - 1;
         else if (activeSongIndex === dragIdx - 1) activeSongIndex = dragIdx;
-        songListEl.insertBefore(row, prevRow);
+        // Move prevRow below row so row stays mounted and retains pointer capture
+        songListEl.insertBefore(prevRow, row.nextSibling);
         dragIdx -= 1;
+        refreshSetlistRowNumbers(sl);
         return;
       }
     }
@@ -3578,6 +3596,7 @@ function attachSongDrag(handle, row, initialIdx) {
         else if (activeSongIndex === dragIdx + 1) activeSongIndex = dragIdx;
         songListEl.insertBefore(nextRow, row);
         dragIdx += 1;
+        refreshSetlistRowNumbers(sl);
       }
     }
   });
@@ -3588,7 +3607,9 @@ function attachSongDrag(handle, row, initialIdx) {
     row.classList.remove('is-dragging');
     if (pointerId !== null) {
       try {
-        handle.releasePointerCapture(pointerId);
+        if (handle.hasPointerCapture?.(pointerId)) {
+          handle.releasePointerCapture(pointerId);
+        }
       } catch {
         // ignore
       }
@@ -3602,6 +3623,7 @@ function attachSongDrag(handle, row, initialIdx) {
 
   handle.addEventListener('pointerup', finishDrag);
   handle.addEventListener('pointercancel', finishDrag);
+  handle.addEventListener('lostpointercapture', finishDrag);
 }
 
 // ============================================================================

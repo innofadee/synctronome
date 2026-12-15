@@ -3923,7 +3923,7 @@ function openTweetPartnerModal(code) {
     active: true,
     code,
     done: false,
-    statusText: t('partner.connectingDesc', { code }),
+    statusText: '',
   };
   if (tweetPartnerBackdrop) tweetPartnerBackdrop.hidden = false;
   renderTweetPartnerModal(bandSync.getSnapshot());
@@ -4771,7 +4771,7 @@ stagePrevSongBtn.addEventListener('click', () => stepActiveSong(-1, { allowRamp:
 stageNextSongBtn.addEventListener('click', () => stepActiveSong(1, { allowRamp: true }));
 
 const openSyncSheet = (section = 'room') => {
-  refreshAudioOutputDetection({ autoSwitch: true });
+  refreshAudioOutputDetection({ autoSwitch: !partnerHelperState.active });
   renderSyncUI(bandSync.getSnapshot());
   openSheet(syncBackdrop);
   scrollSyncToSection(section);
@@ -5907,15 +5907,15 @@ async function refreshAudioOutputDetection({ autoSwitch = false } = {}) {
 
 if (navigator.mediaDevices?.addEventListener) {
   navigator.mediaDevices.addEventListener('devicechange', () => {
-    refreshAudioOutputDetection({ autoSwitch: true });
+    refreshAudioOutputDetection({ autoSwitch: !partnerHelperState.active });
   });
 }
 window.addEventListener('focus', () => {
-  refreshAudioOutputDetection({ autoSwitch: true });
+  refreshAudioOutputDetection({ autoSwitch: !partnerHelperState.active });
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
-    refreshAudioOutputDetection({ autoSwitch: true });
+    refreshAudioOutputDetection({ autoSwitch: !partnerHelperState.active });
   }
 });
 
@@ -6761,7 +6761,7 @@ async function runLeaderBtCalibration(overridePeerId = null) {
       }
       isTemporarySinkOverride = false;
     }
-    await refreshAudioOutputDetection({ autoSwitch: true });
+    await refreshAudioOutputDetection({ autoSwitch: !partnerHelperState.active });
     isCalibrating = false;
     renderSyncUI(bandSync.getSnapshot());
   }
@@ -7114,6 +7114,10 @@ if (tweetPartnerStartBtn) {
     engine.unlockAudio();
     await engine.ensureRunning(180);
     const snap = bandSync.getSnapshot();
+    if (!snap.leaderId) {
+      showToast(t('cal.connectFirst'));
+      return;
+    }
     const leaderPeer = snap.peers?.find((p) => p.id === snap.leaderId);
     runFollowerAssistLeaderBtCal({
       directLeaderId: snap.leaderId,
@@ -7401,7 +7405,7 @@ if (!hasIncomingHash) {
     loadSongAtIndex(0, { broadcast: false });
   }
 }
-refreshAudioOutputDetection({ autoSwitch: true });
+refreshAudioOutputDetection({ autoSwitch: !partnerHelperState.active });
 applySinkForActiveProfile();
 
 if (launchSplash) {

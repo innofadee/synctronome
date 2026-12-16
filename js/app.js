@@ -1841,6 +1841,24 @@ const bandSync = new BandSyncClient({
       showToast(t('band.restoreDelayToast', { sign, ms: offsetMs }), 2600);
     }
   },
+  onKicked: ({ byName } = {}) => {
+    if (engine.isPlaying) {
+      engine.stop();
+      releaseWakeLock();
+      renderPlayState();
+    }
+    leaderBtCalPendingTargetId = '';
+    pendingLeaderBtTarget = null;
+    leaderBtCalAssistRequest = null;
+    isTweetHelpTempRoom = false;
+    lastTweetHelpQrCode = '';
+    syncedSongTitle = '';
+    postTweetReminderState = null;
+    setTempMuted(false);
+    renderSongBar();
+    renderSyncUI(bandSync.getSnapshot());
+    showToast(t('toast.kickedFromRoom', { name: byName || 'Band Leader' }), 3600);
+  },
 });
 
 function isFollowerLocked() {
@@ -4633,6 +4651,25 @@ function createPeerTweetBadge(tweetSync) {
           showToast(t('toast.transferredLeader', { name: peer.name }));
         });
         right.appendChild(transferBtn);
+
+        const kickBtn = document.createElement('button');
+        kickBtn.type = 'button';
+        kickBtn.className = 'small-action-btn small-action-btn--danger';
+        kickBtn.textContent = t('sync.kickPeer');
+        kickBtn.addEventListener('click', async () => {
+          const choice = await openLeaderActionModal({
+            badge: 'BANDROOM',
+            title: t('band.kickModalTitle', { name: peer.name }),
+            desc: t('band.kickModalDesc', { name: peer.name }),
+            primaryLabel: t('band.kickModalPrimary'),
+            secondaryLabel: t('band.cancel'),
+          });
+          if (choice !== 'primary') return;
+          if (bandSync.kickPeer(peer.id)) {
+            showToast(t('toast.kickedPeer', { name: peer.name }));
+          }
+        });
+        right.appendChild(kickBtn);
       }
 
       row.appendChild(right);

@@ -229,6 +229,20 @@ helper._handleSyncMessage(broadcasts.at(-1), leader.selfId);
 assert.equal(receivedCues.at(-1)?.clipKey, 'verse');
 assert.equal(receivedCues.at(-1)?.easterEgg, true);
 
+// Leader kicking a peer removes them & fires onKicked on target client
+leader.peers.set(helper.selfId, { id: helper.selfId, name: 'Drummer', lastSeenWall: Date.now(), tweetSync: null });
+let kickedBy = '';
+helper.onKicked = ({ byName }) => {
+  kickedBy = byName;
+};
+assert.equal(leader.kickPeer(helper.selfId), true);
+assert.equal(leader.peers.has(helper.selfId), false);
+assert.equal(broadcasts.at(-1)?.t, 'kick');
+helper.mqtt.close = () => {};
+helper._handleSyncMessage(broadcasts.at(-1), leader.selfId);
+assert.ok(kickedBy.length > 0, 'Kicked peer should receive onKicked callback');
+assert.equal(helper.status, 'disconnected');
+
 // Resetting active profile back to 0 ms should mark it uncalibrated & publish presence
 leader.setLatencyOffsetMs(0);
 assert.equal(leader._getActiveProfile()?.calibrated, false);

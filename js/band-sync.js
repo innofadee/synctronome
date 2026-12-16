@@ -673,6 +673,7 @@ export class BandSyncClient {
     onRemoteRamp,
     onRemoteLiveCue,
     onOfferRoomDelay,
+    onKicked,
     getLocalStateSnapshot,
     getLocalSetlistSnapshot,
     getLiveTransportAnchor,
@@ -698,6 +699,7 @@ export class BandSyncClient {
     this.onRemoteRamp = onRemoteRamp || (() => {});
     this.onRemoteLiveCue = onRemoteLiveCue || (() => {});
     this.onOfferRoomDelay = onOfferRoomDelay || (() => {});
+    this.onKicked = onKicked || (() => {});
     this.getLocalStateSnapshot = getLocalStateSnapshot || (() => ({}));
     this.getLocalSetlistSnapshot = getLocalSetlistSnapshot || (() => null);
     this.getLiveTransportAnchor = getLiveTransportAnchor || null;
@@ -713,6 +715,7 @@ export class BandSyncClient {
     this.latencyOffsetMs = activeProf ? activeProf.offsetMs : 0;
     this.selfTweetSync = this._buildProfileTweetSync(activeProf);
     this.roomDelays = new Map(); // normalizedName -> { name, status, offsetMs, mode, reason, ts }
+    this._blockedPeerUntil = new Map(); // peerId -> expiry timestamp for kicked members
     this._offeredRoomDelayKey = '';
 
     this.status = 'disconnected'; // 'disconnected' | 'connecting' | 'connected' | 'error'
@@ -1647,6 +1650,30 @@ export class BandSyncClient {
   }
 
   _handleSyncMessage(msg, peerId, viaP2p = false) {
+    if (msg.t === 'kick') {
+      const fromCurrentLeader =
+        peerId && peerId === this.leaderId && (!msg.leaderId || msg.leaderId === this.leaderId);
+      if (!fromCurrentLeader) return;
+      if (msg.targetPeerId === this.selfId) {
+        const byName = String(msg.fromName || this.peers.get(peerId)?.name || 'Band Leader').slice(0, 20);
+        this.leaveRoom(false);
+        this.onKicked({ byName });
+        return;
+      }
+      if (msg.targetPeerId && msg.targetPeerId !== this.selfId) {
+        this._closeRtcPeer(msg.targetPeerId);
+        if (this.peers.delete(msg.targetPeerId)) {
+          this._emitStatus();
+        }
+      }
+      return;
+    }
+
+    const blockedUntil = this._blockedPeerUntil.get(peerId) || 0;
+    if (blockedUntil > Date.now()) {
+      return;
+    }
+
     if (msg.t === 'leave') {
       this._closeRtcPeer(peerId);
       if (this.peers.delete(peerId)) {
@@ -2248,6 +2275,7 @@ export class BandSyncClient {
     this.isSearchingRoom = false;
     this.peers.clear();
     this.roomDelays.clear();
+    this._blockedPeerUntil.clear();
     this._offeredRoomDelayKey = '';
     this.activeTransport = null;
     this._pendingRetainedRoom = null;
@@ -2275,6 +2303,30 @@ export class BandSyncClient {
     this._startNtpSync();
     this._initiateRtcToLeader(targetPeerId);
     this._emitStatus();
+  }
+
+  kickPeer(targetPeerId) {
+    if (!this.isLeader || !targetPeerId || targetPeerId === this.selfId || !this.peers.has(targetPeerId)) {
+      return false;
+    }
+    this._blockedPeerUntil.set(targetPeerId, Date.now() + 10000);
+    this._publishBroadcast({
+      t: 'kick',
+      targetPeerId,
+      leaderId: this.selfId,
+      fromName: this.displayName,
+    });
+    if (this.mqtt && this.mqtt.connected && this.topicPrefix) {
+      try {
+        this.mqtt.publish(`${this.topicPrefix}/p/${targetPeerId}`, '', true);
+      } catch {
+        // ignore
+      }
+    }
+    this._closeRtcPeer(targetPeerId);
+    this.peers.delete(targetPeerId);
+    this._emitStatus();
+    return true;
   }
 
   claimLeadership() {

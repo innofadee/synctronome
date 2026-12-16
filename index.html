@@ -93,6 +93,13 @@
           </span>
           <span class="sync-bar-arrow" aria-hidden="true">›</span>
         </button>
+        <button class="sync-bar-cal sync-bar-resync" id="mainResyncBtn" type="button" data-i18n-aria="band.resync" data-i18n-title="band.resync" hidden>
+          <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+          </svg>
+          <span data-i18n="band.resync">Re-Sync</span>
+        </button>
         <button class="sync-bar-cal" id="openSyncCalBtn" type="button" aria-label="Open Audio Offset & Calibration" title="Audio Offset & Calibration">
           <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 18v-6a9 9 0 0 1 18 0v6"></path>
@@ -291,6 +298,14 @@
         </div>
 
         <div class="stage-top-actions">
+          <button class="stage-tools-toggle stage-resync-btn" id="stageResyncBtn" type="button" data-i18n-aria="band.resync" data-i18n-title="band.resync" hidden>
+            <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+            </svg>
+            <span data-i18n="band.resync">Re-Sync</span>
+          </button>
+
           <button class="stage-tools-toggle stage-deck-toggle is-active" id="stageCueDeckToggleBtn" type="button" aria-pressed="true" aria-controls="stageLiveCues" aria-label="Show or hide live cue buttons">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3" y="3" width="18" height="18" rx="3"></rect>
@@ -1126,6 +1141,13 @@
               </div>
             </div>
             <div class="profile-chip-list" id="offsetProfileGroup" role="group" aria-label="Listener Output Profiles"></div>
+            <div class="leader-bt-reminder" id="leaderBtReminder" hidden>
+              <p class="sync-note leader-bt-reminder-text" id="leaderBtReminderText"></p>
+              <div class="leader-bt-reminder-actions">
+                <button class="small-action-btn" id="leaderBtActionBtn" type="button" data-i18n="band.cal8Tap">8-Tap Calibrate</button>
+                <button class="tiny-reset-btn" id="leaderBtDismissBtn" type="button" data-i18n="band.dismiss">Dismiss</button>
+              </div>
+            </div>
             <div class="leader-bt-reminder" id="autoBtProfileBanner" hidden>
               <p class="sync-note leader-bt-reminder-text" id="autoBtProfileText"></p>
               <div class="leader-bt-reminder-actions">
@@ -1189,14 +1211,6 @@
                 <button class="small-action-btn" id="linkOutputDeviceBtn" type="button" data-i18n="band.linkOutput" hidden>Link Output</button>
               </div>
               <p class="sync-note" id="outputDeviceDetectNote"></p>
-
-              <div class="leader-bt-reminder" id="leaderBtReminder" hidden>
-                <p class="sync-note leader-bt-reminder-text" id="leaderBtReminderText"></p>
-                <div class="leader-bt-reminder-actions">
-                  <button class="small-action-btn" id="leaderBtActionBtn" type="button" data-i18n="band.cal8Tap">8-Tap Calibrate</button>
-                  <button class="tiny-reset-btn" id="leaderBtDismissBtn" type="button" data-i18n="band.dismiss">Dismiss</button>
-                </div>
-              </div>
 
               <input type="range" id="syncOffsetSlider" class="bpm-slider" min="-450" max="450" step="1" value="0" />
               <div class="slider-scale" aria-hidden="true">

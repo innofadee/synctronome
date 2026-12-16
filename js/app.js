@@ -459,6 +459,8 @@ const stageRampValueText = document.getElementById('stageRampValueText');
 const stageRampIncBtn = document.getElementById('stageRampIncBtn');
 const stageSetlistName = document.getElementById('stageSetlistName');
 const stageSyncPill = document.getElementById('stageSyncPill');
+const mainResyncBtn = document.getElementById('mainResyncBtn');
+const stageResyncBtn = document.getElementById('stageResyncBtn');
 const stagePagesViewport = document.getElementById('stagePagesViewport');
 const stageSongsCols = document.getElementById('stageSongsCols');
 const stageSongColWrap1 = document.getElementById('stageSongColWrap1');
@@ -798,6 +800,7 @@ let pendingHelperRoomCode = '';
 let helperDoneMessage = '';
 let isSwitchBtReminderDismissed = false;
 let postTweetReminderState = null;
+let lastConnectedRoleState = '';
 let leaderBtCalPendingTargetId = '';
 let leaderBtCalAssistRequest = null;
 let dismissedAutoBtProfileKey = '';
@@ -1373,6 +1376,80 @@ const bandSync = new BandSyncClient({
     engine.setRoomKeepAlive(snap.status === 'connected' && !snap.isLeader);
     if (snap.status === 'connected' && !snap.isLeader && engine.audioCtx) {
       engine.preloadVoiceCues();
+    }
+    const nextRoleState =
+      snap.status === 'connected' && !isTweetHelpHelperMode && !isTweetHelpTempRoom
+        ? snap.isLeader
+          ? 'leader'
+          : snap.hasActiveLeader
+          ? 'follower'
+          : lastConnectedRoleState
+        : '';
+    if (nextRoleState !== lastConnectedRoleState) {
+      const prevRoleState = lastConnectedRoleState;
+      lastConnectedRoleState = nextRoleState;
+      const isRoleSwitchMode =
+        postTweetReminderState?.mode === 'role-switch-leader' ||
+        postTweetReminderState?.mode === 'role-switch-follower';
+      if (nextRoleState) {
+        isSwitchBtReminderDismissed = false;
+        const savedBt =
+          (snap.offsetProfiles || []).find((p) => p.calibrated && p.offsetMs !== 0) ||
+          (snap.offsetProfiles || []).find((p) => p.offsetMs !== 0) ||
+          null;
+        const switchedBetweenRoles =
+          (nextRoleState === 'leader' && prevRoleState === 'follower') ||
+          (nextRoleState === 'follower' && prevRoleState === 'leader');
+        if (switchedBetweenRoles) {
+          if (snap.activeOffsetProfile && snap.latencyOffsetMs !== 0) {
+            const sign = snap.latencyOffsetMs > 0 ? '+' : '';
+            const isNowLeader = nextRoleState === 'leader';
+            postTweetReminderState = {
+              role: isNowLeader ? 'role-switch-leader' : 'role-switch-follower',
+              mode: isNowLeader ? 'role-switch-leader' : 'role-switch-follower',
+              offsetMs: snap.latencyOffsetMs,
+              profileName: snap.activeOffsetProfile.name,
+            };
+            const toastParams = {
+              name: snap.activeOffsetProfile.name,
+              sign,
+              ms: snap.latencyOffsetMs,
+            };
+            showToast(
+              isNowLeader
+                ? t('toast.roleLeaderUsingProfile', toastParams)
+                : t('toast.roleFollowerUsingProfile', toastParams),
+              3400
+            );
+          } else {
+            if (isRoleSwitchMode) postTweetReminderState = null;
+            if (!snap.activeOffsetProfile && snap.latencyOffsetMs === 0 && savedBt) {
+              showToast(
+                nextRoleState === 'leader'
+                  ? t('toast.roleLeaderUsingZero', { name: savedBt.name })
+                  : t('toast.roleFollowerUsingZero', { name: savedBt.name }),
+                3200
+              );
+            }
+          }
+        } else {
+          if (isRoleSwitchMode) postTweetReminderState = null;
+          if (!snap.activeOffsetProfile && snap.latencyOffsetMs === 0) {
+            if (savedBt) {
+              showToast(
+                nextRoleState === 'leader'
+                  ? t('toast.leaderJoinedSavedBt', { name: savedBt.name })
+                  : t('toast.roleFollowerUsingZero', { name: savedBt.name }),
+                3200
+              );
+            } else if (nextRoleState === 'follower' && prevRoleState === '' && snap.selfTweetSync?.status !== 'synced') {
+              showToast(t('toast.joinUncalibratedHint'), 3200);
+            }
+          }
+        }
+      } else if (isRoleSwitchMode) {
+        postTweetReminderState = null;
+      }
     }
     renderSyncUI(snap);
   },
@@ -4427,6 +4504,23 @@ function renderSyncUI(snap) {
     openSyncCalBtn.classList.toggle('has-offset', snap.latencyOffsetMs !== 0 || Boolean(activeProf));
   }
 
+  const canQuickResync =
+    connected &&
+    !isTweetHelpHelperMode &&
+    !snap.isLeader &&
+    !snap.isSearchingRoom &&
+    snap.hasActiveLeader;
+  const isQuickResyncing = canQuickResync && !snap.hasClockSync;
+  [mainResyncBtn, stageResyncBtn].forEach((btn) => {
+    if (!btn) return;
+    btn.hidden = !canQuickResync;
+    btn.classList.toggle('is-resyncing', isQuickResyncing);
+    const labelSpan = btn.querySelector('span');
+    if (labelSpan) {
+      labelSpan.textContent = isQuickResyncing ? t('band.resyncingShort') : t('band.resync');
+    }
+  });
+
   if (showBarConnected) {
     syncStatusBadge.hidden = false;
     syncStatusBadge.classList.toggle('is-warning', isWarning);
@@ -6058,9 +6152,15 @@ pushSetlistRoomBtn.addEventListener('click', () => {
   showToast(t('toast.sentSetlist', { name: sl.name }));
 });
 
-resyncNowBtn.addEventListener('click', () => {
+function triggerResyncWithLeader() {
   bandSync.resyncNow();
   showToast(t('toast.resyncing'));
+}
+
+[resyncNowBtn, mainResyncBtn, stageResyncBtn].forEach((btn) => {
+  if (btn) {
+    btn.addEventListener('click', triggerResyncWithLeader);
+  }
 });
 
 const TAP_CAL_INTERVAL_MS = 800; // 75 BPM: comfortable pulse & wide window for Bluetooth latency
@@ -6319,17 +6419,22 @@ function resolveSelectedTweetTarget(snap, { allowFallback = false } = {}) {
 
 function renderLeaderBtReminder(snap) {
   if (!leaderBtReminder || !leaderBtReminderText || !leaderBtActionBtn) return;
-  if (snap.status !== 'connected' || !snap.isLeader || isCalibrating) {
+  delete leaderBtReminder.dataset.targetProfileId;
+  if (
+    snap.status !== 'connected' ||
+    isCalibrating ||
+    isTweetHelpTempRoom ||
+    isTweetHelpHelperMode ||
+    isSwitchBtReminderDismissed ||
+    snap.activeOffsetProfile ||
+    snap.latencyOffsetMs !== 0
+  ) {
     leaderBtReminder.hidden = true;
     return;
   }
 
-  const btDetectedWithoutProfile =
-    !isSwitchBtReminderDismissed &&
-    !snap.activeOffsetProfile &&
-    Boolean(detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel));
-
-  if (btDetectedWithoutProfile) {
+  const btDetected = Boolean(detectedOutputLabel && isLikelyBluetoothLabel(detectedOutputLabel));
+  if (btDetected) {
     const matched = bandSync.matchProfileForDevice(detectedOutputLabel, detectedOutputSinkId);
     if (matched) {
       leaderBtReminder.dataset.mode = 'switch-bt';
@@ -6340,7 +6445,7 @@ function renderLeaderBtReminder(snap) {
       leaderBtReminder.hidden = false;
       return;
     }
-    if (snap.peerCount > 0) {
+    if (snap.isLeader && snap.peerCount > 0) {
       leaderBtReminder.dataset.mode = 'tweet-leader-bt';
       leaderBtReminderText.textContent = t('cal.uncalibratedBtMsg', {
         label: detectedOutputLabel,
@@ -6349,6 +6454,53 @@ function renderLeaderBtReminder(snap) {
       leaderBtReminder.hidden = false;
       return;
     }
+    if (!snap.isLeader && snap.hasActiveLeader) {
+      leaderBtReminder.dataset.mode = 'suggest-cal-follower';
+      leaderBtReminderText.textContent = t('cal.uncalibratedBtFollowerMsg', {
+        label: detectedOutputLabel,
+      });
+      leaderBtActionBtn.textContent = t('band.testArmBtAction');
+      leaderBtReminder.hidden = false;
+      return;
+    }
+  }
+
+  const savedBt =
+    (snap.offsetProfiles || []).find((p) => p.calibrated && p.offsetMs !== 0) ||
+    (snap.offsetProfiles || []).find((p) => p.offsetMs !== 0) ||
+    null;
+  if (savedBt) {
+    const sign = savedBt.offsetMs > 0 ? '+' : '';
+    leaderBtReminder.dataset.mode = 'switch-saved-bt';
+    leaderBtReminder.dataset.targetProfileId = savedBt.id;
+    leaderBtReminderText.textContent = t('band.savedBtReadyHint', {
+      name: savedBt.name,
+      sign,
+      ms: savedBt.offsetMs,
+    });
+    leaderBtActionBtn.textContent = t('band.switchProfileChip', {
+      name: savedBt.name,
+      sign,
+      ms: savedBt.offsetMs,
+    });
+    leaderBtReminder.hidden = false;
+    return;
+  }
+
+  if (snap.isLeader && snap.peerCount > 0) {
+    leaderBtReminder.dataset.mode = 'suggest-cal-leader';
+    leaderBtReminderText.textContent = t('band.suggestCalLeaderHint');
+    leaderBtActionBtn.textContent = t('band.tweetSyncMyBtBtn');
+    leaderBtReminder.hidden = false;
+    return;
+  }
+
+  if (!snap.isLeader && snap.hasActiveLeader && snap.selfTweetSync?.status !== 'synced') {
+    leaderBtReminder.dataset.mode = 'suggest-cal-follower';
+    leaderBtReminderText.textContent = t('band.suggestCalFollowerHint');
+    leaderBtActionBtn.textContent = t('band.testArmBtAction');
+    leaderBtReminder.hidden = false;
+    return;
   }
 
   leaderBtReminder.hidden = true;
@@ -6367,7 +6519,21 @@ function renderPostTweetReminder(snap) {
     postTweetReminderState.profileName || activeProfile?.name || t('band.directZeroLabel');
   const sign = (postTweetReminderState.offsetMs ?? 0) > 0 ? '+' : '';
 
-  if (postTweetReminderState.role === 'leader' && postTweetReminderState.mode === 'leader-bt') {
+  const isRoleSwitch =
+    postTweetReminderState.mode === 'role-switch-leader' ||
+    postTweetReminderState.mode === 'role-switch-follower';
+
+  if (isRoleSwitch) {
+    const noteVars = {
+      name: activeName,
+      sign,
+      ms: postTweetReminderState.offsetMs ?? 0,
+    };
+    postTweetReminderText.textContent =
+      postTweetReminderState.mode === 'role-switch-leader'
+        ? t('band.roleSwitchLeaderNote', noteVars)
+        : t('band.roleSwitchFollowerNote', noteVars);
+  } else if (postTweetReminderState.role === 'leader' && postTweetReminderState.mode === 'leader-bt') {
     postTweetReminderText.textContent = t('band.leaderBtResultUpdated', {
       name: activeProfile?.name || activeName,
       sign,
@@ -6419,9 +6585,24 @@ function renderPostTweetReminder(snap) {
     });
     postTweetActions.appendChild(closeTempBtn);
   }
+  if (isRoleSwitch && snap.activeOffsetProfile) {
+    const zeroBtn = document.createElement('button');
+    zeroBtn.type = 'button';
+    zeroBtn.className = 'small-action-btn';
+    zeroBtn.textContent = t('band.switchToZeroSpeakerBtn');
+    zeroBtn.addEventListener('click', () => {
+      postTweetReminderState = null;
+      bandSync.setOffsetProfile('');
+      if (bandSync.latencyOffsetMs !== 0) bandSync.setLatencyOffsetMs(0);
+      applySinkForActiveProfile(bandSync.getSnapshot());
+      showToast(t('toast.switchedToZeroSpeaker'), 2200);
+    });
+    postTweetActions.appendChild(zeroBtn);
+  }
   const switchTargets = profiles.filter((p) => {
     if (p.id === snap.offsetProfile) return false;
     if (postTweetReminderState.mode === 'leader-bt') return false;
+    if (isRoleSwitch) return false;
     return true;
   });
 
@@ -7056,21 +7237,44 @@ if (secondaryCalToggleBtn && secondaryCalDetails && secondaryCalBody) {
 }
 
 if (leaderBtActionBtn && leaderBtReminder) {
+  /** Switch to a saved Bluetooth profile, route its sink if bound, and confirm via toast. */
+  const activateReminderProfile = (profile, toastText) => {
+    if (!profile) return;
+    bandSync.setOffsetProfile(profile.id);
+    applySinkForActiveProfile(bandSync.getSnapshot());
+    showToast(toastText, 2400);
+  };
+
   leaderBtActionBtn.addEventListener('click', () => {
     const mode = leaderBtReminder.dataset.mode;
     if (mode === 'switch-bt') {
       const matched = detectedOutputLabel
         ? bandSync.matchProfileForDevice(detectedOutputLabel, detectedOutputSinkId)
         : null;
-      if (matched) {
-        bandSync.setOffsetProfile(matched.id);
-        showToast(t('band.switchedToBt'));
+      activateReminderProfile(matched, t('band.switchedToBt'));
+    } else if (mode === 'switch-saved-bt') {
+      const targetId = leaderBtReminder.dataset.targetProfileId;
+      const snapNow = bandSync.getSnapshot();
+      const target = (snapNow.offsetProfiles || []).find((p) => p.id === targetId);
+      if (target) {
+        const pSign = target.offsetMs > 0 ? '+' : '';
+        activateReminderProfile(
+          target,
+          t('band.switchedToProfileToast', {
+            name: target.name,
+            sign: pSign,
+            ms: target.offsetMs,
+          })
+        );
       }
-    } else if (mode === 'tweet-leader-bt') {
+    } else if (mode === 'tweet-leader-bt' || mode === 'suggest-cal-leader') {
       leaderTweetMode = 'leader-bt';
       if (btAutoCalStatus) btAutoCalStatus.dataset.calibrated = '0';
       renderSyncUI(bandSync.getSnapshot());
-      btAutoCalCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      btAutoCalCard?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (mode === 'suggest-cal-follower') {
+      btAutoCalCard?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      btArmTestBtn?.click();
     } else {
       setSecondaryCalOpen(true, { scroll: false });
       startTapCalibration();
@@ -7087,11 +7291,7 @@ if (postTweetDismissBtn) {
 
 if (leaderBtDismissBtn) {
   leaderBtDismissBtn.addEventListener('click', () => {
-    if (leaderBtReminder?.dataset.mode === 'switch-bt') {
-      isSwitchBtReminderDismissed = true;
-    } else {
-      markLeaderBtCalibrated();
-    }
+    isSwitchBtReminderDismissed = true;
     renderLeaderBtReminder(bandSync.getSnapshot());
   });
 }

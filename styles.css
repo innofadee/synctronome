@@ -624,6 +624,48 @@ button:active:not(:disabled) {
   border-color: rgba(var(--flash-rgb), 0.45);
 }
 
+.sync-bar-resync {
+  padding: 0 10px;
+  color: var(--text);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-elevated));
+}
+
+.stage-resync-btn {
+  border-color: var(--accent);
+  color: var(--accent-bright);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-elevated));
+}
+
+.sync-bar-resync.is-resyncing svg,
+.stage-resync-btn.is-resyncing svg {
+  animation: resyncSpin 0.9s linear infinite;
+}
+
+@keyframes resyncSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 400px) {
+  .sync-bar-cal,
+  .sync-bar-resync {
+    padding: 0 8px;
+    font-size: 10.5px;
+  }
+  .sync-bar-resync {
+    padding: 0 10px;
+  }
+  .sync-bar-resync span,
+  .stage-resync-btn span {
+    display: none;
+  }
+  .stage-resync-btn {
+    padding: 0 8px;
+  }
+}
+
 .sync-dot {
   width: 8px;
   height: 8px;

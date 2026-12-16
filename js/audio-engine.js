@@ -1419,11 +1419,8 @@ export class MetronomeEngine {
     return false;
   }
 
-  scheduleVoiceCueClip(key, audioTime, maxDurSec = 1.2) {
-    if (
-      this.easterEggEnabled &&
-      this._scheduleEasterEggCue(String(key), audioTime)
-    ) {
+  scheduleVoiceCueClip(key, audioTime, maxDurSec = 1.2, { easterEgg = false } = {}) {
+    if (easterEgg && this._scheduleEasterEggCue(String(key), audioTime)) {
       return true;
     }
     const packKey = this._getCuePackKey(this.voiceCueGender, this.voiceCueLang);
@@ -1450,15 +1447,15 @@ export class MetronomeEngine {
     return this.scheduleVoiceCueClip(String(n), audioTime, maxDurSec * 0.94);
   }
 
-  async playImmediateVoiceCue(key, targetAudioTime = null) {
-    if (!this.easterEggEnabled) {
+  async playImmediateVoiceCue(key, targetAudioTime = null, { easterEgg = false } = {}) {
+    if (!easterEgg) {
       await this.preloadVoiceCues(this.voiceCueGender, this.voiceCueLang);
     }
     if (!this.audioCtx) return false;
     const at = Number.isFinite(targetAudioTime)
       ? Math.max(this.audioCtx.currentTime + 0.01, targetAudioTime)
       : this.audioCtx.currentTime + 0.015;
-    return this.scheduleVoiceCueClip(key, at, 1.4);
+    return this.scheduleVoiceCueClip(key, at, 1.4, { easterEgg });
   }
 
   armCountOverlay(totalBeats, { targetAbsBeat = null, leadWord = null } = {}) {

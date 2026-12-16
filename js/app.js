@@ -691,11 +691,13 @@ const autoCalibrateStatus = document.getElementById('autoCalibrateStatus');
 
 // Import Modal, TweetSync Guide & Toast
 const importModalBackdrop = document.getElementById('importModalBackdrop');
+const closeImportModalBtn = document.getElementById('closeImportModalBtn');
 const importModalTitle = document.getElementById('importModalTitle');
 const importModalDesc = document.getElementById('importModalDesc');
 const cancelImportBtn = document.getElementById('cancelImportBtn');
 const confirmImportBtn = document.getElementById('confirmImportBtn');
 const unsavedModalBackdrop = document.getElementById('unsavedModalBackdrop');
+const closeUnsavedModalBtn = document.getElementById('closeUnsavedModalBtn');
 const unsavedModalDesc = document.getElementById('unsavedModalDesc');
 const unsavedSaveBtn = document.getElementById('unsavedSaveBtn');
 const unsavedDiscardBtn = document.getElementById('unsavedDiscardBtn');
@@ -1438,10 +1440,12 @@ const bandSync = new BandSyncClient({
       meta: { fromRemote: true, remoteState },
     });
   },
-  onRemoteLiveCue: async ({ kind, clipKey, localPerfMs, targetAbsBeat, totalBeats }) => {
+  onRemoteLiveCue: async ({ kind, clipKey, localPerfMs, targetAbsBeat, totalBeats, easterEgg = false }) => {
     engine.unlockAudio();
     await engine.ensureRunning(220);
-    await engine.preloadVoiceCues();
+    if (kind !== 'clip' || !easterEgg) {
+      await engine.preloadVoiceCues();
+    }
     if (kind === 'count') {
       engine.armCountOverlay(totalBeats || state.beatsPerBar, {
         targetAbsBeat,
@@ -1454,7 +1458,9 @@ const bandSync = new BandSyncClient({
         clipKey || null
       );
     } else if (kind === 'clip' && clipKey) {
-      engine.playImmediateVoiceCue(clipKey, acousticPerfToAudioTime(localPerfMs));
+      engine.playImmediateVoiceCue(clipKey, acousticPerfToAudioTime(localPerfMs), {
+        easterEgg: Boolean(easterEgg),
+      });
     }
   },
   onOffsetChange: (newOffsetMs) => {
@@ -2033,6 +2039,19 @@ function triggerHapticPattern(pattern) {
   }
 }
 
+function applyEasterEggCuePadVisuals(cueStyle = state.stageCueStyle) {
+  const showEasterOnPads = easterEggEnabled && cueStyle !== 'nextbar';
+  if (stageLiveCueButtons && stageLiveCueButtons.length > 0) {
+    stageLiveCueButtons.forEach((btn) => {
+      const key = btn.dataset.liveCue;
+      const titleEl = btn.querySelector('.stage-cue-pad-title');
+      btn.classList.toggle('is-easter-egg', showEasterOnPads);
+      if (!key || !titleEl) return;
+      titleEl.textContent = showEasterOnPads ? t(`easter.${key}`) : t(`cue.${key}`);
+    });
+  }
+}
+
 function applyEasterEggState(enabled) {
   easterEggEnabled = Boolean(enabled);
   engine.setEasterEggEnabled(easterEggEnabled);
@@ -2042,15 +2061,7 @@ function applyEasterEggState(enabled) {
   if (easterEggToggle) {
     easterEggToggle.checked = easterEggEnabled;
   }
-  if (stageLiveCueButtons && stageLiveCueButtons.length > 0) {
-    stageLiveCueButtons.forEach((btn) => {
-      const key = btn.dataset.liveCue;
-      const titleEl = btn.querySelector('.stage-cue-pad-title');
-      btn.classList.toggle('is-easter-egg', easterEggEnabled);
-      if (!key || !titleEl) return;
-      titleEl.textContent = easterEggEnabled ? t(`easter.${key}`) : t(`cue.${key}`);
-    });
-  }
+  applyEasterEggCuePadVisuals(state.stageCueStyle);
 }
 
 function applyLanguage(pref = state.language) {
@@ -2410,12 +2421,13 @@ function renderStageCueMode() {
     });
   }
   if (stageLiveCueButtons && stageLiveCueButtons.length > 0) {
-    const locked = isFollowerLocked() && !easterEggEnabled;
+    const locked = isFollowerLocked();
     stageLiveCueButtons.forEach((btn) => {
       btn.classList.toggle('is-counted', cueStyle === 'nextbar');
       btn.disabled = locked;
     });
   }
+  applyEasterEggCuePadVisuals(cueStyle);
 }
 
 function setStageCueMode(mode) {
@@ -3219,11 +3231,11 @@ function playStandaloneLiveCount(totalBeats, startAudioTime = null, leadWord = n
 }
 
 async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
-  const canBroadcastCue = !easterEggEnabled;
-  if (canBroadcastCue && guardFollowerControl()) return;
+  if (guardFollowerControl()) return;
+  const isInstantEasterEgg = style !== 'nextbar' && easterEggEnabled;
   engine.unlockAudio();
   await engine.ensureRunning(260);
-  if (!easterEggEnabled) {
+  if (!isInstantEasterEgg) {
     await engine.preloadVoiceCues();
   }
 
@@ -3233,11 +3245,7 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
     const leadWord = cueKey === 'count' ? null : cueKey;
     if (engine.isPlaying) {
       const minLeadSec =
-        canBroadcastCue && bandSync.isLeader && bandSync.peers.size > 0
-          ? bandSync.isP2pActive
-            ? 0.16
-            : 0.34
-          : 0.05;
+        bandSync.isLeader && bandSync.peers.size > 0 ? (bandSync.isP2pActive ? 0.16 : 0.34) : 0.05;
       const nextBar = engine.getNextBarBoundary(minLeadSec);
       engine.armCountOverlay(state.beatsPerBar, {
         targetAbsBeat: nextBar.absoluteBeat,
@@ -3253,7 +3261,7 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
           setTimeout(() => btnEl.classList.remove('is-fired'), 320);
         }, waitMs);
       }
-      if (canBroadcastCue && bandSync.isLeader) {
+      if (bandSync.isLeader) {
         bandSync.broadcastLiveCue({
           kind: 'count',
           clipKey: leadWord || '',
@@ -3261,11 +3269,7 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
           totalBeats: state.beatsPerBar,
         });
       }
-      const cueI18nKey = easterEggEnabled
-        ? `easter.${cueKey}`
-        : cueKey
-        ? `cue.${cueKey}`
-        : 'cue.count';
+      const cueI18nKey = cueKey ? `cue.${cueKey}` : 'cue.count';
       const translated = t(cueI18nKey);
       const label =
         translated && translated !== cueI18nKey
@@ -3285,13 +3289,9 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
       setTimeout(() => btnEl.classList.remove('is-fired'), 360);
     }
     const delaySec =
-      canBroadcastCue && bandSync.isLeader && bandSync.peers.size > 0
-        ? bandSync.isP2pActive
-          ? 0.18
-          : 0.34
-        : 0.02;
+      bandSync.isLeader && bandSync.peers.size > 0 ? (bandSync.isP2pActive ? 0.18 : 0.34) : 0.02;
     const playAt = (engine.audioCtx?.currentTime || 0) + delaySec;
-    if (canBroadcastCue && bandSync.isLeader) {
+    if (bandSync.isLeader) {
       const masterMs =
         performance.now() + delaySec * 1000 + engine.getAppliedHardwareLatencyMs() - bandSync.latencyOffsetMs;
       bandSync.broadcastLiveCue({
@@ -3313,22 +3313,19 @@ async function triggerLiveStageCue(cueKey, style = 'now', btnEl = null) {
   }
 
   const delaySec =
-    canBroadcastCue && bandSync.isLeader && bandSync.peers.size > 0
-      ? bandSync.isP2pActive
-        ? 0.18
-        : 0.34
-      : 0.02;
+    bandSync.isLeader && bandSync.peers.size > 0 ? (bandSync.isP2pActive ? 0.18 : 0.34) : 0.02;
   const playAt = (engine.audioCtx?.currentTime || 0) + delaySec;
-  if (canBroadcastCue && bandSync.isLeader) {
+  if (bandSync.isLeader) {
     const masterMs =
       performance.now() + delaySec * 1000 + engine.getAppliedHardwareLatencyMs() - bandSync.latencyOffsetMs;
     bandSync.broadcastLiveCue({
       kind: 'clip',
       clipKey: cueKey,
       targetMasterMs: masterMs,
+      easterEgg: isInstantEasterEgg,
     });
   }
-  await engine.playImmediateVoiceCue(cueKey, playAt);
+  await engine.playImmediateVoiceCue(cueKey, playAt, { easterEgg: isInstantEasterEgg });
 }
 
 // ============================================================================
@@ -5873,6 +5870,9 @@ importFileInput.addEventListener('change', async (e) => {
 
 // Import Modal, Unsaved Changes Modal & TweetSync Guide Modal
 cancelImportBtn.addEventListener('click', () => closeImportModal());
+if (closeImportModalBtn) {
+  closeImportModalBtn.addEventListener('click', () => closeImportModal());
+}
 confirmImportBtn.addEventListener('click', commitImportSetlist);
 
 if (unsavedSaveBtn) {
@@ -5892,6 +5892,9 @@ if (unsavedDiscardBtn) {
 }
 if (unsavedCancelBtn) {
   unsavedCancelBtn.addEventListener('click', () => closeUnsavedModal({ runCancel: true }));
+}
+if (closeUnsavedModalBtn) {
+  closeUnsavedModalBtn.addEventListener('click', () => closeUnsavedModal({ runCancel: true }));
 }
 if (unsavedModalBackdrop) {
   unsavedModalBackdrop.addEventListener('click', (e) => {

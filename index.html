@@ -1308,9 +1308,10 @@
   <div class="sheet-backdrop" id="qrScannerBackdrop" hidden>
     <div class="modal-card modal-card--scanner" role="dialog" aria-modal="true" aria-labelledby="qrScannerTitle">
       <div class="sound-modal-head">
-        <h3 class="sheet-title" id="qrScannerTitle" data-i18n="qr.title">Scan Room QR</h3>
+        <span class="tweet-guide-badge" data-i18n="qr.badge">BANDROOM</span>
         <button class="close-btn" id="closeQrScannerBtn" type="button" aria-label="Close">✕</button>
       </div>
+      <h3 class="sheet-title" id="qrScannerTitle" data-i18n="qr.title">Scan Room QR</h3>
       <div class="qr-scanner-viewport">
         <video class="qr-scanner-video" id="qrScannerVideo" playsinline muted autoplay></video>
         <div class="qr-scanner-reticle" aria-hidden="true"></div>
@@ -1326,9 +1327,10 @@
   <div class="sheet-backdrop" id="soundModalBackdrop" hidden>
     <div class="modal-card modal-card--sound" role="dialog" aria-modal="true" aria-labelledby="soundModalTitle">
       <div class="sound-modal-head">
-        <h3 class="sheet-title" id="soundModalTitle" data-i18n="sound.title">Sound Voice</h3>
+        <span class="tweet-guide-badge" data-i18n="sound.badge">SOUND</span>
         <button class="close-btn" id="closeSoundModalBtn" type="button" aria-label="Close">✕</button>
       </div>
+      <h3 class="sheet-title" id="soundModalTitle" data-i18n="sound.title">Sound Voice</h3>
       <div class="sound-grid" id="soundGrid"></div>
     </div>
   </div>
@@ -1336,6 +1338,10 @@
   <!-- Shared Setlist Import Confirmation Modal -->
   <div class="sheet-backdrop" id="importModalBackdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+      <div class="sound-modal-head">
+        <span class="tweet-guide-badge" data-i18n="setlist.badge">SETLIST</span>
+        <button class="close-btn" id="closeImportModalBtn" type="button" aria-label="Close">✕</button>
+      </div>
       <h3 class="sheet-title" id="importModalTitle" data-i18n="import.title">Import Shared Setlist?</h3>
       <p class="modal-desc" id="importModalDesc">Received "Friday Gig" (6 songs).</p>
       <div class="modal-actions">
@@ -1348,6 +1354,10 @@
   <!-- Unsaved Song Changes Confirmation Modal -->
   <div class="sheet-backdrop" id="unsavedModalBackdrop" hidden>
     <div class="modal-card modal-card--unsaved" role="dialog" aria-modal="true" aria-labelledby="unsavedModalTitle">
+      <div class="sound-modal-head">
+        <span class="tweet-guide-badge" data-i18n="setlist.badge">SETLIST</span>
+        <button class="close-btn" id="closeUnsavedModalBtn" type="button" aria-label="Close">✕</button>
+      </div>
       <h3 class="sheet-title" id="unsavedModalTitle" data-i18n="unsaved.title">Unsaved Song Changes</h3>
       <p class="modal-desc" id="unsavedModalDesc" data-i18n="unsaved.descDefault">Save changes before leaving this song?</p>
       <div class="modal-actions modal-actions--stack">
@@ -1398,7 +1408,7 @@
         </div>
       </div>
       <p class="sync-note ramp-cue-preview" id="rampPickerCuePreview"></p>
-      <div class="modal-actions">
+      <div class="modal-actions modal-actions--stack">
         <button class="primary-pill-btn" id="rampPickerDoneBtn" type="button" data-i18n="stage.done">Done</button>
       </div>
     </div>

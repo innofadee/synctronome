@@ -2099,6 +2099,7 @@ export class BandSyncClient {
           localPerfMs,
           targetAbsBeat: Number.isFinite(Number(cue.targetAbsBeat)) ? Number(cue.targetAbsBeat) : null,
           totalBeats: Number(cue.totalBeats || 4),
+          easterEgg: Boolean(cue.easterEgg),
         });
         break;
       }
@@ -2508,7 +2509,14 @@ export class BandSyncClient {
     this._publishRetainedRoomState();
   }
 
-  broadcastLiveCue({ kind = 'clip', clipKey = '', targetMasterMs = null, targetAbsBeat = null, totalBeats = 4 } = {}) {
+  broadcastLiveCue({
+    kind = 'clip',
+    clipKey = '',
+    targetMasterMs = null,
+    targetAbsBeat = null,
+    totalBeats = 4,
+    easterEgg = false,
+  } = {}) {
     if (!this.isConnected || !this.isLeader) return;
     const now = performance.now();
     this._publishBroadcast({
@@ -2522,6 +2530,7 @@ export class BandSyncClient {
         sentMasterMs: now,
         targetAbsBeat: Number.isFinite(targetAbsBeat) ? Math.round(targetAbsBeat) : null,
         totalBeats,
+        easterEgg: Boolean(easterEgg),
       },
     });
   }

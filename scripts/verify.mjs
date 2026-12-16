@@ -104,8 +104,13 @@ eng.audioCtx = {
   createGain: () => ({ gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }),
 };
 for (const k of ['music', 'verse', 'chorus', 'bridge', 'ending']) {
-  assert.equal(eng.scheduleVoiceCueClip(k, 10.5), true, `Easter egg cue ${k} should schedule cleanly`);
+  // Count-in mode does not invoke easterEgg unless explicitly requested
+  assert.equal(eng.scheduleVoiceCueClip(k, 10.5), false, `Count-in cue ${k} must remain vocal, not easter egg`);
+  assert.equal(eng.scheduleVoiceCueClip(k, 10.5, 1.2, { easterEgg: true }), true, `Instant easter egg cue ${k} should schedule cleanly`);
 }
+// Follower receives Leader's easterEgg: true even when follower hasn't unlocked easter eggs locally
+eng.setEasterEggEnabled(false);
+assert.equal(eng.scheduleVoiceCueClip('chorus', 10.8, 1.2, { easterEgg: true }), true);
 assert.equal(eng.playEasterEggFeedback('nudge5'), true);
 assert.equal(eng.playEasterEggFeedback('unlock'), true);
 assert.ok(scheduledNodes.length >= 20, 'Easter egg cues and feedback chime should synthesize Web Audio nodes');
@@ -207,6 +212,22 @@ const { profile, created } = leader.upsertAutoBtProfile({ offsetMs: -185, name: 
 assert.equal(created, true);
 assert.equal(profile.calibrated, true);
 assert.equal(leader.latencyOffsetMs, -185);
+
+const broadcasts = [];
+leader.leaderId = leader.selfId;
+leader._publishBroadcast = (msg) => {
+  broadcasts.push(msg);
+};
+leader.broadcastLiveCue({ kind: 'clip', clipKey: 'verse', easterEgg: true });
+assert.equal(broadcasts.at(-1)?.cue?.easterEgg, true);
+const receivedCues = [];
+helper.leaderId = leader.selfId;
+helper.onRemoteLiveCue = (cue) => {
+  receivedCues.push(cue);
+};
+helper._handleSyncMessage(broadcasts.at(-1), leader.selfId);
+assert.equal(receivedCues.at(-1)?.clipKey, 'verse');
+assert.equal(receivedCues.at(-1)?.easterEgg, true);
 
 // Resetting active profile back to 0 ms should mark it uncalibrated & publish presence
 leader.setLatencyOffsetMs(0);

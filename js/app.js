@@ -4,6 +4,7 @@ import {
   SOUND_VOICES,
   computeAmbientRms,
   detectChirpOnsetCrossCorr,
+  computePeakLevel,
   getPatternGridSubdivisions,
 } from './audio-engine.js';
 import {
@@ -680,6 +681,11 @@ const btCalPeerSelect = document.getElementById('btCalPeerSelect');
 const btAutoCalBtn = document.getElementById('btAutoCalBtn');
 const btArmTestBtn = document.getElementById('btArmTestBtn');
 const btAutoCalStatus = document.getElementById('btAutoCalStatus');
+const btMicTestBtn = document.getElementById('btMicTestBtn');
+const btMicMeterWrap = document.getElementById('btMicMeterWrap');
+const btMicMeterFill = document.getElementById('btMicMeterFill');
+const btMicMeterText = document.getElementById('btMicMeterText');
+const btFallbackTapBtn = document.getElementById('btFallbackTapBtn');
 const autoBtProfileBanner = document.getElementById('autoBtProfileBanner');
 const autoBtProfileText = document.getElementById('autoBtProfileText');
 const autoBtProfileCreateBtn = document.getElementById('autoBtProfileCreateBtn');
@@ -1293,8 +1299,12 @@ function getCurrentSyncStateSnapshot() {
     accents: state.accents.slice(),
     patternId: state.patternId,
     songTitle: currentSong ? currentSong.title : '',
+    songIndex: currentSong ? activeSongIndex : -1,
+    stageMode: isStageMode,
   };
 }
+
+let lastRemoteStageMode = null;
 
 function applyRemoteSyncState(remote) {
   if (!remote || typeof remote !== 'object') return false;
@@ -1342,6 +1352,30 @@ function applyRemoteSyncState(remote) {
     songChanged = true;
   }
 
+  if (typeof remote.songIndex === 'number' && isFollowerLocked()) {
+    const sl = getActiveSetlist();
+    const idx = remote.songIndex;
+    const valid =
+      sl && idx >= 0 && idx < sl.songs.length && sl.songs[idx].title === remote.songTitle;
+    const nextIdx = valid ? idx : -1;
+    if (nextIdx !== activeSongIndex) {
+      activeSongIndex = nextIdx;
+      songChanged = true;
+      if (isStageMode) updateStageActivePad({ scroll: true });
+    }
+  }
+  if (typeof remote.stageMode === 'boolean' && isFollowerLocked()) {
+    // Follow the leader only when the leader's stage state changes (or on first sync)
+    if (remote.stageMode !== lastRemoteStageMode) {
+      lastRemoteStageMode = remote.stageMode;
+      if (remote.stageMode && !isStageMode) {
+        enterStageMode({ bypassUnsavedGuard: true });
+      } else if (!remote.stageMode && isStageMode) {
+        exitStageMode();
+      }
+    }
+  }
+
   if (bpmChanged || barBeatsChanged || accentsChanged || patternChanged) {
     syncEngineWithState();
   }
@@ -1373,6 +1407,7 @@ const bandSync = new BandSyncClient({
     };
   },
   onStatusChange: (snap) => {
+    if (snap.status !== 'connected' || snap.isLeader) lastRemoteStageMode = null;
     engine.setRoomKeepAlive(snap.status === 'connected' && !snap.isLeader);
     if (snap.status === 'connected' && !snap.isLeader && engine.audioCtx) {
       engine.preloadVoiceCues();
@@ -3846,6 +3881,7 @@ function enterStageMode({ bypassUnsavedGuard = false } = {}) {
   });
   if (!wasStageMode) {
     pushUiHistory('stage');
+    broadcastStateIfLeader(true);
   }
 }
 
@@ -3857,6 +3893,7 @@ function exitStageMode({ fromHistory = false } = {}) {
   if (!fromHistory) {
     popUiHistoryTo('stage');
   }
+  broadcastStateIfLeader(true);
 }
 
 function cancelCountIn() {
@@ -3967,6 +4004,15 @@ function renderStageModeMeta() {
     stageSubValue.textContent = tPattern(state.patternId);
   }
   renderStageCueMode();
+
+  const stageHintEl = document.getElementById('stageHint');
+  if (stageHintEl) {
+    stageHintEl.textContent = !bandSync.isConnected
+      ? t('stage.hintSolo')
+      : bandSync.isLeader
+      ? t('stage.hintLeader')
+      : t('stage.hintFollower');
+  }
 
   if (stageSyncPill) {
     if (bandSync.isConnected) {
@@ -7335,6 +7381,17 @@ offsetNudgeButtons.forEach((btn) => {
   });
 });
 
+// Strict detection first, then a relaxed pass (quiet earbuds such as AirPods)
+function detectChirpAdaptive(chunks, sampleRate, startMs, endMs, noiseRms = 0) {
+  const strict = detectChirpOnsetCrossCorr(chunks, sampleRate, startMs, endMs, noiseRms);
+  if (strict !== null) return strict;
+  return detectChirpOnsetCrossCorr(chunks, sampleRate, startMs, endMs, noiseRms, { relaxed: true });
+}
+
+function levelToDb(v) {
+  return v > 0 ? Math.round(20 * Math.log10(v)) : -99;
+}
+
 async function beginMicCaptureWithAmbient() {
   const recorder = await engine.startMicCapture();
   const ambientStart = performance.now();
@@ -7345,6 +7402,7 @@ async function beginMicCaptureWithAmbient() {
 
 async function runLeaderBtCalibration(overridePeerId = null) {
   if (isCalibrating) return;
+  stopMicLevelTest();
   if (!bandSync.isConnected || !bandSync.isLeader || bandSync.peers.size === 0) {
     showToast(t('cal.connectFirst'));
     return;
@@ -7530,7 +7588,7 @@ async function runLeaderBtCalibration(overridePeerId = null) {
     const noiseRms = computeAmbientRms(chunks, sampleRate, ambientStart + 40, ambientEnd);
     const leaderDelays = [];
     for (const lt of plan.leaderTimes) {
-      const heardL = detectChirpOnsetCrossCorr(chunks, sampleRate, lt - 60, lt + 420, noiseRms);
+      const heardL = detectChirpAdaptive(chunks, sampleRate, lt - 60, lt + 420, noiseRms);
       if (heardL !== null) {
         leaderDelays.push(heardL - lt);
       }
@@ -7574,18 +7632,30 @@ async function runLeaderBtCalibration(overridePeerId = null) {
       }
       const memberDelays = [];
       for (const ft of tp.times) {
-        const heardF = detectChirpOnsetCrossCorr(chunks, sampleRate, ft - 60, ft + 560, noiseRms);
+        const heardF = detectChirpAdaptive(chunks, sampleRate, ft - 60, ft + 560, noiseRms);
         if (heardF !== null) {
           memberDelays.push(heardF - ft);
         }
       }
       if (memberDelays.length < 2) {
+        let peak = 0;
+        for (const ft of tp.times) {
+          peak = Math.max(peak, computePeakLevel(chunks, sampleRate, ft - 60, ft + 560));
+        }
+        const peakDb = levelToDb(peak);
+        const noiseDb = levelToDb(noiseRms);
+        const diag =
+          peak < Math.max(0.0006, noiseRms * 1.6)
+            ? t('band.diagSilent', { db: peakDb })
+            : peak < 0.01
+            ? t('band.diagWeak', { db: peakDb, noise: noiseDb })
+            : t('band.diagUnclear', { db: peakDb });
         bandSync.reportPeerTweetSync(tp.id, {
           status: 'failed',
           mode: tweetMode,
           reason: t('band.tooQuietShort'),
         });
-        summaryParts.push(`${tp.name}: ${t('band.tooQuietShort')}`);
+        summaryParts.push(`${tp.name}: ${diag}`);
         continue;
       }
       const { median: memberMedianDelay, spread: memberSpread } = computeRobustChirpDelay(memberDelays);
@@ -7611,16 +7681,22 @@ async function runLeaderBtCalibration(overridePeerId = null) {
     if (calibratedCount === 0) {
       const summary = summaryParts.join(' · ');
       if (btAutoCalStatus) {
-        btAutoCalStatus.textContent = isSpeakerMode
+        const base = isSpeakerMode
           ? t('band.noSpkDetected', { summary })
           : plan.isBatch
           ? t('band.noBtBatchDetected', { summary })
           : t('band.noBtOneDetected', { name: targets[0].name });
+        btAutoCalStatus.textContent = isSpeakerMode
+          ? base
+          : `${base}\n[${summary}]\n${t('band.failTipsAirpods')}`;
+        btAutoCalStatus.style.whiteSpace = 'pre-line';
       }
+      if (btFallbackTapBtn) btFallbackTapBtn.hidden = false;
       showToast(isSpeakerMode ? t('band.failSpkToast') : t('band.failBtToast'));
       return;
     }
 
+    if (btFallbackTapBtn) btFallbackTapBtn.hidden = true;
     if (btAutoCalStatus) {
       btAutoCalStatus.dataset.calibrated = '1';
       const baseSummary = plan.isBatch
@@ -7742,14 +7818,14 @@ async function runAcousticCalibration() {
     const pairOffsets = [];
 
     for (let k = 0; k < 3; k++) {
-      const heardL = detectChirpOnsetCrossCorr(
+      const heardL = detectChirpAdaptive(
         chunks,
         sampleRate,
         leaderLocalTimes[k] - 80,
         leaderLocalTimes[k] + 480,
         noiseRms
       );
-      const heardF = detectChirpOnsetCrossCorr(
+      const heardF = detectChirpAdaptive(
         chunks,
         sampleRate,
         followerLocalTimes[k] - 80,
@@ -7986,7 +8062,7 @@ async function runFollowerAssistLeaderBtCal() {
     const noiseRms = computeAmbientRms(chunks, sampleRate, ambientStart + 40, ambientEnd);
     const followerDelays = [];
     for (const ft of followerLocalTimes) {
-      const heardF = detectChirpOnsetCrossCorr(chunks, sampleRate, ft - 80, ft + 420, noiseRms);
+      const heardF = detectChirpAdaptive(chunks, sampleRate, ft - 80, ft + 420, noiseRms);
       if (heardF !== null) {
         followerDelays.push(heardF - ft);
       }
@@ -8000,7 +8076,7 @@ async function runFollowerAssistLeaderBtCal() {
 
     const leaderDelays = [];
     for (const lt of leaderLocalTimes) {
-      const heardL = detectChirpOnsetCrossCorr(chunks, sampleRate, lt - 60, lt + 560, noiseRms);
+      const heardL = detectChirpAdaptive(chunks, sampleRate, lt - 60, lt + 560, noiseRms);
       if (heardL !== null) {
         leaderDelays.push(heardL - lt);
       }
@@ -8248,6 +8324,80 @@ if (btCalPeerSelect) {
   btCalPeerSelect.addEventListener('change', () => {
     if (btAutoCalStatus) btAutoCalStatus.dataset.calibrated = '0';
     renderSyncUI(bandSync.getSnapshot());
+  });
+}
+let micTestRecorder = null;
+let micTestTimer = null;
+function stopMicLevelTest() {
+  if (micTestTimer) clearInterval(micTestTimer);
+  micTestTimer = null;
+  if (micTestRecorder) {
+    try {
+      micTestRecorder.stop();
+    } catch {
+      // ignore
+    }
+    micTestRecorder = null;
+  }
+  if (btMicTestBtn) btMicTestBtn.textContent = t('band.micTestBtn');
+}
+if (btMicTestBtn) {
+  btMicTestBtn.addEventListener('click', async () => {
+    if (micTestRecorder) {
+      stopMicLevelTest();
+      return;
+    }
+    if (isCalibrating || tapCalState.active || engine.isPlaying) {
+      showToast(t('band.stopPlayBtToast'));
+      return;
+    }
+    try {
+      micTestRecorder = await engine.startMicCapture();
+    } catch (err) {
+      showToast(
+        err?.name === 'NotAllowedError' ? t('band.micDenied') : t('band.micError', { msg: err?.message || '' }),
+        3000
+      );
+      return;
+    }
+    btMicTestBtn.textContent = t('band.micTestStop');
+    if (btMicMeterWrap) btMicMeterWrap.hidden = false;
+    if (btMicMeterText) btMicMeterText.textContent = t('band.micTestHintIdle');
+    const startedAt = performance.now();
+    let basePeak = 0;
+    let maxPeak = 0;
+    micTestTimer = setInterval(() => {
+      if (!micTestRecorder) return;
+      const now = performance.now();
+      const chunks = micTestRecorder.getChunks();
+      const peak = computePeakLevel(chunks, micTestRecorder.sampleRate, now - 160, now);
+      if (now - startedAt < 700) basePeak = Math.max(basePeak, peak);
+      else maxPeak = Math.max(maxPeak * 0.97, peak);
+      const db = levelToDb(peak);
+      if (btMicMeterFill) {
+        btMicMeterFill.style.width = `${Math.max(0, Math.min(100, ((db + 60) / 50) * 100))}%`;
+      }
+      if (now - startedAt > 1000 && btMicMeterText) {
+        const ref = Math.max(0.0008, basePeak * 2.5);
+        btMicMeterText.textContent =
+          maxPeak < ref
+            ? t('band.micTestSilent')
+            : maxPeak < 0.02
+            ? t('band.micTestWeak')
+            : t('band.micTestGood');
+      }
+      if (now - startedAt > 20000) stopMicLevelTest();
+      // Chunk buffer grows; trim old audio to keep memory flat
+      if (chunks.length > 400) chunks.splice(0, chunks.length - 200);
+    }, 120);
+  });
+}
+if (btFallbackTapBtn) {
+  btFallbackTapBtn.addEventListener('click', () => {
+    btFallbackTapBtn.hidden = true;
+    tapCalBtn?.closest('details')?.setAttribute('open', '');
+    tapCalBtn?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    startTapCalibration();
   });
 }
 if (btArmTestBtn) {

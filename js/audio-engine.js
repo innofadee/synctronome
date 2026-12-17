@@ -262,6 +262,14 @@ export function buildCalibrationChirpSpec(sampleRate = 48000) {
     energy2 += w * w;
   }
 
+  // Normalise playback to near full-scale: small earbud drivers (AirPods) are quiet.
+  let peak = 0;
+  for (let i = 0; i < length; i++) peak = Math.max(peak, Math.abs(playSamples[i]));
+  if (peak > 0) {
+    const g = 0.95 / peak;
+    for (let i = 0; i < length; i++) playSamples[i] *= g;
+  }
+
   return {
     sampleRate: sr,
     length,
@@ -333,8 +341,30 @@ export function computeAmbientRms(chunks, sampleRate, startMs, endMs) {
   return blockRms[Math.floor(blockRms.length / 2)];
 }
 
+// Peak absolute level (0..1) of high-passed mic audio inside a time window (for level meter & diagnostics)
+export function computePeakLevel(chunks, sampleRate, startMs, endMs) {
+  const flat = flattenChunksInWindow(chunks, sampleRate, startMs, endMs);
+  if (!flat) return 0;
+  const { baseMs, buffer } = flat;
+  const i0 = Math.max(0, Math.floor(((startMs - baseMs) / 1000) * sampleRate));
+  const i1 = Math.min(buffer.length, Math.ceil(((endMs - baseMs) / 1000) * sampleRate));
+  let peak = 0;
+  for (let i = i0; i < i1; i++) {
+    const v = Math.abs(buffer[i]);
+    if (v > peak) peak = v;
+  }
+  return peak;
+}
+
 // Per-syllable I/Q matched-filter bird-chirp detector (immune to inter-device crystal drift & BT wake clipping)
-export function detectChirpOnsetCrossCorr(chunks, sampleRate, startMs, endMs, noiseRms = 0) {
+export function detectChirpOnsetCrossCorr(
+  chunks,
+  sampleRate,
+  startMs,
+  endMs,
+  noiseRms = 0,
+  { relaxed = false } = {}
+) {
   const spec = buildCalibrationChirpSpec(sampleRate);
   const { length: refLen, activeRanges, activeSamples, len2, cosRef, sinRef, s1Energy, s2Energy } = spec;
   const [[s1Start, s1End], [s2Start, s2End]] = activeRanges;
@@ -356,9 +386,9 @@ export function detectChirpOnsetCrossCorr(chunks, sampleRate, startMs, endMs, no
     sqPrefix[i + 1] = sqPrefix[i] + buffer[i] * buffer[i];
   }
 
-  const minRms = Math.max(0.0005, noiseRms * 1.25);
-  const minNcc = 0.24;
-  const minS2Ncc = 0.42;
+  const minRms = relaxed ? Math.max(0.00015, noiseRms * 1.1) : Math.max(0.0005, noiseRms * 1.25);
+  const minNcc = relaxed ? 0.17 : 0.24;
+  const minS2Ncc = relaxed ? 0.32 : 0.42;
 
   const scoreLag = (lag, step) => {
     const e1 = sqPrefix[lag + s1End] - sqPrefix[lag + s1Start];
@@ -1522,8 +1552,8 @@ export class MetronomeEngine {
     osc.frequency.setValueAtTime(120, audioTime);
 
     gain.gain.setValueAtTime(0.0001, audioTime);
-    gain.gain.linearRampToValueAtTime(0.015, audioTime + 0.08);
-    gain.gain.setValueAtTime(0.015, audioTime + dur - 0.08);
+    gain.gain.linearRampToValueAtTime(0.04, audioTime + 0.08);
+    gain.gain.setValueAtTime(0.04, audioTime + dur - 0.08);
     gain.gain.exponentialRampToValueAtTime(0.0001, audioTime + dur);
 
     osc.connect(gain);

@@ -332,6 +332,8 @@
         </div>
       </div>
 
+      <div class="stage-hint" id="stageHint" role="note"></div>
+
       <div class="stage-settings-drawer" id="stageSettingsDrawer" hidden>
         <div class="stage-bar-tools">
           <button class="stage-flash-btn" id="stageFlashBtn" type="button" aria-label="Cycle Screen Flash Mode" title="Tap to toggle Screen Flash">
@@ -1098,6 +1100,7 @@
                 <span class="bt-cal-step-pill"><b>1</b> <span id="btSvgStep1" data-i18n="band.step1MyBtPill">Keep My BT ON</span></span>
                 <span class="bt-cal-step-pill"><b>2</b> <span id="btSvgStep2" data-i18n="band.step2MyBtPill">Friend on Speaker</span></span>
                 <span class="bt-cal-step-pill"><b>3</b> <span id="btSvgStep3" data-i18n="band.step3Pill">Hold 1–3 cm</span></span>
+                <span class="bt-cal-step-pill"><b>4</b> <span data-i18n="band.step4Pill">Volume 80%+</span></span>
               </div>
               <p class="sync-note airpods-ear-hint" id="hostAirpodsEarHint" data-i18n="band.airpodsEarHint">
                 AirPods tip: removing even 1 earbud can auto-pause audio. Temporarily turn off Automatic Ear Detection in iPhone Bluetooth settings if needed.
@@ -1106,12 +1109,18 @@
             <button class="primary-pill-btn primary-pill-btn--full" id="btAutoCalBtn" type="button">
               Use Friend's Mic · Sync My BT
             </button>
+            <button class="secondary-pill-btn secondary-pill-btn--full" id="btMicTestBtn" type="button" data-i18n="band.micTestBtn">Mic Level Test</button>
+            <div class="bt-mic-meter" id="btMicMeterWrap" hidden>
+              <div class="bt-mic-meter-bar"><div class="bt-mic-meter-fill" id="btMicMeterFill"></div></div>
+              <p class="sync-note" id="btMicMeterText"></p>
+            </div>
             <button class="secondary-pill-btn secondary-pill-btn--full" id="btArmTestBtn" type="button" data-i18n="band.testArmBt" hidden>
               Test Earbud Sound
             </button>
             <p class="sync-note" id="btAutoCalStatus">
               Keep your Bluetooth earbuds connected. Hold 1 earbud 1–3 cm from your friend's phone mic.
             </p>
+            <button class="secondary-pill-btn secondary-pill-btn--full" id="btFallbackTapBtn" type="button" data-i18n="band.fallbackTapBtn" hidden>Switch to 8-Tap Calibration</button>
             <div class="follower-spk-inline" id="autoCalCard" hidden>
               <button class="secondary-pill-btn secondary-pill-btn--full" id="autoCalibrateBtn" type="button" data-i18n="band.tweetSpkBtn">
                 Using Phone Speakers? Sync Side-by-Side
